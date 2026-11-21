@@ -93,7 +93,9 @@ fn fit(
     scale: f64,
     max_offset: f64,
 ) -> Option<Fit> {
-    if reference.len() < 5 {
+    // Sparse windows cannot establish compatibility, but must still be checked
+    // for contradictions instead of silently disappearing from the decision.
+    if reference.len() < 2 {
         return None;
     }
     let low = all.partition_point(|c| c.start * scale < window.start - max_offset - 120.0);
@@ -177,7 +179,8 @@ pub(super) fn compare(
         let mut fits = Vec::new();
         for window in &reference.windows {
             if cancel.is_cancelled() || tokio::time::Instant::now() >= deadline {
-                return json!({"verdict":"uncertain","reason":"comparison_deadline"});
+                return json!({"verdict":"uncertain","reason":"comparison_deadline",
+                    "requires_full_reference":true,"recommended_action":"extract_reference_then_sync","timing_verified":false});
             }
             let selected = reference
                 .cues
@@ -205,15 +208,17 @@ pub(super) fn compare(
             .map(|(_, f)| f.offset)
             .fold(f64::NEG_INFINITY, f64::max);
         let mean = good.iter().map(|(_, f)| f.score).sum::<f64>() / good.len() as f64;
-        // A third usable window contradicting the model prevents a positive verdict.
+        // Two dense windows establish a hypothesis; EVERY requested window must
+        // independently support it, including sparse late dialogue windows.
         let contradictory = fits.iter().any(|(_, f)| {
-            f.reference_count >= 5
-                && (f.score < 0.60
-                    || f.margin < 0.05
-                    || f.offset < minimum - 0.5
-                    || f.offset > maximum + 0.5)
+            f.score < 0.70
+                || f.margin < 0.08
+                || f.matched < f.reference_count.min(5)
+                || f.offset < minimum - 0.5
+                || f.offset > maximum + 0.5
         });
-        let stable = maximum - minimum <= 0.5 && !contradictory;
+        let complete_coverage = fits.len() == reference.windows.len();
+        let stable = complete_coverage && maximum - minimum <= 0.5 && !contradictory;
         hypotheses.push((stable, mean, scale, fits));
     }
     hypotheses.sort_by(|a, b| {
@@ -225,10 +230,14 @@ pub(super) fn compare(
         })
     });
     let Some((stable, mean, scale, fits)) = hypotheses.first() else {
-        return json!({"verdict":"uncertain","reason":"insufficient_or_ambiguous_timing","candidate_cues":candidate.len()});
+        return json!({"verdict":"uncertain","reason":"insufficient_or_ambiguous_timing","candidate_cues":candidate.len(),
+            "requires_full_reference":true,"recommended_action":"extract_reference_then_sync","timing_verified":false});
     };
     let offset = fits.iter().map(|(_, f)| f.offset).sum::<f64>() / fits.len() as f64;
-    let verdict = if !stable {
+    let complete_coverage = fits.len() == reference.windows.len();
+    let verdict = if !complete_coverage {
+        "uncertain"
+    } else if !stable {
         "inconsistent_samples"
     } else if *scale != 1.0 {
         "drift_detected"
@@ -237,7 +246,11 @@ pub(super) fn compare(
     } else {
         "constant_offset"
     };
-    json!({"verdict":verdict,"reason":"timing_samples_only","candidate_cues":candidate.len(),"score":mean,"time_scale":scale,
+    let requires_full_reference = !stable || *scale != 1.0;
+    json!({"verdict":verdict,"reason":if complete_coverage{"timing_samples_only"}else{"incomplete_sample_coverage"},"candidate_cues":candidate.len(),"score":mean,"time_scale":scale,
+        "requires_full_reference":requires_full_reference,
+        "recommended_action":if requires_full_reference{"extract_reference_then_sync"}else if verdict=="constant_offset"{"shift_then_compare"}else{"keep_candidate"},
+        "requested_windows":reference.windows.len(),"fitted_windows":fits.len(),
         "suggested_offset_seconds":if *stable&&*scale==1.0{Some((offset*1000.0).round()/1000.0)}else{None},
         "windows":fits.iter().map(|(w,f)|json!({"start":w.start,"end":w.end,"offset_seconds":f.offset,"score":f.score,"alternative_margin":f.margin,"matched_onsets":f.matched,"reference_cues":f.reference_count})).collect::<Vec<_>>(),
         "timing_verified":false})
@@ -315,6 +328,7 @@ mod tests {
                 .collect::<Vec<_>>();
             let result = check(&reference, &cues);
             assert_eq!(result["verdict"], verdict, "{result}");
+            assert_eq!(result["requires_full_reference"], scale != 1.0, "{result}");
             if scale == 1.0 {
                 assert!(
                     (result["suggested_offset_seconds"].as_f64().unwrap() + offset).abs() < 0.15
@@ -379,6 +393,52 @@ mod tests {
             ),
             "{result}"
         );
+        assert!(result["suggested_offset_seconds"].is_null());
+        assert_eq!(result["requires_full_reference"], true);
+    }
+
+    #[test]
+    fn sparse_late_window_must_not_hide_a_changed_offset() {
+        let mut reference = reference();
+        let mut late_count = 0;
+        reference.cues.retain(|cue| {
+            if cue.start < 1100.0 {
+                return true;
+            }
+            late_count += 1;
+            late_count <= 4
+        });
+        for (late_offset, expected) in [(7.3, "constant_offset"), (16.3, "inconsistent_samples")] {
+            let cues = reference
+                .cues
+                .iter()
+                .map(|c| {
+                    let offset = if c.start >= 1100.0 { late_offset } else { 7.3 };
+                    Cue {
+                        start: c.start + offset,
+                        end: c.end + offset,
+                    }
+                })
+                .collect::<Vec<_>>();
+            let result = check(&reference, &cues);
+            assert_eq!(result["verdict"], expected, "{result}");
+            assert_eq!(result["fitted_windows"], 3);
+            assert_eq!(result["requires_full_reference"], late_offset != 7.3);
+            if late_offset != 7.3 {
+                assert!(result["suggested_offset_seconds"].is_null());
+                assert_eq!(result["recommended_action"], "extract_reference_then_sync");
+            }
+        }
+    }
+
+    #[test]
+    fn missing_late_window_requires_a_full_reference() {
+        let mut reference = reference();
+        reference.cues.retain(|c| c.start < 1100.0);
+        let result = check(&reference, &reference.cues);
+        assert_eq!(result["verdict"], "uncertain", "{result}");
+        assert_eq!(result["reason"], "incomplete_sample_coverage");
+        assert_eq!(result["requires_full_reference"], true);
         assert!(result["suggested_offset_seconds"].is_null());
     }
 }

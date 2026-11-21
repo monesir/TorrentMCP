@@ -229,14 +229,26 @@ onset matches, timing-overlap score, competing-offset margin and estimated offse
 The score is a heuristic, not a probability. Verdicts:
 
 - `compatible_samples`: sufficiently distinctive sampled timings already align.
-- `constant_offset`: the same shift aligns at least two usable windows with no
-  contradictory usable window; `suggested_offset_seconds` uses
+- `constant_offset`: the same shift aligns at least two dense windows and every
+  requested window supports it, including sparse windows; `suggested_offset_seconds` uses
   **reference time minus candidate time**.
 - `drift_detected`: a common time-scale ratio fits better; a constant shift is
   not offered. This does not establish the video's actual frame rate or cause.
 - `inconsistent_samples`: offsets disagree across windows; edits may differ.
 - `uncertain`: sparse, periodic/ambiguous, unreadable, out-of-range or unavailable
   reference/candidate. Read failures/deadlines never become positive verdicts.
+
+Missing, ambiguous or contradictory windows must not be ignored just because two
+other windows agree. `requires_full_reference:true` and
+`recommended_action:extract_reference_then_sync` route a requested synchronization
+to the already selected track: call `subtitle_extract` with a new matching
+ASS/SSA/SRT output, then `subtitle_sync` with that saved
+`reference_subtitle_path`, the chosen candidate and a new output. Omit `tool` to
+use LAPSE first and alass on failure/uncertainty. A drift verdict also takes this
+route; `subtitle_shift` cannot fix it. If extraction or synchronization fails,
+preserve the candidate and report unverified timing instead of retrying a guessed
+shift or silently downloading/scanning the video. For compatibility-only requests,
+report the uncertainty; comparison itself remains read-only.
 
 These verdicts cover timing samples only. They do not verify translation text,
 actual language, every cue, or an entire edition. The agent combines them with

@@ -180,10 +180,13 @@ def worker(args):
                 candidate = (compared.get('candidates') or [{}])[0]
                 verdict = candidate.get('verdict', 'uncertain')
                 result['initial_verdict'] = verdict
+                needs_full_reference = candidate.get('requires_full_reference',
+                    verdict not in ('compatible_samples', 'constant_offset'))
+                result['initial_requires_full_reference'] = needs_full_reference
                 output = root/'our-output.srt'
-                if verdict == 'compatible_samples':
+                if verdict == 'compatible_samples' and not needs_full_reference:
                     result.update(state='compatible_samples', output=str(args.candidate))
-                elif verdict == 'constant_offset' and candidate.get('suggested_offset_seconds') is not None:
+                elif verdict == 'constant_offset' and not needs_full_reference and candidate.get('suggested_offset_seconds') is not None:
                     shifted = client.call('subtitle_shift', {'subtitle_path': str(args.candidate),
                         'offset_seconds': candidate['suggested_offset_seconds'], 'output_path': str(output)})
                     result.update(state=shifted.get('state'), output=str(output))

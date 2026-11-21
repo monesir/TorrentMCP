@@ -80,6 +80,11 @@ candidate_cues counts the candidate file, while reference.sampled_cues counts th
 The score is a timing heuristic, not a percentage of verified lines. It does not verify \
 translation text or whole-work synchronization. Apply a \
 supported constant offset with subtitle_shift; never use it for drift or different cuts.\n\
+For requested synchronization, requires_full_reference=true, uncertain, inconsistent_samples or \
+drift_detected means subtitle_extract the chosen track to a new file, then subtitle_sync with \
+that saved reference_subtitle_path. Omit tool for LAPSE first, alass on failure/uncertainty. \
+Missing or ambiguous sampled windows must not justify a constant shift. Failed extraction leaves \
+timing unverified; do not replace it with a guessed shift or implicit video download.\n\
 \n\
 download, play, subtitle_search, subtitle_download, subtitle_repair_encoding, subtitle_shift, subtitle_sync and execution_status are \
 independent execution tools. Call only the requested action after choosing its inputs. \
@@ -649,7 +654,7 @@ fn tools() -> Value {
     result
         .as_array_mut()
         .unwrap()
-        .push(json!({"name":"compare_subtitles","description":"Compare 1..8 chosen local subtitle files against short timing samples of an exact embedded full-dialogue subtitle stream. Reads one reference once, with shared deadline/byte budget and five-minute process cache. Returns per-candidate compatibility, constant offset, drift or uncertainty; never claims full synchronization or changes files. No audio or whole-video fallback. Supports local/HTTPS media or an exact torrent catalog/file_id.",
+        .push(json!({"name":"compare_subtitles","description":"Compare 1..8 chosen local subtitle files against short timing samples of an exact embedded full-dialogue subtitle stream. Reads one reference once, with shared deadline/byte budget and five-minute process cache. Returns per-candidate compatibility, constant offset, drift or uncertainty; requires_full_reference=true routes requested synchronization to subtitle_extract then subtitle_sync with the saved reference (default LAPSE, alass fallback). All requested sample windows must support a constant shift. Never claims full synchronization or changes files. No audio or whole-video fallback. Supports local/HTTPS media or an exact torrent catalog/file_id.",
             "inputSchema":{"type":"object","properties":{"comparison":crate::media::subtitles::schema()},"required":["comparison"],"additionalProperties":false},
             "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}}));
     result

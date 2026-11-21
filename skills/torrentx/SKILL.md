@@ -36,6 +36,11 @@ On the command line every request carries `schema_version: 1` and `operation` (`
   those streams may already be compressed. FLAC is lossless compression.
 - `uncertain` means insufficient evidence, not proof that timing mismatches.
   `compatible_samples` remains a sample result, never a verified-line percentage.
+  For requested synchronization, `requires_full_reference:true`, `uncertain`,
+  `inconsistent_samples` or `drift_detected` requires `subtitle_extract` on the
+  chosen track, then `subtitle_sync` with that saved `reference_subtitle_path`.
+  Leave `tool` omitted: LAPSE runs first, alass only if needed. Never apply a
+  guessed constant offset; failed extraction leaves timing unverified.
 - Report unavailable sources and result caps when they limit the search. Preserve
   returned hashes and counts; do not add `+` to an exact seeder count.
 - Give whole-request elapsed time only from observed start/end timestamps. Tool
