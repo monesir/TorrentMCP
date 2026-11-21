@@ -46,12 +46,8 @@ async function download(target) {
 
 async function install() {
   fs.mkdirSync(root, { recursive: true });
-  // Leftovers of an install that was killed midway.
-  for (const name of fs.readdirSync(root)) {
-    if (name.startsWith(`.${release.version}-`)) {
-      fs.rmSync(path.join(root, name), { recursive: true, force: true });
-    }
-  }
+  // A sibling staging directory may belong to another active installer.
+  // Each invocation cleans only the directory it creates below.
   const staging = fs.mkdtempSync(path.join(root, `.${release.version}-`));
   try {
     const zip = path.join(staging, "bundle.zip");

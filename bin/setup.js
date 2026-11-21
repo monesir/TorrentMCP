@@ -1,26 +1,19 @@
 #!/usr/bin/env node
 "use strict";
 
-const { spawn } = require("child_process");
-const fs = require("fs");
-const path = require("path");
+// Keep one installer: the portable release launcher verifies the pinned ZIP
+// before calling the native, cross-agent setup command.
+const { spawn } = require("node:child_process");
+const path = require("node:path");
 
-console.log("⚡ Starting TorrentX Installer...");
-
-const localPs1 = path.join(__dirname, "..", "install.ps1");
-let psArgs;
-
-if (fs.existsSync(localPs1)) {
-  psArgs = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", localPs1];
-} else {
-  const remoteCmd = "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; & ([ScriptBlock]::Create((Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/9jfcc/TorrentX/main/install.ps1' -UseBasicParsing).Content))";
-  psArgs = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", remoteCmd];
-}
-
-const ps = spawn("powershell", psArgs, {
-  stdio: "inherit"
+const args = process.argv.slice(2);
+if (args[0] !== "setup") args.unshift("setup");
+const child = spawn(process.execPath, [path.join(__dirname, "../npm/bin/torrentx.js"), ...args], {
+  stdio: "inherit",
+  windowsHide: true,
 });
-
-ps.on("exit", (code) => {
-  process.exit(code || 0);
+child.on("error", (error) => {
+  process.stderr.write(`torrentx setup: ${error.message}\n`);
+  process.exit(1);
 });
+child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));

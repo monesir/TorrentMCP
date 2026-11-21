@@ -1,89 +1,44 @@
 <#
 .SYNOPSIS
-    TorrentX One-Line Installer for Windows & Antigravity
-.DESCRIPTION
-    Installs the TorrentX skill, configures Aria2, and sets up Real-Debrid with zero hassle.
+    Run the verified Windows portable installer or set up an existing bundle.
+.EXAMPLE
+    .\install.ps1 -BundlePath 'D:\TorrentX\portable' -Yes
 #>
+[CmdletBinding()]
+param(
+    [string]$BundlePath,
+    [switch]$Yes
+)
 
-try {
-    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-    chcp 65001 > $null
-} catch {}
-
-$Host.UI.RawUI.WindowTitle = "TorrentX Installer"
-
-Write-Host @"
-===================================================================
-     _____                            _   __   __
-    |_   _|                          | |  \ \ / /
-      | | ___  _ __ _ __ ___ _ __   | |_  \ V / 
-      | |/ _ \| '__| '__/ _ \ '_ \  | __|  > <  
-      | | (_) | |  | | |  __/ | | | | |_  / . \ 
-      \_/\___/|_|  |_|  \___|_| |_|  \__|/_/ \_\
-      
-   [+] AI-Powered Media Engine & Antigravity Skill
-   [+] Real-Debrid Cloud Streaming, Aria2 & Subtitles
-===================================================================
-"@ -ForegroundColor Cyan
-
-$targetDir = Join-Path $env:USERPROFILE ".gemini\config\skills\torrentx"
-Write-Host "`n[*] Preparing skill directory: $targetDir" -ForegroundColor Yellow
-
-if (!(Test-Path $targetDir)) {
-    New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    throw 'TorrentX portable bundles currently support Windows x64 only.'
 }
 
-# Download latest repo zip from GitHub
-$zipUrl = "https://github.com/9jfcc/TorrentX/archive/refs/heads/main.zip"
-$tempZip = Join-Path $env:TEMP "TorrentX-main.zip"
-$tempExtract = Join-Path $env:TEMP "TorrentX-Extract"
+$setupArguments = @('setup')
+if ($Yes) { $setupArguments += '--yes' }
 
-Write-Host "[*] Downloading latest TorrentX bundle from GitHub..." -ForegroundColor Yellow
-Invoke-WebRequest -Uri $zipUrl -OutFile $tempZip -UseBasicParsing
-
-Write-Host "[*] Extracting and deploying skill files..." -ForegroundColor Yellow
-if (Test-Path $tempExtract) { Remove-Item $tempExtract -Recurse -Force }
-Expand-Archive -Path $tempZip -DestinationPath $tempExtract -Force
-
-$sourceSkills = Join-Path $tempExtract "TorrentX-main\skills\torrentx"
-if (Test-Path $sourceSkills) {
-    Copy-Item -Path "$sourceSkills\*" -Destination $targetDir -Recurse -Force
-    Write-Host "[+] Skill files deployed successfully!" -ForegroundColor Green
-} else {
-    Write-Host "[!] Warning: Could not locate skills directory inside bundle." -ForegroundColor Red
-}
-
-# Clean temp files
-Remove-Item $tempZip -Force -ErrorAction SilentlyContinue
-Remove-Item $tempExtract -Recurse -Force -ErrorAction SilentlyContinue
-
-# Verify Aria2
-Write-Host "[*] Checking Aria2 high-speed downloader..." -ForegroundColor Yellow
-$ariaPath = (Get-Command aria2c -ErrorAction SilentlyContinue)
-if (-not $ariaPath) {
-    Write-Host "[*] Aria2 not found. Installing automatically via Winget..." -ForegroundColor Cyan
-    try {
-        winget install aria2.aria2 --source winget --silent --accept-source-agreements --accept-package-agreements
-        Write-Host "[+] Aria2 installed successfully!" -ForegroundColor Green
-    } catch {
-        Write-Host "[!] Could not auto-install Aria2. You can install it manually: winget install aria2.aria2" -ForegroundColor DarkYellow
+if ($BundlePath) {
+    $bundle = (Resolve-Path -LiteralPath $BundlePath -ErrorAction Stop).Path
+    foreach ($relative in @('torrentx.exe', 'resources/sources.json', 'runtime/python.exe',
+            'runtime/media/ffprobe.exe', 'runtime/torrent/rqbit.exe', 'skills/torrentx/SKILL.md')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $bundle $relative) -PathType Leaf)) {
+            throw "Incomplete portable bundle: missing $relative"
+        }
     }
+    & (Join-Path $bundle 'torrentx.exe') @setupArguments
 } else {
-    Write-Host "[+] Aria2 is detected and ready!" -ForegroundColor Green
-}
-
-Write-Host "`n===================================================================" -ForegroundColor Green
-Write-Host "  [SUCCESS] TorrentX installed successfully in Google Antigravity!  " -ForegroundColor Green
-Write-Host "===================================================================" -ForegroundColor Green
-
-# Launch setup wizard if python is installed
-$pythonCmd = (Get-Command python -ErrorAction SilentlyContinue)
-if ($pythonCmd) {
-    $wizardScript = Join-Path $targetDir "setup_wizard.py"
-    if (Test-Path $wizardScript) {
-        Write-Host "`n[*] Launching Interactive Setup Wizard...`n" -ForegroundColor Cyan
-        & python $wizardScript
+    $launcher = Join-Path $PSScriptRoot 'npm/bin/torrentx.js'
+    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) {
+        throw 'Run this script from the repository, or supply -BundlePath for a complete portable bundle.'
     }
-} else {
-    Write-Host "`n[!] Please install Python 3 to run the AI assistant." -ForegroundColor Red
+    $node = Get-Command node -ErrorAction SilentlyContinue
+    if (-not $node) {
+        throw 'Node.js is required for release installation. Alternatively, download the portable bundle and supply -BundlePath.'
+    }
+    & $node.Source $launcher @setupArguments
+}
+if ($LASTEXITCODE -ne 0) {
+    throw "TorrentX setup failed with exit code $LASTEXITCODE."
 }
