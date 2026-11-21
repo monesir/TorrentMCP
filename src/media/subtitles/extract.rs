@@ -1,0 +1,215 @@
+//! Explicit, bounded extraction of indexed Matroska text subtitles.
+//! Index coverage is reported separately from successful file creation.
+use super::{SubtitleSamplingLimits, SubtitleSource};
+use crate::{
+    SearchError,
+    media::gateway::ReadGateway,
+    torrent::{RqbitService, TorrentPool, TorrentRuntime, TorrentService, TorrentServiceLimits},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    io::Write,
+    path::PathBuf,
+    sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant},
+};
+use tokio_util::sync::CancellationToken;
+
+fn limits() -> SubtitleSamplingLimits {
+    SubtitleSamplingLimits {
+        timeout_seconds: 30,
+        max_read_bytes: 32 * 1024 * 1024,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubtitleExtractRequest {
+    pub source: SubtitleSource,
+    pub stream_index: u64,
+    pub output_path: PathBuf,
+    #[serde(default = "limits")]
+    pub limits: SubtitleSamplingLimits,
+}
+
+impl SubtitleExtractRequest {
+    pub fn validate(&self) -> Result<(), SearchError> {
+        super::SubtitleTracksRequest {
+            source: self.source.clone(),
+            limits: self.limits.clone(),
+        }
+        .validate()?;
+        if self.stream_index > 10000
+            || self.output_path.file_name().is_none()
+            || self.output_path.try_exists()?
+            || !matches!(
+                self.output_path.extension().and_then(|s| s.to_str()),
+                Some("srt" | "ass" | "ssa")
+            )
+            || !self
+                .output_path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(std::path::Path::new("."))
+                .is_dir()
+        {
+            return Err(SearchError::InvalidRequest("Choose an exact subtitle stream_index and a NEW .srt/.ass/.ssa path in an existing directory; the extension must match the embedded codec".into()));
+        }
+        Ok(())
+    }
+}
+
+pub async fn extract_subtitle(
+    request: SubtitleExtractRequest,
+    runtime: &TorrentRuntime,
+    pool: Option<&TorrentPool>,
+    cancel: CancellationToken,
+) -> Result<Value, SearchError> {
+    request.validate()?;
+    let started = Instant::now();
+    let deadline =
+        tokio::time::Instant::now() + Duration::from_secs(request.limits.timeout_seconds);
+    let mut service = None;
+    let mut opened = None;
+    let mut read_state = None;
+    let extension = request.output_path.extension().unwrap().to_str().unwrap();
+    let reading = async {
+        let input = match &request.source {
+            SubtitleSource::Media { input } => input.clone(),
+            SubtitleSource::Torrent { .. } | SubtitleSource::TorrentFile { .. } => {
+                let limits = TorrentServiceLimits {
+                    timeout_seconds: request.limits.timeout_seconds,
+                };
+                let active = match pool {
+                    Some(pool) => pool.acquire(&cancel).await,
+                    None => RqbitService::start(runtime, &limits, &cancel)
+                        .await
+                        .map(Arc::new),
+                }
+                .map_err(|e| SearchError::Runtime(e.code.into()))?;
+                service = Some(active.clone());
+                let (torrent, file_id) = request.source.catalog_selection(active.as_ref()).await?;
+                let file = torrent.selected_file(file_id)?;
+                let input = active
+                    .open_file_on_demand(&torrent, file)
+                    .await
+                    .map_err(|e| SearchError::Runtime(e.code.into()))?;
+                opened = Some((torrent.clone(), file.clone()));
+                input
+            }
+        };
+        let gateway = ReadGateway::start(&input, request.limits.max_read_bytes).await?;
+        read_state = Some(gateway.state.clone());
+        let result = Box::pin(super::indexed_text::extract(
+            &gateway,
+            request.stream_index,
+            extension,
+        ))
+        .await;
+        let failure = gateway.state.failure.lock().unwrap().clone();
+        gateway.stop().await;
+        if let Some(failure) = failure {
+            return Err(SearchError::Runtime(failure));
+        }
+        result
+    };
+    let result = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(SearchError::Runtime("cancelled".into())),
+        result = tokio::time::timeout_at(deadline, Box::pin(reading)) => result.unwrap_or_else(|_| Err(SearchError::Runtime("reference_timeout".into()))),
+    };
+    let mut cleanup_ok = true;
+    if let Some(active) = service {
+        if let Some((torrent, file)) = opened {
+            cleanup_ok &= matches!(
+                tokio::time::timeout(Duration::from_secs(5), active.close_file(&torrent, &file))
+                    .await,
+                Ok(Ok(()))
+            );
+        }
+        if let Some(pool) = pool {
+            pool.touch().await;
+        } else {
+            cleanup_ok &= matches!(
+                tokio::time::timeout(Duration::from_secs(5), active.shutdown()).await,
+                Ok(Ok(()))
+            );
+        }
+    }
+    // No final or partial output exists until every indexed packet was read and
+    // the owned torrent reader was closed. create_new also handles output races.
+    let mut value = match result {
+        Ok((bytes, mut value)) if cleanup_ok && !cancel.is_cancelled() => {
+            let mut output = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&request.output_path)?;
+            if let Err(error) = output.write_all(&bytes).and_then(|_| output.sync_all()) {
+                drop(output);
+                let _ = std::fs::remove_file(&request.output_path);
+                return Err(error.into());
+            }
+            value["state"] = json!("completed");
+            value["output_path"] = json!(request.output_path);
+            value["bytes_written"] = json!(bytes.len());
+            value["sha256"] = json!(format!("{:x}", Sha256::digest(&bytes)));
+            value
+        }
+        Ok(_) => {
+            json!({"state":if cancel.is_cancelled() {"cancelled"} else {"failed"},"reason":if cancel.is_cancelled() {"cancelled"} else {"reference_cleanup_failed"}})
+        }
+        Err(error) => {
+            json!({"state":if cancel.is_cancelled() {"cancelled"} else {"partial"},"reason":extract_reason(error)})
+        }
+    };
+    value["source_identity"] = request.source.identity();
+    value["stream_index"] = json!(request.stream_index);
+    value["elapsed_ms"] = json!(started.elapsed().as_millis());
+    value["read_bytes_charged"] = json!(
+        read_state
+            .as_ref()
+            .map_or(0, |s| s.bytes_read.load(Ordering::Relaxed))
+    );
+    value["read_requests"] = json!(
+        read_state
+            .as_ref()
+            .map_or(0, |s| s.requests.load(Ordering::Relaxed))
+    );
+    value["read_budget_bytes"] = json!(request.limits.max_read_bytes);
+    value["limitations"] = json!([
+        "All indexed packets of the chosen track are extracted; an index alone does not prove complete track coverage",
+        "No video/audio payload scan, OCR, font extraction, translation, encoding repair or timing shift",
+        "P2P may fetch whole torrent pieces containing nearby data; the range budget measures requested reads"
+    ]);
+    Ok(value)
+}
+
+fn extract_reason(error: SearchError) -> String {
+    let message = error.to_string();
+    for code in [
+        "subtitle_index_missing",
+        "subtitle_index_incomplete",
+        "subtitle_index_invalid",
+        "subtitle_format_mismatch",
+        "unsupported_reference_codec",
+        "reference_stream_missing",
+        "reference_output_limit",
+    ] {
+        if message.contains(code) {
+            return code.into();
+        }
+    }
+    super::safe_reason(error)
+}
+
+pub fn extract_schema() -> Value {
+    let source = super::tracks_schema();
+    json!({"type":"object","properties":{
+        "source":source["properties"]["source"],
+        "stream_index":{"type":"integer","minimum":0,"maximum":10000,"description":"Exact GLOBAL index from subtitle_tracks, not ordinal within subtitles"},
+        "output_path":{"type":"string","description":"New .srt/.ass/.ssa path matching embedded codec, existing directory, no overwrite"},
+        "limits":{"type":"object","properties":{"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":30},"max_read_bytes":{"type":"integer","minimum":65536,"maximum":134217728,"default":33554432}},"additionalProperties":false}
+    },"required":["source","stream_index","output_path"],"additionalProperties":false})
+}

@@ -2,6 +2,22 @@
 
 `inspect_media` يقرأ خصائص الحاوية والمسارات بواسطة ffprobe ويعيدها منفصلة عن ادعاءات أسماء الإصدارات. لا يعدل الملف أو يقيس الجودة الإدراكية.
 
+في Matroska يحاول الفاحص قراءة Info وTracks وTags وعينة حزم محدودة مباشرة عبر
+فهارس الحاوية، ويقدمها إلى FFprobe دون محتوى الخطوط المرفقة. يبقى ترتيب المسارات
+ومعرّفاتها وبياناتها الأصلية محفوظة؛ لا يجري إعادة ترميز أو تعديل للملف.
+تعلن `probe_method: matroska_compact_headers` هذا المسار، وتظهر
+`attachment_font_payloads_not_read` عند تجاوز محتوى الخطوط. الصور والمرفقات غير
+المدعومة والتخطيطات التي لا تكفي عينتها تعود إلى الفحص المعتاد
+`ffprobe_direct` ضمن **الميزانية والمهلة نفسيهما**؛ لا ترفع الحدود تلقائيا.
+يشتق البتريت الإجمالي من حجم المصدر الأصلي ومدته مع إعلان أساس الاشتقاق؛
+تظل أحجام المسارات وبتريتها المأخوذة من الوسوم موسومة بأنها إحصاءات الحاوية.
+
+للتحقق من هذا المسار على Windows يستخدم
+`python scripts/verify-matroska-probe.py --program NEW_EXE --baseline-program OLD_EXE --ffmpeg FFMPEG --ffprobe FFPROBE --output NEW_DIRECTORY`
+ملفا اختباريا من خمسة مسارات ومرفق خطوط كبير؛ يقارن جميع حقول المسارات بالفاحص
+المعتاد ويقيس بايتات المصدر، ويحفظ النتائج في مجلد جديد فقط. يتطلب FFmpeg
+وFFprobe وخط `C:/Windows/Fonts/arial.ttf` (يمكن تغييره بـ`--font`).
+
 ```powershell
 .\torrentx.exe agent --request .\examples\inspect-media.json
 ```
@@ -14,6 +30,7 @@
 
 - `input: {kind: local_file, path}`: ملف عادي غير فارغ. تمر القراءة عبر بوابة HTTP مؤقتة على 127.0.0.1 ومنفذ عشوائي وتغلق عند النهاية أو الإلغاء.
 - `input: {kind: download_service, url, size_bytes}`: رابط HTTP لملف واحد معلوم الحجم على IP loopback مثل 127.0.0.1 أو [::1]. لا تقبل أسماء DNS أو redirects أو بيانات دخول في authority. يسمح برمز وصول في query؛ لا يعاد الرابط في التقرير.
+- `input: {kind: remote_https, url, size_bytes?}`: رابط HTTPS مباشر لملف سحابي. يحظر العناوين الخاصة والمحجوزة، وتفحص إجابات DNS وقت الاتصال، دون proxy أو redirects. عند غياب الحجم، يكتشفه طلب نطاق من بايت واحد محسوب ضمن الميزانية. يظل ffprobe متصلا بالبوابة المحلية، ولا يظهر الرابط الموقع في التقرير. واجهة `inspect_stream` تحل رابط Torrentio المحدد محليا قبل استخدام هذا المسار.
 - `limits: {timeout_seconds: 60, max_read_bytes: 16777216}` افتراضيا. الحدود 1..120 ثانية و64 KiB..128 MiB.
 - `selection: {audio_languages: [zh], subtitle_languages: [ar, en], video_stream_index?: 0}`: لغات بحروف صغيرة بطول 2 أو 3. تطبع الرموز المعروفة مثل eng/en وchi/zho/zh وara/ar. und/mul/zxx لا تصلح طلب لغة.
 

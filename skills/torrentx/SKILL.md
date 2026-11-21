@@ -1,77 +1,220 @@
 ---
 name: torrentx
-description: Find, stream, and download movies, series, anime, and episodes with instant Real-Debrid cloud caching, high-speed Aria2 downloads, Arabic subtitles, and alass audio synchronization.
+description: Find torrents and verify what is really inside them with torrentx. Use when the user asks for a movie, series, anime or other release, asks which release is best, or wants to know a torrent file's real resolution, codecs, audio or subtitle tracks.
 ---
 
-# 🎬 TorrentX Autonomous Entertainment Skill
+# torrentx
 
-## ⚡ THE SINGLE-COMMAND PROTOCOL (القاعدة الصارمة لتنفيذ الأوامر فوراً)
+torrentx searches torrent sites, lists the files inside a torrent, and reads a file's real streams with ffprobe through bounded peer or HTTPS reads. Full downloading and playback are separate, explicitly requested execution operations.
 
-**CRITICAL INSTRUCTION FOR ALL AI ASSISTANTS & AGENTS:**
-When the user asks in natural language to download, stream without downloading, search, or play any movie, series, episode, or anime:
-> **YOU MUST PERFORM EXACTLY ONE TOOL CALL:** Run the single command below via PowerShell.
-> **DO NOT write text or pretend you downloaded it without actually executing the tool!**
+## 1. Using torrentx
+
+### Which interface
+
+Use the connected MCP tools directly. Start ordinary release discovery with `search`; list files, inspect streams or check subtitle timings only as the request needs. The server keeps sources loaded and one torrent session warm. Read this guide and the relevant domain guide once; inspect schemas only for the tool you need, and consult implementation code only to diagnose an actual tool defect.
+
+Without MCP, use the command line and pipe the request on stdin. Do not write request files.
 
 ```powershell
-python "$env:USERPROFILE\.gemini\config\skills\torrentx\ai_assistant.py" '<user prompt exactly>'
+'{"schema_version":1,"operation":"search","search":{"query":"The Bear S03","category":"tv","sources":["eztv"]},"analysis":{"target":{"title":"The Bear","season":3}}}' | torrentx agent
 ```
 
-### 🛑 CRITICAL WARNING AGAINST HALLUCINATION (تحذير صارم ضد الردود الوهمية):
-- **NEVER** output a message saying "أبشر تم تجهيز طلبك وبدء التحميل" without actually invoking `run_command`!
-- You MUST call `run_command` with the exact python command above.
-- The python script will perform the real download in 2 seconds and print the verified status.
-- Return the EXACT output printed by the script to the user.
+On the command line every request carries `schema_version: 1` and `operation` (`find`, `search`, `torrent_files`, `inspect_torrent`, `inspect_media`); the MCP server adds both itself. Run `torrentx serve` in the background first if you will make more than one request: `agent` forwards to it and keeps the same warm session.
 
-### 🚫 STRICT PROHIBITIONS (ممنوع منعاً باتاً):
-1. **DO NOT** inspect or read `ai_assistant.py`, `debrid_manager.py`, or any `.py` files.
-2. **DO NOT** manually test `aria2c`, check background processes, or verify configs.
-3. **DO NOT** manually query Torrentio, Real-Debrid APIs, or scrape subtitle sites.
-4. **DO NOT** write scratch scripts, test curl commands, or run step-by-step loops.
-5. **DO NOT** call MCP peer-to-peer probing tools (`find`, `inspect_torrent`), as P2P takes minutes and times out.
+### Evidence and routing in the final answer
 
----
+- For subtitle compatibility, start with `subtitle_tracks`, then one comparison
+  against the explicitly chosen dialogue track. `inspect_torrent` only lists
+  streams; its success or failure is not a subtitle timing comparison. Use a
+  general A/V probe only for a separately requested A/V property or an explicit
+  unsupported-container investigation, rather than as a substitute for timing.
+- A subtitle reused from an earlier turn needs current evidence: read that exact
+  file or obtain a fresh download/repair result before claiming its contents,
+  cue count or encoding. Otherwise label the path as an unverified earlier file.
+- Recommend a name-labelled Remux as a source-preserving candidate, not proven
+  highest visual quality. Remux means no re-encoding of the existing streams;
+  those streams may already be compressed. FLAC is lossless compression.
+- `uncertain` means insufficient evidence, not proof that timing mismatches.
+  `compatible_samples` remains a sample result, never a verified-line percentage.
+- Report unavailable sources and result caps when they limit the search. Preserve
+  returned hashes and counts; do not add `+` to an exact seeder count.
+- Give whole-request elapsed time only from observed start/end timestamps. Tool
+  durations alone omit agent time; if timing was not measured, say so.
 
-### 🌟 Why this SINGLE command handles EVERYTHING in 1.5 seconds:
-`ai_assistant.py` is the unified master engine. In a single execution, it autonomously performs:
-1. **Natural Language Understanding:** Extracts title, season, and episode with 100% deterministic accuracy.
-2. **Quality & Codec Scoring:** Selects the highest quality release (Remux / 4K / 1080p untouched), excludes foreign audio dubs, and avoids low-quality AV1 unless requested.
-3. **Instant Cloud Streaming vs Download:**
-   - **Stream Request** (`شغل`, `بدون تحميل`, `stream`, `بث مباشر`): Resolves the direct Real-Debrid HTTPS link and opens **MPC-HC** immediately with Arabic subtitles loaded!
-   - **Download Request** (`حمل`, `نزله`, `تحميل`): Pulls the Real-Debrid cloud cache and launches 16-connection **Aria2** download directly into `%USERPROFILE%\Downloads`.
-4. **Arabic Subtitles & Audio Sync:** Fetches matching Arabic subtitles, names them identically to the video, and triggers `alass` waveform audio synchronization.
-5. **Report Generation:** Generates a structured, beautiful Arabic Markdown report. **Simply return its stdout output to the user!**
+### Which tool
 
----
+| The user wants | Call |
+| --- | --- |
+| A release, one episode, or a quality recommendation | Focused `search`; use names/source evidence and state what was not inspected |
+| Several inspected releases to compare | `find` |
+| Only to see what exists, or names to choose from | `search` |
+| What is inside a torrent they gave or you found | `torrent_files` |
+| Embedded subtitle choices for a timing check | `subtitle_tracks` on the chosen video; choose the reference yourself |
+| Subtitle timing remains unknown or reference discovery fails | Report "تم تنزيل الترجمة؛ التزامن غير متحقق". Download, encoding repair, release names and plausible timestamps do not establish synchronization. Never claim embedded extraction unless `subtitle_extract` returned a saved output. |
+| Save a chosen embedded subtitle | `subtitle_extract` with exact source, global stream index and a new matching `.ass`/`.srt`/`.ssa` path; inspect coverage flags |
+| The real streams of specific files | `inspect_torrent` with `file_ids` |
+| The real streams of a typical episode | `inspect_torrent` with `sample_files: 1` |
+| The streams of a file already on this computer | `inspect_media` |
 
-## 🛠️ Reference CLI Utilities (For Specific Admin Tasks Only)
+For movie, series or anime viewing, `torrentio_streams` is an optional route when the user selected Torrentio. Research the exact IMDb or Kitsu identity, then supply `media_type`, `id` and optional `providers` (Torrentio source IDs). It lists releases; you choose one. A configured cloud service may provide a stream that avoids waiting for torrent peers. Read [torrentio.md](torrentio.md) for configuration and the independent inspection/play/download calls. Cache labels and languages in release names remain claims. Native search and inspection stay available.
 
-The following commands are ONLY for explicit user administrative requests:
+For direct torrent research, a useful result normally needs a focused search and your assessment of its evidence. Add one file listing when you need an exact pack member or file size. Add stream inspection when the user requests it or a concrete condition needs verification, such as actual audio languages, HDR or per-track bitrate. A request for "best quality" alone does not require probing every contender; distinguish a source-based recommendation from verified visual quality, which ffprobe cannot measure. `find` remains available when an inspected comparison is wanted; its three-file pack sampling costs more time.
 
-### 1. Media Player & Configuration Wizard
-- Launch Dark-Mode Setup Wizard:
-  ```powershell
-  python "%USERPROFILE%\.gemini\config\skills\torrentx\setup_wizard.py"
-  ```
-- Preferred Player: Configured in `~/.gemini/config/debrid.json` (Default: `mpc` for MPC-HC).
+For subtitle operations prefer `source:{kind:"torrent_file",reference:<exact result reference>,file_id:<chosen ID>}`; do not transcribe a full catalog. Metadata-only `torrent_files` defaults to 15 seconds; increase explicitly for a justified slow-swarm attempt.
 
-### 2. Multi-Bot Remote Manager (Telegram & Discord)
-- Run bots concurrently in background (~0% CPU/RAM):
-  ```powershell
-  python "%USERPROFILE%\.gemini\config\skills\torrentx\run_all_bots.py" --silent
-  ```
+When synchronized subtitles are requested, checking the chosen video's subtitle reference is justified. For Matroska use `subtitle_tracks`, choose a full-dialogue text track from its tags, then `prepare_subtitles` (or independent download/comparison tools). This does not require a general video/audio probe. Timing evidence applies to that exact release/file; do not extend it to another recommendation. Search for external subtitles in parallel with torrent work once work/episode identity is known. Do not repeat an IMDb/season/episode provider lookup with only a different title alias if it already returned the same usable records.
 
-### 3. Weekly Episode Tracking (Series Monitor)
-- Add a show to automated tracking:
-  ```powershell
-  python "%USERPROFILE%\.gemini\config\skills\torrentx\series_monitor.py" add "<title>" <season> <last_ep>
-  ```
-- Check tracked shows:
-  ```powershell
-  python "%USERPROFILE%\.gemini\config\skills\torrentx\series_monitor.py" check
-  ```
+### Building a request
 
-### 4. Audio Subtitle Synchronization (alass)
-- Manually sync subtitle to video:
-  ```powershell
-  python "%USERPROFILE%\.gemini\config\skills\torrentx\subtitle_manager.py" sync "<video_path>" "<subtitle_path>"
-  ```
+For independent storage planning/reservations, dialogue duplicate groups, optional
+sync-engine fallback, verified mux to a NEW file or an explicitly scheduled
+download watcher, read [postprocessing.md](postprocessing.md). Search, release
+choice and subtitle/reference choice remain yours. These actions never run merely
+because a release was found. Use `execution_status` for the watcher's durable job.
+
+Translate the user's words into fields; do not add wishes they did not express.
+
+- `analysis.target`: the title, plus `year`, `season`, `part` or `episodes` when the user named them. When the user wants a whole season, put the season's full episode range from your research in `episodes` together with `season`: `find` then checks each pack's file list and reports the episodes it lacks in `coverage.missing`; `coverage.complete: true` means every requested episode has a file. Put other names the work is released under (romaji, English, original) in `aliases`.
+- `analysis.constraints`: only what the user requires. A release whose name contradicts a constraint is excluded; one whose name says nothing is uncertain.
+- For **only matching releases**, use `analysis.filters` in native `search`/`find`, or `filters` in `torrentio_streams`. These run before result limits. Combine `formats:["remux"]`, `release_sources:["bluray"]`, `resolutions:[2160]` and `size:{"gt":"20 GB"}` as needed. Torrentio also supports `cached_only:true`, `services` and `transports`. Missing/ambiguous facts do not pass; never relax conditions just to return something. Read [the filter reference](filters.md) for exact units, size scope and cache-claim limits.
+- `analysis.preferences`: ordered lists, best first. Supported keys are `resolutions`, `codecs`, `audio_languages`, `coverage` and `formats`. They rank and never exclude. `release_sources` belongs in `analysis.filters` for a required source; it is not a preferences key.
+- `media.constraints` and `media.preferences`: the same idea checked on the inspected streams (`min_video_height`, `video_codecs`, `audio_languages`, `subtitle_languages`, bitrate and size bounds). `rank_by` sets which criterion decides first.
+- Languages are ISO 639-1 codes: `en`, `ja`, `ar`.
+- `search.category` narrows sources (`anime`, `tv`, `movies`, ...); omitted means `all`. Start with an explicit `search.sources` shortlist suited to the work and the user's enabled sources; for anime, for example, `['nyaasi', 'animetosho_community_006']`. These IDs select exactly those registered sources. Expand when results are missing or another contender could change the quality decision. Omitted/empty IDs use the broader category defaults: matching specialist scopes and general sites with a filter for that category. General sites offering only `all` are not added implicitly. `torrentx sources` lists IDs, scope and category support; unknown IDs are errors.
+
+Pass a search result's `reference` back exactly as it came. A magnet the user pasted needs only `{"kind": "magnet", "uri": "magnet:?..."}`.
+
+### Time
+
+- `search` time depends on the selected sources. Their default concurrency is four, so dozens of sources run in batches; each has its own timeout. Prefer a focused list before increasing parallelism.
+- `torrent_files` waits for the torrent's metadata from peers, up to `limits.timeout_seconds` (default 90).
+- Listing a 200 GB torrent does not download 200 GB: this call reads its metadata/file index. File count, metadata availability and peers can affect time; do not infer a long wait just from the pack's byte size. Reuse the returned full catalog for an explicit `inspect_torrent` file selection instead of resolving the same reference again.
+- Each inspection then reads the file's headers, up to `inspection_limits.timeout_seconds` (default 60, at most 120).
+- `find` therefore takes one to several minutes. Tell the user it is running; do not start a second identical call while the first is in progress.
+
+### Reading the reply
+
+Every reply has a `status`:
+
+| `status` | Meaning |
+| --- | --- |
+| `completed` | Everything asked for was done. |
+| `partial` | Real results, with some parts missing: a source failed, or some inspections failed. Use what is there and say what is missing. |
+| `failed` | The work ran and nothing usable came of it; read `error`. |
+| `error` | The request was rejected before any work, usually `invalid_request`; fix it from `error.message`. |
+| `cancelled` | The call was stopped. |
+
+The MCP server returns a compact view by default. Ask for `view: "full"` only when you need the per-token evidence behind a verdict; it is many times larger. `max_results` (default 20) controls how many search results the compact view shows.
+
+In a compact `find` reply, each candidate either has `verified` (the container and streams ffprobe read from its file) and `unmet` (the conditions that file did not meet), or it has `inspection_error` and nothing else. Only candidates with `verified` have a `position`. A candidate may also carry `coverage`, the episodes found in its file names per season with `gaps` and `duplicates`, and `consistency`, how its other sampled files differ from the compared one; a difference such as an episode without the English subtitles is worth telling the user. `find` already retried a `probe_timeout` once by itself; a candidate with `attempts: 2` and still an `inspection_error` failed twice, so retry it with `inspect_torrent` only if it matters, with a larger timeout.
+
+In `search.sources`, each source reports `completed` or `failed` with its error, and a failed one has a `failure_kind`. `search.source_failures` groups the failed sources by kind. Failed sources mean fewer results, not that the release does not exist.
+
+### When something fails
+
+| Code | What happened | What to do |
+| --- | --- | --- |
+| `probe_timeout` | Peers sent the file's header too slowly. | Retry once with `inspection_limits.timeout_seconds` raised (up to 120). The partial download is kept, so the retry continues it. |
+| `torrent_service_timeout` | The torrent's metadata never arrived: no peer answered. | Retry once with a larger `limits.timeout_seconds`. If it fails again, the swarm is unreachable from here; the network may block BitTorrent. Say so; do not loop. |
+| `read_budget_exceeded` | The headers were larger than `inspection_limits.max_read_bytes`. | Retry with a larger budget if the file matters. |
+| `no_media_files` | The torrent has no video or audio files to inspect. | Report it. |
+| `torrent_identity_mismatch`, `torrent_catalog_changed`, `torrent_metadata_invalid` | The torrent is not what the reference said, or is broken. | Do not retry; report it. |
+| `torrent_service_unavailable`, `torrent_service_failed` | The local torrent engine failed. | Retry once; if it persists, report the message. |
+| `invalid_request` | The request is malformed. | Fix the request from the message and call again. |
+
+Source failures by `failure_kind`:
+
+| Kind | Likely cause | What to say or do |
+| --- | --- | --- |
+| `dns_failed` | The name did not resolve through the system DNS nor through encrypted DNS: the domain is probably gone. | Say the site seems to be gone. |
+| `connection_reset`, `network_unreachable` | The network blocks the site. | Say the site is blocked from this network. |
+| `bot_challenge` | Cloudflare's browser check: the site admits only a real browser. | Nothing to retry; torrentx does not get past it. |
+| `refused` | The site refused the request (HTTP 401/403). | Nothing to retry. |
+| `rate_limited` | Too many requests. | Retry later, not now. |
+| `not_found` | The site changed its search address. | Nothing to retry; torrentx needs an update for it. |
+| `site_error` | The site or its proxy is down. | Retry later. |
+| `timeout`, `tls_failed` | Slow, overloaded, or filtered. | One retry at most. |
+| `not_configured` | Needs local setup (Jackett). | Ignore unless the user set it up. |
+
+When an important source for the field fails (for anime, `nyaasi`), say so: the search is missing its main source, and the best release may not be in the results. Do not retry blocked sources in a loop.
+
+A failed inspection means nothing about that file's streams is known. Say it was not inspected; do not fill the gap from the release name or from memory.
+
+## 2. Know the field before searching
+
+Release names, sources and quality differ by field. Before the first search, decide which field the request belongs to and read its file in this folder:
+
+| The request is about | Read |
+| --- | --- |
+| Anime: TV series, OVA, ONA or anime films | [anime.md](anime.md) |
+| Films (not anime) | [movies.md](movies.md) |
+| TV series (not anime) | [series.md](series.md) |
+| Music: albums, discographies, singles | [music.md](music.md) |
+| Games | [games.md](games.md) |
+
+The field file tells you what to look up on the web about the work, which kinds of release exist, how they are named, and which sources carry them. Do that research first, then build the request from what you learned: the right titles and aliases, the right season and episode numbering, the right sources and constraints.
+
+For a field with no file yet, still look the work up on the web first (official and alternative titles, year, seasons and episode counts) rather than searching on the user's wording alone.
+
+In every field, a bigger file is not a better one. Codec efficiency, extra audio and subtitle tracks, disc structures and upscales all change size without changing quality the same way. Compare verified streams against what the user asked for.
+
+Keep what the web told you apart from what torrentx verified, and say which is which when you report.
+
+
+## 4. Execute an agent-selected action (optional)
+
+The agent owns research, sources, identity, constraints, release comparison and the final explanation. Use the native tools above and the domain guide first. The Python executor never searches titles, selects quality, or interprets natural-language requests.
+
+After selecting the exact release/files, call only the MCP operation the user needs: `download`, `play`, `subtitle_search`, `subtitle_download`, `subtitle_repair_encoding`, `subtitle_shift`, `subtitle_sync`, or `execution_status` (`status` in the JSON CLI). Each is independent; downloading does not implicitly play a video, fetch a subtitle, or synchronize one.
+
+Read [the JSON execution contract](execution.md) before calling it. Prefer the independent MCP tool. Without MCP, use a UTF-8 request file and invoke the Python entry point **relative to this SKILL.md**, regardless of whether the skill is installed in Codex, Claude Code, or Antigravity:
+
+```powershell
+# Set this to the absolute path of the skill directory you actually loaded.
+$skillDir = 'C:\path\to\the\loaded\torrentx\skill'
+python (Join-Path $skillDir 'ai_assistant.py') download --request 'C:\path\to\download-request.json'
+```
+
+A saved JSON request is data. Do not interpolate the user's words into PowerShell commands. The original native `torrentx agent` interface can still use stdin as described above.
+
+Read `state`, `error`, and the result before explaining the outcome. `submitted` is a downloader acknowledgement, not a completed or verified download. `needs_selection` means return to the agent's file-selection step; `waiting_provider` means the provider is still preparing the chosen torrent. Do not retry `download` blindly: use the returned `job_id` with `status`, then the returned `transfer_id` to resume the same cloud transfer. `status` does not submit another download.
+
+Report measured facts from native inspection separately from title claims and execution state. Never relay an executor result as a claim that a release is a Studio Master, a verified Remux, the best quality, or that a file finished downloading.
+
+When locating, matching or adjusting subtitles, read [subtitles.md](subtitles.md).
+It distinguishes embedded tracks, torrent sidecars and external candidates;
+documents `torrent_subtitle_download`, release-aware `subtitle_search` and
+`subtitle_sync` against selected audio/embedded tracks or a known-synced subtitle.
+Matching evidence and `adjusted_unverified` timing are not a guarantee of synchronization.
+
+For speed, prefer `compare_subtitles` (local/P2P/HTTPS) or
+`compare_stream_subtitles` (Torrentio) to compare chosen candidates against a
+full-dialogue embedded reference. All candidates share short samples and a
+bounded read; repeated comparisons reuse the process cache. Choose the candidate
+from the evidence. A supported constant offset can use independent `subtitle_shift`
+without an external synchronization engine. Drift, contradictory or sparse samples
+need further agent judgment; do not silently trigger a whole-video/audio fallback.
+
+After choosing external subtitle records, optional MCP `prepare_subtitles`
+downloads them and compares the ready files in one call, retaining your IDs and
+per-stage failures. Use an existing absolute `output_dir` and fresh output names;
+create a new directory first if needed. Encoding repair requires explicit `repair_encoding:true`;
+there is no implicit timing shift or winner selection. See `subtitles.md`.
+Use the connected MCP tools directly; do not repeat installation/path audits
+during a media request. An absent tool indicates an older client build.
+
+For one episode in a pack, list files once when exact selection is needed and
+reuse its catalog/file ID; inspect only for a concrete verification need.
+`find` samples typical episodes and is not an exact episode selector. Subtitle
+search can run while inspection is running once work/episode identity is known.
+Choose the reference from language/title/disposition evidence; never silently
+take a signs-only track. Report total wall time from first search to ready
+results, including startup and failures; warm/cache timings are separate metrics.
+
+For indexed Matroska the timing reader skips media payloads and reports
+`reference.evidence_source:matroska_subtitle_cue_index`. Other formats retain the
+bounded packet path and may remain uncertain. Subtitle download encoding warnings
+must be surfaced; `subtitle_repair_encoding` explicitly fixes a reversible mix-up
+on a separate copy without changing timings. See the subtitle guide.
+
+Cloud downloads accept all seven configured services: realdebrid, alldebrid, offcloud, torbox, premiumize, debridlink, easydebrid. Provider transfer IDs must carry their service. Respect waiting_provider, needs_selection and cache_miss; status never launches a download. See execution.md and the provider capability flags.

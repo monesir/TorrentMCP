@@ -1,0 +1,786 @@
+//! Bounded local Python bridge. Research and selection remain native/agent work.
+use crate::{
+    SearchError,
+    media::{
+        MediaInput, MediaInspectionLimits, MediaInspectionRequest, StreamSelection, inspect_media,
+    },
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::{Duration, Instant},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone)]
+pub struct ExecutionBridge {
+    pub python: PathBuf,
+    pub skill_directory: PathBuf,
+}
+
+pub const TOOLS: &[&str] = &[
+    "storage",
+    "subtitle_deduplicate",
+    "media_mux",
+    "download_watch",
+    "subtitle_repair_encoding",
+    "subtitle_shift",
+    "download",
+    "play",
+    "subtitle_search",
+    "subtitle_download",
+    "subtitle_sync",
+    "execution_status",
+    "torrentio_streams",
+    "inspect_stream",
+    "compare_stream_subtitles",
+];
+
+fn failure(code: &str, message: &str) -> Value {
+    json!({"schema_version":1, "state":"failed", "error":{"code":code,"message":message}})
+}
+
+impl ExecutionBridge {
+    async fn run(
+        &self,
+        script: &str,
+        request: Value,
+        cancel: CancellationToken,
+        seconds: u64,
+    ) -> Value {
+        let path = self.skill_directory.join(script);
+        if !path.is_file() {
+            return failure(
+                "executor_unavailable",
+                "Bundle skills/torrentx beside torrentx, or set TORRENTX_SKILL_DIR to that directory",
+            );
+        }
+        let mut command = Command::new(&self.python);
+        command
+            // Embedded Python's _pth omits the script directory. Bootstrap it
+            // explicitly so sibling modules work in the portable package too.
+            .arg("-c")
+            .arg("import runpy,sys; from pathlib import Path; p=sys.argv[1]; sys.argv=[p]; sys.path.insert(0,str(Path(p).resolve().parent)); runpy.run_path(p,run_name='__main__')")
+            .arg(&path)
+            .env("PYTHONIOENCODING", "utf-8")
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        command.creation_flags(0x08000000);
+        if cancel.is_cancelled() {
+            return json!({"state":"cancelled"});
+        }
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(_) => {
+                return failure(
+                    "python_unavailable",
+                    "Set --python to Python with the skill's dependencies installed",
+                );
+            }
+        };
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let response_limit =
+            if script == "torrentio.py" && request["operation"] == "torrentio_candidates" {
+                32 * 1024 * 1024
+            } else {
+                8 * 1024 * 1024
+            };
+        let work = async {
+            let payload = serde_json::to_vec(&request).map_err(std::io::Error::other)?;
+            stdin.write_all(&payload).await?;
+            stdin.shutdown().await?;
+            drop(stdin);
+            let mut bytes = Vec::new();
+            stdout
+                .take(response_limit as u64 + 1)
+                .read_to_end(&mut bytes)
+                .await?;
+            if bytes.len() > response_limit {
+                return Err(std::io::Error::other(
+                    "Executor response exceeds its byte limit",
+                ));
+            }
+            let status = child.wait().await?;
+            Ok::<_, std::io::Error>((bytes, status))
+        };
+        let output = tokio::select! {
+            _ = cancel.cancelled() => Err("cancelled"),
+            result = tokio::time::timeout(Duration::from_secs(seconds), work) => match result {
+                Err(_) => Err("executor_timeout"), Ok(result) => Ok(result),
+            },
+        };
+        // A synchronization engine may itself own ffmpeg. Reap that tree before
+        // killing its Python parent on cancellation/deadline (downloaders keep
+        // their separately authorized detached-launch behavior).
+        #[cfg(windows)]
+        if script == "ai_assistant.py"
+            && matches!(request["operation"].as_str(), Some("subtitle_sync" | "media_mux"))
+            && output.is_err()
+            && let Some(pid) = child.id()
+        {
+            let mut cleanup = Command::new("taskkill");
+            cleanup
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(0x08000000)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let _ = tokio::time::timeout(Duration::from_secs(15), cleanup.status()).await;
+        }
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        match output {
+            Err(code) => json!({"schema_version":1,"state":code,"side_effects_unknown":true}),
+            Ok(Err(_)) => failure(
+                "executor_io_failed",
+                "Local executor failed to return a bounded response",
+            ),
+            Ok(Ok((bytes, status))) => match serde_json::from_slice::<Value>(&bytes) {
+                Ok(value)
+                    if value.is_object()
+                        && value.get("state").and_then(Value::as_str).is_some()
+                        && (status.success()
+                            || matches!(value["state"].as_str(), Some("failed" | "partial"))) =>
+                {
+                    value
+                }
+                _ => failure(
+                    "executor_protocol_failed",
+                    "Local executor returned no valid JSON result; check installed skill dependencies",
+                ),
+            },
+        }
+    }
+
+    pub async fn call(
+        &self,
+        tool: &str,
+        mut arguments: Value,
+        ffprobe: &Path,
+        cancel: CancellationToken,
+    ) -> Value {
+        let Some(object) = arguments.as_object_mut() else {
+            return failure("invalid_request", "Arguments must be an object");
+        };
+        if object.contains_key("operation") || object.contains_key("schema_version") {
+            return failure(
+                "invalid_request",
+                "MCP supplies operation and schema_version; omit both fields",
+            );
+        }
+        if tool == "inspect_stream" {
+            return self.inspect(arguments, ffprobe, cancel).await;
+        }
+        if tool == "compare_stream_subtitles" {
+            return self
+                .compare_stream_subtitles(arguments, ffprobe, cancel)
+                .await;
+        }
+        if tool == "torrentio_streams" && object.contains_key("filters") {
+            let filters = match crate::torrentio::TorrentioFilters::parse(
+                object.remove("filters").unwrap(),
+            ) {
+                Ok(value) => value,
+                Err(error) => return failure("invalid_request", &error.to_string()),
+            };
+            let limit = match object.get("limit") {
+                None => 30,
+                Some(value) => match value.as_u64().filter(|n| (1..=200).contains(n)) {
+                    Some(n) => n as usize,
+                    None => return failure("invalid_request", "limit must be 1..200"),
+                },
+            };
+            object.insert("schema_version".into(), json!(1));
+            object.insert("operation".into(), json!("torrentio_candidates"));
+            let data = self
+                .run("torrentio.py", arguments, cancel.clone(), 120)
+                .await;
+            if data["state"] != "completed" {
+                return data;
+            }
+            let signal = cancel.clone();
+            let registration = match tokio::task::spawn_blocking(move || {
+                crate::torrentio::filter_candidates(data, filters, limit, signal)
+            })
+            .await
+            {
+                Ok(Ok(value)) => value,
+                _ if cancel.is_cancelled() => return json!({"state":"cancelled"}),
+                _ => {
+                    return failure(
+                        "filtering_failed",
+                        "Torrentio metadata could not be filtered; no stream was resolved",
+                    );
+                }
+            };
+            let mut result = self.run("torrentio.py", registration, cancel, 30).await;
+            result["operation"] = json!("torrentio_streams");
+            return result;
+        }
+        object.insert("schema_version".into(), json!(1));
+        object.insert(
+            "operation".into(),
+            json!(if tool == "execution_status" {
+                "status"
+            } else {
+                tool
+            }),
+        );
+        let script = if tool == "torrentio_streams" {
+            "torrentio.py"
+        } else {
+            "ai_assistant.py"
+        };
+        let seconds = match tool {
+            "subtitle_sync" => 600,
+            "media_mux" => arguments["timeout_seconds"].as_u64().unwrap_or(300).min(1800) + 20,
+            _ => 120,
+        };
+        self.run(
+            script,
+            arguments,
+            cancel,
+            seconds,
+        )
+        .await
+    }
+
+    async fn inspect(&self, arguments: Value, ffprobe: &Path, cancel: CancellationToken) -> Value {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Request {
+            stream_id: String,
+            #[serde(default)]
+            allow_provider_download: bool,
+            #[serde(default)]
+            limits: MediaInspectionLimits,
+            #[serde(default)]
+            selection: StreamSelection,
+        }
+        let request = match serde_json::from_value::<Request>(arguments) {
+            Ok(value) => value,
+            Err(_) => {
+                return failure(
+                    "invalid_request",
+                    "Supply stream_id, optional allow_provider_download, limits and selection",
+                );
+            }
+        };
+        let started = Instant::now();
+        // Validate inspection limits before any provider side effect.
+        let validation = MediaInspectionRequest {
+            input: MediaInput::LocalFile {
+                path: "validation".into(),
+            },
+            limits: request.limits.clone(),
+            selection: request.selection.clone(),
+        };
+        if let Err(error) = validation.validate() {
+            return failure("invalid_request", &error.to_string());
+        }
+        let mut resolved = self.run("torrentio.py", json!({"schema_version":1,"operation":"resolve_stream", "stream_id":request.stream_id,
+            "allow_provider_download":request.allow_provider_download}), cancel.clone(), 45).await;
+        // Remove the private URL before creating any tool output, including failures.
+        let url = resolved
+            .as_object_mut()
+            .and_then(|o| o.remove("url"))
+            .and_then(|v| v.as_str().map(str::to_owned));
+        if resolved["state"] != "ready" {
+            return resolved;
+        }
+        let Some(url) = url else {
+            return failure(
+                "missing_stream_url",
+                "Provider returned no direct media URL",
+            );
+        };
+        let input = MediaInspectionRequest {
+            input: MediaInput::RemoteHttps {
+                url,
+                size_bytes: None,
+            },
+            limits: request.limits,
+            selection: request.selection,
+        };
+        let outcome = inspect_media(input, ffprobe, cancel).await;
+        match outcome {
+            Ok(outcome) => json!({"schema_version":1,"operation":"inspect_stream",
+                "state": if outcome.report.is_none() {"failed"} else if outcome.failure_code.is_some() {"partial"} else {"completed"},
+                "stream":resolved["stream"], "media":outcome.report,
+                "failure_code":outcome.failure_code, "diagnostic":outcome.diagnostic,
+                "elapsed_ms":started.elapsed().as_millis(), "identity_evidence":"torrentio_reference_not_content_hash"}),
+            Err(SearchError::InvalidRequest(message)) => failure("invalid_media_source", &message),
+            Err(_) => failure(
+                "inspection_failed",
+                "Media source or ffprobe failed; no verified stream result",
+            ),
+        }
+    }
+
+    async fn compare_stream_subtitles(
+        &self,
+        mut arguments: Value,
+        ffprobe: &Path,
+        cancel: CancellationToken,
+    ) -> Value {
+        let started = Instant::now();
+        let object = arguments.as_object_mut().unwrap();
+        let stream_id = object.remove("stream_id");
+        let allowed = object
+            .remove("allow_provider_download")
+            .unwrap_or(json!(false));
+        if stream_id.as_ref().and_then(Value::as_str).is_none_or(|s| {
+            s.len() != 32
+                || !s
+                    .bytes()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        }) || !allowed.is_boolean()
+            || object.contains_key("source")
+        {
+            return failure(
+                "invalid_request",
+                "Supply one stream_id, an optional boolean allow_provider_download, stream_index and local candidates; omit source",
+            );
+        }
+        object.insert(
+            "source".into(),
+            json!({"kind":"media","input":{"kind":"local_file","path":"validation"}}),
+        );
+        let mut request: crate::media::subtitles::SubtitleComparisonRequest =
+            match serde_json::from_value(arguments) {
+                Ok(request) => request,
+                Err(_) => return failure("invalid_request", "Invalid subtitle comparison fields"),
+            };
+        if let Err(error) = request.validate() {
+            return failure("invalid_request", &error.to_string());
+        }
+        if !request.candidates.iter().any(|c| c.path.is_file()) {
+            return failure(
+                "invalid_request",
+                "Provide at least one existing local subtitle candidate before resolving a cloud stream",
+            );
+        }
+        let mut resolved = self.run(
+            "torrentio.py",
+            json!({"schema_version":1,"operation":"resolve_stream","stream_id":stream_id.unwrap(),"allow_provider_download":allowed}),
+            cancel.clone(),
+            request.limits.timeout_seconds,
+        ).await;
+        let url = resolved
+            .as_object_mut()
+            .and_then(|o| o.remove("url"))
+            .and_then(|v| v.as_str().map(str::to_owned));
+        if resolved["state"] != "ready" {
+            return resolved;
+        }
+        let Some(url) = url else {
+            return failure(
+                "missing_stream_url",
+                "Provider returned no direct media URL",
+            );
+        };
+        let remaining = request.limits.timeout_seconds.saturating_sub(
+            started.elapsed().as_secs() + u64::from(started.elapsed().subsec_nanos() > 0),
+        );
+        if remaining == 0 {
+            return json!({"state":"partial","reason":"reference_timeout","stream":resolved["stream"]});
+        }
+        request.limits.timeout_seconds = remaining;
+        request.source = crate::media::subtitles::SubtitleSource::Media {
+            input: MediaInput::RemoteHttps {
+                url,
+                size_bytes: None,
+            },
+        };
+        match crate::media::subtitles::compare(
+            request,
+            ffprobe,
+            &crate::torrent::TorrentRuntime::bundled(),
+            None,
+            cancel,
+        )
+        .await
+        {
+            Ok(mut value) => {
+                value["operation"] = json!("compare_stream_subtitles");
+                value["stream"] = resolved["stream"].clone();
+                value["elapsed_ms"] = json!(started.elapsed().as_millis());
+                value
+            }
+            Err(_) => failure(
+                "subtitle_comparison_failed",
+                "Invalid or unavailable stream source; no subtitle compatibility verified",
+            ),
+        }
+    }
+}
+
+pub fn tools() -> Vec<Value> {
+    let reference = json!({"type":"object","properties":{"kind":{"type":"string","enum":["magnet","https","provider_transfer","torrentio_stream"]},"uri":{"type":"string"},"id":{"type":"string"},"service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"],"description":"Provider owning a provider_transfer ID; defaults to realdebrid only for legacy requests"}},"required":["kind"],"additionalProperties":false});
+    let mut definitions = vec![
+        (
+            "storage",
+            "Plan or reserve disk space for files YOU already chose. Considers shared cross-process reservations on each volume; insufficient space is explicit. action=plan has no reservation, reserve returns reservation_id, release takes that ID. No search or download. Reservations require explicit release; use temporary_bytes for extra mux space.",
+            json!({"action":{"type":"string","enum":["plan","reserve","release"],"default":"plan"},"directories":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":32,"description":"Existing absolute candidate directories; omitted scans fixed drives on Windows"},"relative_directory":{"type":"string","default":"Movies","description":"Agent-selected folder policy, e.g. Series/Title/Season 02"},"size_bytes":{"type":"integer","minimum":1},"temporary_bytes":{"type":"integer","minimum":0},"reservation_id":{"type":"string","pattern":"^[a-f0-9]{32}$"}}),
+            vec![],
+        ),
+        (
+            "subtitle_deduplicate",
+            "Compare dialogue in 1..32 chosen LOCAL subtitles and return duplicate groups, ignoring timestamps and serialization styling. Preserves original files and all candidates, never chooses a translator, deletes text, rewrites Arabic or claims synchronization. Agent decides which to use.",
+            json!({"paths":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":32}}),
+            vec!["paths"],
+        ),
+        (
+            "media_mux",
+            "Losslessly copy a chosen local video's streams plus explicitly selected subtitle files into a NEW MKV. Verify stream count, codecs and new subtitle language tags before exclusive publication. Original media/subtitles and existing outputs are never replaced/deleted. Optional cross-volume scratch; insufficient space can explicitly save ALL selected sidecars instead. Requires ffmpeg/ffprobe; mux verification does not prove synchronization or full file integrity.",
+            json!({"video_path":{"type":"string"},"output_path":{"type":"string"},"subtitles":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{"path":{"type":"string"},"language":{"type":"string","pattern":"^[a-z]{2,3}$"},"title":{"type":"string"}},"required":["path","language"],"additionalProperties":false}},"working_directories":{"type":"array","items":{"type":"string"},"maxItems":32},"timeout_seconds":{"type":"integer","minimum":1,"maximum":1800,"default":300},"on_insufficient_space":{"type":"string","enum":["fail","sidecar"],"default":"fail"}}),
+            vec!["video_path", "output_path", "subtitles"],
+        ),
+        (
+            "download_watch",
+            "Explicitly schedule a detached bounded watcher for ONE acknowledged aria2 download, binding target_path to its recorded submission. Waits for exact selected size, stable file and absent .aria2 marker, optionally checks SHA256. Only explicitly supplied sync_jobs/mux_request run afterward; no search, selection, playback or new download. Outputs and originals preserved. execution_status reads durable progress. Unverified sync blocks requested mux unless allow_unverified_mux=true. Duplicate starts return existing watch_job_id. Windows WMI worker launch is hidden and numerically checked.",
+            json!({"download_job_id":{"type":"string","pattern":"^[a-f0-9]{32}$"},"target_path":{"type":"string"},"expected_size_bytes":{"type":"integer","minimum":1},"expected_sha256":{"type":"string","pattern":"^[a-fA-F0-9]{64}$"},"timeout_seconds":{"type":"integer","minimum":1,"maximum":86400,"default":3600},"sync_jobs":{"type":"array","maxItems":8,"items":{"type":"object","properties":{"subtitle_path":{"type":"string"},"output_path":{"type":"string"},"reference_subtitle_path":{"type":"string"},"reference_stream":{"type":"string"},"tool":{"type":"string","enum":["auto","alass","lapse","ffsubsync","autosubsync"]}},"required":["subtitle_path","output_path"],"additionalProperties":false}},"mux_request":{"type":"object","properties":{"output_path":{"type":"string"},"subtitles":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{"path":{"type":"string"},"language":{"type":"string"},"title":{"type":"string"}},"required":["path","language"],"additionalProperties":false}},"working_directories":{"type":"array","items":{"type":"string"}},"on_insufficient_space":{"type":"string","enum":["fail","sidecar"]}},"required":["output_path","subtitles"],"additionalProperties":false},"allow_unverified_mux":{"type":"boolean","default":false}}),
+            vec!["download_job_id", "target_path", "expected_size_bytes"],
+        ),
+        (
+            "subtitle_repair_encoding",
+            "Explicitly undo a reversible UTF-8/Windows-1252 encoding mix-up in one chosen local subtitle. Creates a new copy, preserving original, styling, line endings and cue times. Refuses lossy or ambiguous conversions. No search, download or synchronization.",
+            json!({"subtitle_path":{"type":"string"},"output_path":{"type":"string"}}),
+            vec!["subtitle_path"],
+        ),
+        (
+            "subtitle_shift",
+            "Apply only an explicitly chosen constant offset to a new local subtitle copy, preserving text, styles and encoding. Fast native-timing transformation needs no alass/ffsubsync. Use a supported constant offset from compare_subtitles; never apply it to drift/inconsistent/uncertain results. Does not inspect or search.",
+            json!({"subtitle_path":{"type":"string"},"offset_seconds":{"type":"number","minimum":-3600,"maximum":3600},"output_path":{"type":"string"}}),
+            vec!["subtitle_path", "offset_seconds"],
+        ),
+        (
+            "download",
+            "Submit only the chosen reference to a downloader. No search, inspection, playback or subtitles. torrentio_stream uses an opaque stream ID; resolving may enqueue at the provider. submitted is not completed.",
+            json!({"reference":reference,"selection":{"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"}},"all_media":{"type":"boolean"}},"additionalProperties":false},"download":{"type":"object","properties":{"service":{"type":"string","enum":["auto","none","realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},"client":{"type":"string","enum":["auto","aria2","qbittorrent","idm","fdm"]},"output_dir":{"type":"string"}},"additionalProperties":false},"filename":{"type":"string"},"allow_provider_download":{"type":"boolean","default":false}}),
+            vec!["reference"],
+        ),
+        (
+            "play",
+            "Open exactly the agent-selected local file, HTTPS URL or Torrentio stream_id, with explicitly selected local subtitles. Supply exactly one media/stream_id and subtitle_path or subtitle_paths (up to 8). Set default_subtitle_path to the user-requested file in that list; otherwise the first supplied subtitle is the default. MPV selects the exact external filename after loading; MPC-HC requests and confirms selection through its own process API; VLC/PotPlayer use explicit subtitle arguments. Returns launch acknowledgement, not proof of playback. No search, ranking, subtitle discovery, synchronization, downloader, installation or global preference changes.",
+            json!({"media":{"type":"string"},"stream_id":{"type":"string"},"player":{"type":"string","enum":["auto","mpc","mpv","potplayer","vlc"]},"subtitle_path":{"type":"string"},"subtitle_paths":{"type":"array","maxItems":8,"items":{"type":"string"}},"default_subtitle_path":{"type":"string","description":"Exact path from supplied subtitles to activate by default; first supplied subtitle if omitted. Agent chooses it from the user's request, never by inferred language."},"title":{"type":"string","minLength":1,"maxLength":200},"allow_provider_download":{"type":"boolean","default":false}}),
+            vec![],
+        ),
+        (
+            "subtitle_search",
+            "Find external subtitles using work/episode identity and optional stream_id, local video_path, or video_identity (choose one). Uses filename, exact size and OpenSubtitles hash when available, without resolving a Torrentio stream. Returns match evidence, never a guarantee of synchronization. No download or timing adjustment.",
+            json!({"query":{"type":"string"},"imdb_id":{"type":"string"},"language":{"type":"string","default":"ar"},"release_type":{"type":"string"},"season":{"type":"integer","minimum":0},"episode":{"type":"integer","minimum":1},"stream_id":{"type":"string"},"video_path":{"type":"string"},"video_identity":{"type":"object","properties":{"filename":{"type":"string"},"size_bytes":{"type":"integer","minimum":1},"opensubtitles_hash":{"type":"string","pattern":"^[a-fA-F0-9]{16}$"},"evidence_source":{"type":"string"}},"additionalProperties":false},"providers":{"type":"array","items":{"type":"string","enum":["subdl","subsource","subscene","stremio_opensubtitles"]},"minItems":1}}),
+            vec!["query"],
+        ),
+        (
+            "subtitle_download",
+            "Download one selected external subtitle, preserving bytes/format and refusing overwrite. Warns about reversible mojibake; any encoding repair is a separate explicit action. A multi-file ZIP returns needs_selection; call again with an exact archive_member. No playback or synchronization. Torrent sidecars use torrent_subtitle_download.",
+            json!({"subtitle":{"type":"object"},"output_dir":{"type":"string"},"basename":{"type":"string"},"archive_member":{"type":"string"}}),
+            vec!["subtitle", "output_dir"],
+        ),
+        (
+            "subtitle_sync",
+            "Adjust one chosen local subtitle against one local video or known-synchronized subtitle reference. auto uses configured LAPSE first and alass on failure or uncertainty, within ONE shared deadline. A solid LAPSE verdict is engine evidence, never independent verification. ffsubsync/autosubsync remain explicit choices; reference_stream selects ffsubsync. Validates cue/text preservation; an independent subtitle reference can provide conservative timing samples, never whole-track proof. Missing reference never becomes verified. Original and existing outputs preserved. Engines are optional, never auto-installed. No search/download/playback.",
+            json!({"video_path":{"type":"string"},"reference_subtitle_path":{"type":"string"},"reference_stream":{"type":"string","pattern":"^[as]:[0-9]{1,4}$","description":"ffsubsync only: a:0 is first audio or s:0 first subtitle, zero-based within kind, not global ffprobe index"},"subtitle_path":{"type":"string"},"output_path":{"type":"string"},"tool":{"type":"string","enum":["auto","alass","lapse","ffsubsync","autosubsync"],"default":"auto"},"timeout_seconds":{"type":"integer","minimum":1,"maximum":540,"default":540}}),
+            vec!["subtitle_path"],
+        ),
+        (
+            "execution_status",
+            "Read an execution job result and refresh pending provider metadata. Never submits a download. Desktop-client completion is not monitored.",
+            json!({"job_id":{"type":"string","pattern":"^[a-f0-9]{32}$"}}),
+            vec!["job_id"],
+        ),
+        (
+            "torrentio_streams",
+            "List Torrentio releases for an exact IMDb/Kitsu identity. Optional local torrentio.json supplies the configured manifest with selected sources/debrid. Returns opaque stream IDs, P2P references and cache claims, never verified media tracks. Does not resolve stream URLs or enqueue downloads.",
+            json!({"media_type":{"type":"string","enum":["movie","series","anime"]},"id":{"type":"string","description":"tt123 for a movie; tt123:season:episode for a series; kitsu:123[:episode] for anime"},"limit":{"type":"integer","minimum":1,"maximum":200,"default":30},"providers":{"type":"array","items":{"type":"string"},"description":"Optional Torrentio source IDs; narrows the sources enabled in your local manifest"},"filters":crate::torrentio::filter_schema()}),
+            vec!["media_type", "id"],
+        ),
+        (
+            "inspect_stream",
+            "Inspect one exact Torrentio stream_id with bounded HTTPS ranges and ffprobe. Reading headers verifies actual tracks, codecs, dimensions and reported/estimated bitrates, not title claims. Resolving requires allow_provider_download=true because even claimed-cached links can enqueue at the provider. P2P results instead use inspect_torrent. Never plays or starts a local full download.",
+            json!({"stream_id":{"type":"string","pattern":"^[a-f0-9]{32}$"},"allow_provider_download":{"type":"boolean","default":false},"limits":{"type":"object","properties":{"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":60},"max_read_bytes":{"type":"integer","minimum":65536,"maximum":134217728,"default":16777216}},"additionalProperties":false},"selection":{"type":"object","properties":{"video_stream_index":{"type":"integer"},"audio_languages":{"type":"array","items":{"type":"string"}},"subtitle_languages":{"type":"array","items":{"type":"string"}}},"additionalProperties":false}}),
+            vec!["stream_id"],
+        ),
+        (
+            "compare_stream_subtitles",
+            "Compare chosen local subtitle candidates against small embedded-reference samples from one exact Torrentio stream. Same bounded matching/cache as compare_subtitles. Whole-call default 12 seconds/8 MiB includes provider resolution; allow_provider_download=true is needed because resolution may enqueue. No full read or audio fallback, no file changes. P2P uses native compare_subtitles with a torrent catalog.",
+            {
+                let schema = crate::media::subtitles::schema();
+                let mut fields = schema["properties"].as_object().unwrap().clone();
+                fields.remove("source");
+                fields.insert(
+                    "stream_id".into(),
+                    json!({"type":"string","pattern":"^[a-f0-9]{32}$"}),
+                );
+                fields.insert(
+                    "allow_provider_download".into(),
+                    json!({"type":"boolean","default":false}),
+                );
+                Value::Object(fields)
+            },
+            vec!["stream_id", "stream_index", "candidates"],
+        ),
+    ];
+    definitions.drain(..).map(|(name, description, properties, required)| json!({
+        "name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
+        "annotations":{"readOnlyHint":matches!(name,"execution_status"|"subtitle_search"|"torrentio_streams"|"subtitle_deduplicate"),"destructiveHint":false,"openWorldHint":!matches!(name,"storage"|"subtitle_deduplicate"|"media_mux"|"download_watch"|"subtitle_shift"|"subtitle_repair_encoding"|"subtitle_sync")},
+        "outputSchema":{"type":"object","properties":{"state":{"type":"string"}},"required":["state"],"additionalProperties":true}
+    })).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str, script: &str) -> (tempfile::TempDir, ExecutionBridge) {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join(name), script).unwrap();
+        let bridge = ExecutionBridge {
+            python: std::env::var_os("TORRENT_SEARCH_TEST_PYTHON")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| "python".into()),
+            skill_directory: directory.path().into(),
+        };
+        (directory, bridge)
+    }
+
+    #[tokio::test]
+    async fn bootstrap_loads_sibling_modules_and_preserves_one_operation() {
+        let (directory, bridge) = fixture(
+            "ai_assistant.py",
+            "import json,sys\nfrom sibling import value\nr=json.load(sys.stdin)\nprint(json.dumps({'state':'completed','operation':r['operation'],'value':value}))\n",
+        );
+        std::fs::write(directory.path().join("sibling.py"), "value = 42\n").unwrap();
+        let result = bridge
+            .call(
+                "execution_status",
+                json!({"job_id":"a".repeat(32)}),
+                Path::new("missing"),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(
+            result,
+            json!({"state":"completed","operation":"status","value":42})
+        );
+    }
+
+    #[tokio::test]
+    async fn subtitle_comparison_validates_before_resolving_and_keeps_urls_private() {
+        let (directory, bridge) = fixture(
+            "torrentio.py",
+            "import json,sys\nr=json.load(sys.stdin)\nprint(json.dumps({'state':'needs_provider_resolution','allowed':r['allow_provider_download'],'url':'https://private.invalid/secret'}))\n",
+        );
+        let candidate = directory.path().join("local.srt");
+        std::fs::write(&candidate, "1\n00:00:01,000 --> 00:00:02,000\nText\n").unwrap();
+        let valid = json!({"stream_id":"a".repeat(32),"stream_index":1,"candidates":[{"id":"chosen","path":candidate}]});
+        let result = bridge
+            .call(
+                "compare_stream_subtitles",
+                valid.clone(),
+                Path::new("missing"),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result["state"], "needs_provider_resolution");
+        assert_eq!(result["allowed"], false);
+        assert!(!result.to_string().contains("private.invalid"));
+        for (key, value) in [
+            ("source", json!({})),
+            ("allow_provider_download", json!("true")),
+            ("stream_index", json!(-1)),
+            ("unexpected", json!(true)),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[key] = value;
+            let result = bridge
+                .call(
+                    "compare_stream_subtitles",
+                    invalid,
+                    Path::new("missing"),
+                    CancellationToken::new(),
+                )
+                .await;
+            assert_eq!(result["state"], "failed", "{result}");
+            assert_eq!(result["error"]["code"], "invalid_request", "{result}");
+        }
+    }
+
+    #[tokio::test]
+    async fn filtered_discovery_uses_the_real_python_bridge_and_registers_only_selected_streams() {
+        let (directory, bridge) = fixture(
+            "torrentio.py",
+            include_str!("../skills/torrentx/torrentio.py"),
+        );
+        let config = directory.path().join("profile");
+        let runtime = format!(
+            "import os\nos.environ['TORRENTX_CONFIG_DIR']={}\n{}",
+            json!(config),
+            include_str!("../skills/torrentx/runtime_config.py")
+        );
+        std::fs::write(directory.path().join("runtime_config.py"), runtime).unwrap();
+        let raw = |cached: bool, index: u64, size: u64| json!({"name":if cached{"[TB+] Torrentio 4k"}else{"[TB download] Torrentio 4k"},"title":"Film 2160p BluRay REMUX","behaviorHints":{"videoSize":size,"filename":"film.mkv"},"url":format!("https://torrentio.strem.fun/resolve/torbox/private-key/{}/null/{index}/film.mkv","a".repeat(40))});
+        let body=json!({"streams":[raw(false,1,90_000_000_000),raw(true,2,10_000_000_000),raw(true,3,25_000_000_000),raw(true,4,30_000_000_000)]}).to_string();
+        let mock = format!(
+            "class Response:\n status_code=200\n def __enter__(self): return self\n def __exit__(self,*args): pass\n def iter_content(self,n): yield {}.encode('utf-8')\nclass Session:\n def get(self,*args,**kwargs): return Response()\n",
+            json!(body)
+        );
+        std::fs::write(directory.path().join("requests.py"), mock).unwrap();
+        let value=bridge.call("torrentio_streams",json!({"media_type":"movie","id":"tt123","limit":1,"filters":{"cached_only":true,"services":["torbox"],"formats":["remux"],"release_sources":["bluray"],"size":{"gt":"20GB"}}}),Path::new("missing-ffprobe"),CancellationToken::new()).await;
+        assert_eq!(value["state"], "completed", "{value}");
+        assert_eq!(value["operation"], "torrentio_streams");
+        assert_eq!(value["streams"][0]["file_index"], 3);
+        assert_eq!(
+            value["filter_summary"],
+            json!({"input":4,"matched":2,"uncertain":1,"excluded":1,"returned":1})
+        );
+        assert!(!value.to_string().contains("private-key"));
+        assert!(!value.to_string().contains("/resolve/"));
+        assert_eq!(
+            std::fs::read_dir(config.join("torrentx-streams"))
+                .unwrap()
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn metadata_failures_and_private_urls_do_not_leak_into_tool_output() {
+        let (_directory, bridge) = fixture(
+            "torrentio.py",
+            "import json\nprint(json.dumps({'state':'ready','url':'https://127.0.0.1/private?token=secret','stream':{'info_hash_v1':'a'*40}}))\n",
+        );
+        let result = bridge
+            .call(
+                "inspect_stream",
+                json!({"stream_id":"a".repeat(32),"allow_provider_download":true}),
+                Path::new("missing"),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result["state"], "failed");
+        assert_eq!(result["error"]["code"], "invalid_media_source");
+        assert!(!result.to_string().contains("token=secret"));
+        assert!(!result.to_string().contains("127.0.0.1"));
+    }
+
+    #[tokio::test]
+    async fn malformed_executor_output_is_redacted() {
+        let (_directory, bridge) =
+            fixture("ai_assistant.py", "print('secret=private invalid JSON')\n");
+        let result = bridge
+            .call(
+                "execution_status",
+                json!({"job_id":"a".repeat(32)}),
+                Path::new("missing"),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result["error"]["code"], "executor_protocol_failed");
+        assert!(!result.to_string().contains("secret=private"));
+    }
+
+    #[tokio::test]
+    async fn timeout_and_cancellation_reap_metadata_processes() {
+        for cancelled in [false, true] {
+            let (directory, bridge) = fixture(
+                "torrentio.py",
+                "import os,time\nfrom pathlib import Path\nPath(__file__).with_suffix('.pid').write_text(str(os.getpid()))\ntime.sleep(300)\n",
+            );
+            let token = CancellationToken::new();
+            let signal = token.clone();
+            let task_bridge = bridge.clone();
+            let task =
+                tokio::spawn(
+                    async move { task_bridge.run("torrentio.py", json!({}), token, 1).await },
+                );
+            if cancelled {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                while !directory.path().join("torrentio.pid").exists() {
+                    assert!(tokio::time::Instant::now() < deadline);
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                signal.cancel();
+            }
+            let result = task.await.unwrap();
+            assert_eq!(
+                result["state"],
+                if cancelled {
+                    "cancelled"
+                } else {
+                    "executor_timeout"
+                }
+            );
+            let pid = std::fs::read_to_string(directory.path().join("torrentio.pid")).unwrap();
+            // This asks the OS whether that exact PID is still alive, after wait().
+            let check = if cfg!(windows) {
+                "import ctypes,sys; k=ctypes.windll.kernel32; k.OpenProcess.restype=ctypes.c_void_p; h=k.OpenProcess(0x100000,False,int(sys.argv[1])); sys.exit(0 if not h or k.WaitForSingleObject(ctypes.c_void_p(h),0)==0 else 1)"
+            } else {
+                "import os,sys\ntry: os.kill(int(sys.argv[1]),0)\nexcept ProcessLookupError: sys.exit(0)\nsys.exit(1)"
+            };
+            assert!(
+                std::process::Command::new(&bridge.python)
+                    .args(["-c", check, pid.trim()])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn stopping_synchronization_reaps_its_engine_descendants() {
+        for cancelled in [false, true] {
+            let (directory, bridge) = fixture(
+                "ai_assistant.py",
+                "import json,sys,subprocess,time\nfrom pathlib import Path\njson.load(sys.stdin)\np=subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)'])\nPath(__file__).with_suffix('.childpid').write_text(str(p.pid))\ntime.sleep(300)\n",
+            );
+            let cancel = CancellationToken::new();
+            let signal = cancel.clone();
+            let child_bridge = bridge.clone();
+            let task = tokio::spawn(async move {
+                child_bridge
+                    .run(
+                        "ai_assistant.py",
+                        json!({"operation":"subtitle_sync"}),
+                        cancel,
+                        if cancelled { 5 } else { 1 },
+                    )
+                    .await
+            });
+            let pid_file = directory.path().join("ai_assistant.childpid");
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+            while !pid_file.exists() {
+                assert!(tokio::time::Instant::now() < deadline);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            if cancelled {
+                signal.cancel();
+            }
+            let result = task.await.unwrap();
+            assert_eq!(
+                result["state"],
+                if cancelled {
+                    "cancelled"
+                } else {
+                    "executor_timeout"
+                }
+            );
+            let pid = std::fs::read_to_string(pid_file).unwrap();
+            assert!(std::process::Command::new(&bridge.python).args([
+                "-c", "import ctypes,sys;k=ctypes.windll.kernel32;k.OpenProcess.restype=ctypes.c_void_p;h=k.OpenProcess(0x100000,False,int(sys.argv[1]));sys.exit(0 if not h or k.WaitForSingleObject(ctypes.c_void_p(h),0)==0 else 1)", pid.trim()
+            ]).status().unwrap().success());
+        }
+    }
+}

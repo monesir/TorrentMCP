@@ -169,24 +169,37 @@ fn evaluate(
             ));
         }
     }
-    if !request.constraints.resolutions.is_empty() {
+    criteria.extend(evaluate_constraints(result, analysis, &request.constraints));
+    if let Some(filters) = &request.filters {
+        criteria.extend(evaluate_constraints(result, analysis, filters));
+    }
+    criteria
+}
+
+pub(super) fn evaluate_constraints(
+    result: &SearchResult,
+    analysis: &ReleaseAnalysis,
+    constraints: &ReleaseConstraints,
+) -> Vec<CriterionEvaluation> {
+    let mut criteria = Vec::new();
+    if !constraints.resolutions.is_empty() {
         criteria.push(require_fact(
             "resolution",
             &analysis.resolution,
-            &request.constraints.resolutions,
+            &constraints.resolutions,
         ));
     }
-    if !request.constraints.codecs.is_empty() {
+    if !constraints.codecs.is_empty() {
         criteria.push(require_fact(
             "video_codec",
             &analysis.video_codec,
-            &request.constraints.codecs,
+            &constraints.codecs,
         ));
     }
-    if !request.constraints.audio_languages.is_empty() {
+    if !constraints.audio_languages.is_empty() {
         // A release may carry several audio tracks: any requested language
         // matches. Only explicit labels without it ("Chinese Audio") exclude.
-        let allowed = &request.constraints.audio_languages;
+        let allowed = &constraints.audio_languages;
         let claims = &analysis.audio_language.claims;
         let state = if claims.iter().any(|claim| allowed.contains(&claim.value)) {
             CriterionState::Match
@@ -202,16 +215,10 @@ fn evaluate(
             json!(analysis.audio_language),
         ));
     }
-    if !request.constraints.reject_formats.is_empty() {
+    if !constraints.reject_formats.is_empty() {
         let allowed: Vec<String> = super::SOURCE_FORMATS
             .iter()
-            .filter(|format| {
-                !request
-                    .constraints
-                    .reject_formats
-                    .iter()
-                    .any(|r| r == *format)
-            })
+            .filter(|format| !constraints.reject_formats.iter().any(|r| r == *format))
             .map(|format| (*format).into())
             .collect();
         let matches: Vec<_> = analysis
@@ -234,29 +241,55 @@ fn evaluate(
                     "source_format_mixed"
                 }
                 .into(),
-                expected: json!({"reject": request.constraints.reject_formats}),
+                expected: json!({"reject": constraints.reject_formats}),
                 observed: json!(analysis.source_format),
             });
         }
     }
-    if !request.constraints.formats.is_empty() {
+    if !constraints.subtitle_languages.is_empty() {
+        let state = if analysis
+            .subtitle_language
+            .claims
+            .iter()
+            .any(|c| constraints.subtitle_languages.contains(&c.value))
+        {
+            CriterionState::Match
+        } else {
+            CriterionState::Unknown
+        }; // An unnamed subtitle is not evidence it is absent.
+        criteria.push(evaluation(
+            "subtitle_language",
+            state,
+            json!(constraints.subtitle_languages),
+            json!(analysis.subtitle_language),
+        ));
+    }
+    if !constraints.formats.is_empty() {
         criteria.push(require_fact(
             "source_format",
             &analysis.source_format,
-            &request.constraints.formats,
+            &constraints.formats,
         ));
     }
-    if let Some(coverage) = request.constraints.coverage {
+    if let Some(coverage) = constraints.coverage {
         criteria.push(require_fact("coverage", &analysis.coverage, &[coverage]));
     }
+    if !constraints.release_sources.is_empty() {
+        criteria.push(require_fact(
+            "release_source",
+            &analysis.release_source,
+            &constraints.release_sources,
+        ));
+    }
+    let (min_size, max_size) = constraints.size_bounds().expect("validated size range");
     let sizes: Vec<_> = result
         .observations
         .iter()
         .filter_map(|origin| origin.size_bytes)
         .collect();
     for (field, bound, is_minimum) in [
-        ("min_size_bytes", request.constraints.min_size_bytes, true),
-        ("max_size_bytes", request.constraints.max_size_bytes, false),
+        ("min_size_bytes", min_size, true),
+        ("max_size_bytes", max_size, false),
     ] {
         if let Some(bound) = bound {
             let matches: Vec<_> = sizes
@@ -277,7 +310,7 @@ fn evaluate(
             ));
         }
     }
-    if let Some(minimum) = request.constraints.min_seeders {
+    if let Some(minimum) = constraints.min_seeders {
         let observed = result
             .observations
             .iter()
@@ -357,19 +390,7 @@ pub fn analyze_report(
     for result in report.results {
         let analysis = analyze_release(&result, &request);
         let evaluations = evaluate(&result, &analysis, &request);
-        let eligibility = if evaluations
-            .iter()
-            .any(|criterion| criterion.state == CriterionState::Mismatch)
-        {
-            Eligibility::Excluded
-        } else if evaluations
-            .iter()
-            .any(|criterion| criterion.state == CriterionState::Unknown)
-        {
-            Eligibility::Uncertain
-        } else {
-            Eligibility::Eligible
-        };
+        let eligibility = super::filters::eligibility(&evaluations);
         match eligibility {
             Eligibility::Eligible => summary.eligible += 1,
             Eligibility::Uncertain => summary.uncertain += 1,
@@ -455,6 +476,16 @@ pub fn analyze_report(
             .then_with(|| a.result.reference.uri().cmp(b.result.reference.uri()))
     });
     summary.total = results.len();
+    let filter_summary = request.filters.as_ref().map(|_| {
+        results.retain(|result| result.eligibility == Eligibility::Eligible);
+        super::filters::FilterSummary {
+            input: summary.total,
+            matched: summary.eligible,
+            uncertain: summary.uncertain,
+            excluded: summary.excluded,
+            returned: results.len(),
+        }
+    });
     Ok(AnalyzedReport {
         schema_version: 1,
         policy_version: "release-analysis-v2".into(),
@@ -464,6 +495,7 @@ pub fn analyze_report(
         request,
         sources: report.sources,
         summary,
+        filter_summary,
         results,
     })
 }

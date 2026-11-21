@@ -42,6 +42,7 @@ pub struct ReadGateway {
 
 impl ReadGateway {
     pub async fn start(input: &MediaInput, budget: u64) -> Result<Self, SearchError> {
+        let mut initial_bytes = 0;
         let (source, size) = match input {
             MediaInput::LocalFile { path } => {
                 let path = path.canonicalize()?;
@@ -67,10 +68,30 @@ impl ReadGateway {
                     *size_bytes,
                 )
             }
+            MediaInput::RemoteHttps { url, size_bytes } => {
+                super::remote::validate(url, *size_bytes)?;
+                let client = super::remote::client()?;
+                let size = match size_bytes {
+                    Some(size) => *size,
+                    None => {
+                        initial_bytes = 1;
+                        remote_size(&client, url).await?
+                    }
+                };
+                (
+                    ByteSource::Http {
+                        client,
+                        url: url.clone(),
+                    },
+                    size,
+                )
+            }
         };
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}/media", listener.local_addr()?);
         let state = Arc::new(ReadState::default());
+        state.bytes_read.store(initial_bytes, Ordering::Relaxed);
+        state.requests.store(initial_bytes, Ordering::Relaxed);
         let task_state = state.clone();
         let shutdown = CancellationToken::new();
         let stop = shutdown.clone();
@@ -226,7 +247,7 @@ async fn read_range(source: &ByteSource, start: u64, end: u64, size: u64) -> io:
                 .header("Accept-Encoding", "identity")
                 .send()
                 .await
-                .map_err(io::Error::other)?;
+                .map_err(|_| io::Error::other("Media range request failed"))?;
             let expected = format!("bytes {start}-{end}/{size}");
             if response.status() != 206
                 || response
@@ -235,14 +256,18 @@ async fn read_range(source: &ByteSource, start: u64, end: u64, size: u64) -> io:
                     .and_then(|value| value.to_str().ok())
                     != Some(expected.as_str())
                 || response.content_length() != Some(count as u64)
-                || response.headers().contains_key("content-encoding")
+                || !uncompressed(response.headers())
             {
                 return Err(io::Error::other(
                     "Downloader must return exact uncompressed 206 ranges with Content-Length and stable total size",
                 ));
             }
             let mut data = Vec::with_capacity(count);
-            while let Some(chunk) = response.chunk().await.map_err(io::Error::other)? {
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|_| io::Error::other("Media range body failed"))?
+            {
                 if data.len() + chunk.len() > count {
                     return Err(io::Error::other("Range body exceeds requested size"));
                 }
@@ -254,6 +279,56 @@ async fn read_range(source: &ByteSource, start: u64, end: u64, size: u64) -> io:
             Ok(data)
         }
     }
+}
+
+fn uncompressed(headers: &reqwest::header::HeaderMap) -> bool {
+    // identity explicitly means no transformation; cloud CDNs may send it.
+    headers.get_all("content-encoding").iter().all(|value| {
+        value
+            .to_str()
+            .is_ok_and(|value| value.trim().eq_ignore_ascii_case("identity"))
+    })
+}
+
+async fn remote_size(client: &reqwest::Client, url: &str) -> Result<u64, SearchError> {
+    let invalid = || {
+        SearchError::Runtime(
+            "Remote media must provide exact uncompressed 206 ranges with a stable total size"
+                .into(),
+        )
+    };
+    let mut response = client
+        .get(url)
+        .header("Range", "bytes=0-0")
+        .header("Accept-Encoding", "identity")
+        .send()
+        .await
+        .map_err(|_| invalid())?;
+    let size = response
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("bytes 0-0/"))
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v > 0 && *v <= 16 * 1024u64.pow(4))
+        .ok_or_else(invalid)?;
+    if response.status() != 206
+        || response.content_length() != Some(1)
+        || !uncompressed(response.headers())
+    {
+        return Err(invalid());
+    }
+    let mut received = 0;
+    while let Some(chunk) = response.chunk().await.map_err(|_| invalid())? {
+        received += chunk.len();
+        if received > 1 {
+            return Err(invalid());
+        }
+    }
+    if received != 1 {
+        return Err(invalid());
+    }
+    Ok(size)
 }
 
 async fn reply(socket: &mut TcpStream, code: u16, reason: &str) -> io::Result<()> {
@@ -268,6 +343,78 @@ async fn reply(socket: &mut TcpStream, code: u16, reason: &str) -> io::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn size_discovery_requires_a_single_exact_uncompressed_range() {
+        for (status, content_range, encoding, body, expected) in [
+            ("206 Partial Content", "bytes 0-0/100", "", "x", Some(100)),
+            ("206 Partial Content", "bytes 0-0/100", "Content-Encoding: identity\r\n", "x", Some(100)),
+            ("200 OK", "bytes 0-0/100", "", "x", None),
+            ("206 Partial Content", "bytes 1-1/100", "", "x", None),
+            ("206 Partial Content", "bytes 0-0/0", "", "x", None),
+            (
+                "206 Partial Content",
+                "bytes 0-0/100",
+                "Content-Encoding: gzip\r\n",
+                "x",
+                None,
+            ),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let task = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut header = Vec::new();
+                while !header.ends_with(b"\r\n\r\n") {
+                    header.push(socket.read_u8().await.unwrap());
+                }
+                let header = String::from_utf8(header).unwrap().to_lowercase();
+                assert!(header.contains("range: bytes=0-0"));
+                assert!(header.contains("accept-encoding: identity"));
+                socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Range: {content_range}\r\nContent-Length: 1\r\n{encoding}Connection: close\r\n\r\n{body}").as_bytes()).await.unwrap();
+            });
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .no_gzip()
+                .build()
+                .unwrap();
+            let value =
+                remote_size(&client, &format!("http://{address}/media?secret=hidden")).await;
+            assert_eq!(value.ok(), expected);
+            task.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn range_reader_accepts_identity_but_rejects_compression_and_wrong_lengths() {
+        for (encoding, length, expected) in [
+            ("", 4, true),
+            ("Content-Encoding: identity\r\n", 4, true),
+            ("Content-Encoding: Identity\r\n", 4, true),
+            ("Content-Encoding: gzip\r\n", 4, false),
+            ("Content-Encoding: br\r\n", 4, false),
+            ("Content-Encoding: identity, gzip\r\n", 4, false),
+            ("Content-Encoding: identity\r\nContent-Encoding: gzip\r\n", 4, false),
+            ("Content-Encoding: identity\r\n", 3, false),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let task = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut header = Vec::new();
+                while !header.ends_with(b"\r\n\r\n") {
+                    header.push(socket.read_u8().await.unwrap());
+                }
+                socket.write_all(format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-5/100\r\nContent-Length: {length}\r\n{encoding}Connection: close\r\n\r\nabcd").as_bytes()).await.unwrap();
+            });
+            let source = ByteSource::Http {
+                client: reqwest::Client::builder().no_proxy().no_gzip().build().unwrap(),
+                url: format!("http://{address}/media"),
+            };
+            assert_eq!(read_range(&source, 2, 5, 100).await.is_ok(), expected, "{encoding}");
+            task.await.unwrap();
+        }
+    }
 
     #[tokio::test]
     async fn dropping_gateway_closes_the_listener_even_if_caller_drops_its_future() {

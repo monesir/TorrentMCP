@@ -2,6 +2,7 @@
 pub mod coverage;
 mod pool;
 mod rqbit;
+pub mod subtitles;
 mod workflow;
 
 use crate::{
@@ -14,6 +15,7 @@ pub use rqbit::{ParkingLimits, RqbitService};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
+pub(crate) use workflow::catalog;
 pub use workflow::{
     FileChoice, FileInspection, InspectionFailure, InspectionTarget, MAX_FILES_PER_REQUEST,
     MAX_PARALLEL_INSPECTIONS, TorrentOperation, TorrentSource, has_duplicates, inspect_files,
@@ -176,6 +178,20 @@ impl TorrentCatalog {
                 )
             })
     }
+    pub fn readable_file(&self, id: usize) -> Result<&TorrentFile, SearchError> {
+        self.files
+            .get(id)
+            .filter(|f| {
+                f.id == id
+                    && f.size_bytes > 0
+                    && matches!(f.media_kind.as_str(), "video" | "audio" | "subtitle")
+            })
+            .ok_or_else(|| {
+                SearchError::InvalidRequest(
+                    "Choose a nonempty media or subtitle file from the catalog".into(),
+                )
+            })
+    }
 }
 
 /// Fill a magnet's omitted `info_hash_v1` from its `btih`, so a pasted magnet
@@ -305,6 +321,14 @@ pub trait TorrentService: Send + Sync {
         torrent: &TorrentCatalog,
         file: &TorrentFile,
     ) -> Result<MediaInput, TorrentFailure>;
+    /// Read only requested ranges; implementations may disable their AV warm-up.
+    async fn open_file_on_demand(
+        &self,
+        torrent: &TorrentCatalog,
+        file: &TorrentFile,
+    ) -> Result<MediaInput, TorrentFailure> {
+        self.open_file(torrent, file).await
+    }
     /// Release a file opened by `open_file`; the service may discard its data.
     async fn close_file(
         &self,

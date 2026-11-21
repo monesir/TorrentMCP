@@ -1,6 +1,9 @@
 mod gateway;
+mod matroska;
 mod probe;
+mod remote;
 mod report;
+pub mod subtitles;
 
 use crate::SearchError;
 pub use probe::inspect_media;
@@ -19,6 +22,12 @@ pub enum MediaInput {
     DownloadService {
         url: String,
         size_bytes: u64,
+    },
+    /// A direct public HTTPS media URL, read through the same bounded gateway.
+    RemoteHttps {
+        url: String,
+        #[serde(default)]
+        size_bytes: Option<u64>,
     },
 }
 
@@ -83,6 +92,7 @@ impl MediaInspectionRequest {
             }
         }
         match &self.input {
+            MediaInput::RemoteHttps { url, size_bytes } => remote::validate(url, *size_bytes),
             MediaInput::LocalFile { path } if path.as_os_str().is_empty() => {
                 Err(invalid("A media file path is required"))
             }

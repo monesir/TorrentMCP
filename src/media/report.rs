@@ -83,6 +83,8 @@ pub struct MediaInspectionReport {
     pub schema_version: u32,
     pub evidence_source: String,
     pub inspection_scope: String,
+    #[serde(default = "direct_probe")]
+    pub probe_method: String,
     pub input_kind: String,
     pub format: MediaFormat,
     pub streams: Vec<MediaStream>,
@@ -93,6 +95,10 @@ pub struct MediaInspectionReport {
     pub read_budget_bytes: u64,
     pub elapsed_ms: u64,
     pub limitations: Vec<String>,
+}
+
+fn direct_probe() -> String {
+    "ffprobe_direct".into()
 }
 
 fn text(value: &Value, field: &str) -> Option<String> {
@@ -366,6 +372,7 @@ pub(super) fn build_report(
         schema_version: 1,
         evidence_source: "ffprobe_media_headers".into(),
         inspection_scope: "bounded_header_probe".into(),
+        probe_method: direct_probe(),
         input_kind: kind.into(),
         format: MediaFormat {
             name: text(format, "format_name"),

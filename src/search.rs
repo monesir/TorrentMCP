@@ -55,8 +55,10 @@ pub enum SourceScope {
 
 impl SourceDescriptor {
     /// Whether a search with no explicit sources should query this one.
+    /// General sites need an explicit category filter; specialist scope is
+    /// content evidence even when the site's search only accepts "all".
     /// Adult, single-language, duplicate-site and retired plugins run only
-    /// when named.
+    /// when named. Explicit source choices bypass this default selection.
     pub fn selected_by_default(&self, category: &str) -> bool {
         use SourceScope::*;
         if self.scope == Adult
@@ -66,16 +68,19 @@ impl SourceDescriptor {
         {
             return false;
         }
+        if self.scope == General && category != "all" {
+            return self.categories.iter().any(|value| value == category);
+        }
         match category {
             "all" => true,
-            "movies" => matches!(self.scope, General | Video | Movies),
-            "tv" => matches!(self.scope, General | Video | Tv),
-            "anime" => matches!(self.scope, General | Anime),
-            "games" => matches!(self.scope, General | Games),
-            "software" => matches!(self.scope, General | Software),
-            "music" => matches!(self.scope, General | Music),
-            "books" => matches!(self.scope, General | Books | Academic),
-            _ => self.scope == General,
+            "movies" => matches!(self.scope, Video | Movies),
+            "tv" => matches!(self.scope, Video | Tv),
+            "anime" => self.scope == Anime,
+            "games" => self.scope == Games,
+            "software" => self.scope == Software,
+            "music" => self.scope == Music,
+            "books" => matches!(self.scope, Books | Academic),
+            _ => false,
         }
     }
 
@@ -97,7 +102,8 @@ pub struct SearchRequest {
     /// Omitted means `all`.
     #[serde(default = "all_categories")]
     pub category: String,
-    /// Empty or omitted selects all registered sources. Unknown identifiers are errors.
+    /// Empty or omitted selects category-appropriate registered sources.
+    /// Explicit IDs select exactly those sources; unknown identifiers are errors.
     #[serde(default)]
     pub sources: Vec<String>,
 }

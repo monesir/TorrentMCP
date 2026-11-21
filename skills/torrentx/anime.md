@@ -1,10 +1,10 @@
 # Anime
 
-Read this before searching for anime. Anime releases are named, numbered and distributed differently from Western films and series, and a search built from the user's wording alone often misses the best releases or matches the wrong season.
+Read this once for anime work. Anime releases are named, numbered and distributed differently from Western films and series; resolve material identity/numbering uncertainty before making an exact choice.
 
 ## 1. Research the work on the web
 
-Look the work up before the first search. AniList, MyAnimeList and AniDB cover most titles; AniDB is the most precise for episode lists and for which groups released what. Note your sources: these are web facts, not torrentx verification.
+Reuse already-established title, season and episode identity. Look up what is missing or uncertain rather than restarting a full title/production audit for every search. AniList, MyAnimeList and AniDB can resolve numbering and aliases. Note your sources: these are web facts, not torrentx verification.
 
 Find out:
 
@@ -29,6 +29,13 @@ Find out:
 
 Which groups are active changes over the years: some stop, others start. Do not rely on memory; check on the web or on nyaa which groups released this work, and in which kind.
 
+For an ordinary recommendation, compare the focused search results and release
+information first. Inspect a chosen file only when requested or needed for a
+specific verified property. A quality request alone does not require opening
+several torrents; neither bitrate nor a successful header probe proves visual
+superiority. For synchronized subtitles, use lightweight `subtitle_tracks`
+followed by sample comparison against the exact selected release.
+
 The largest release is not the best one. A BDMV is huge but is a disc, not episodes to play. An HEVC 10-bit encode can match a much larger H.264 one. Extra dubs and subtitle tracks add size without adding picture. And an upscale from a low production resolution is large but no sharper. Judge by the verified streams and by what the user asked for, never by size alone.
 
 Ask yourself what the user wants: raw (no subtitles), subtitled in a language, dubbed, or the best picture. If it is not clear and it changes the search, ask once.
@@ -43,17 +50,18 @@ Typical: `[Group] Title - 05 (1080p) [ABCD1234].mkv`, a batch `[Group] Title (01
 
 ## 4. Sources
 
-Search with `category: "anime"`. For a focused search, name anime sources in `search.sources`:
+Search with `category: "anime"` and an explicit shortlist in `search.sources`. For example, start with `['nyaasi', 'animetosho_community_006']` when these sources are available and enabled. Expand to other relevant sources when the results are insufficient or do not settle the quality choice; do not query every installed site to find one episode.
 
 | Source id | Notes |
 | --- | --- |
 | `nyaasi` | The main anime tracker; most groups publish here first. |
 | `animetosho` | Mirrors nyaa and other trackers with added file details. |
+| `animetosho_community_006` | The bundled primary AnimeTosho adapter; `animetosho` is an explicitly selectable alternate. |
 | `tokyotoshokan`, `anidex`, `nekobt` | Other anime trackers. |
 | `subsplease` | One group's simulcast rips only. |
 | `dmhy`, `mikan`, `acgrip` | Chinese sites; releases there mostly carry Chinese subtitles. |
 
-Leave general sites in only when the anime sources return nothing useful.
+Add relevant general sites explicitly when the anime sources are insufficient. Empty `sources` is a broader category search, not this shortlist. Default category routing accepts anime specialists even if their API only supports `all`, and general sites only when they declare an anime filter. Release quality and subtitle languages still need independent evidence.
 
 ## 5. From the research to the request
 

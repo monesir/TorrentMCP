@@ -38,7 +38,7 @@ Details, flags and manual registration: [MCP server](docs/mcp.en.md).
 
 ## Using it from an agent
 
-Once registered, the agent has five MCP tools:
+Once registered, the agent has these five native research tools:
 
 | Tool | Does |
 | --- | --- |
@@ -113,3 +113,20 @@ Component licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 ## License
 
 MIT: see [LICENSE](LICENSE). Bundled components keep their own licences.
+
+
+## Optional execution entry point
+
+The agent owns research, native inspection, release selection and the final answer.
+`skills/torrentx/ai_assistant.py` accepts one explicit JSON operation: download,
+play, subtitle_search, subtitle_download, subtitle_sync or status. It does not
+interpret prose or search/select media. See [the execution contract](skills/torrentx/execution.md).
+A downloader acknowledgement is not confirmed completion. Existing MCP/CLI search
+and inspection remain available. MCP also exposes each execution operation independently
+(`execution_status` maps to CLI `status`), using the bundled Python backend dependencies.
+
+The existing Torrentio integration has been extracted from the former assistant
+into agent-selected `torrentio_streams` discovery and bounded HTTPS `inspect_stream`.
+The old Real-Debrid configuration remains supported; other Torrentio providers,
+including TorBox, use local configuration. See [Torrentio setup and limits](skills/torrentx/torrentio.md).
+Stremio is not required. No paid account was available for live speed verification.

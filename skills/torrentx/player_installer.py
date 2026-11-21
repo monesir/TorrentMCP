@@ -21,6 +21,7 @@ PLAYER_REGISTRY = {
         "winget_id": "Daum.PotPlayer",
         "official_url": "https://potplayer.daum.net/",
         "known_paths": [
+            r"C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe",
             r"C:\Program Files\DAUM\PotPlayer\PotPlayer64.exe",
             r"C:\Program Files (x86)\DAUM\PotPlayer\PotPlayer.exe"
         ]

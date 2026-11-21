@@ -146,7 +146,7 @@ async def on_message(message):
         return
 
     # Processing indicator with immediate message
-    wait_msg = await message.reply("⏳ جاري فحص ومعالجة طلبك والبحث في القواعد...")
+    wait_msg = await message.reply("⏳ جاري التحقق من طلب JSON وتنفيذ العملية المحددة...")
     async with message.channel.typing():
         try:
             # 1. Direct Intent Router (Async thread)

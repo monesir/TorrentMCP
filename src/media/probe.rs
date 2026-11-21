@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
 };
 use tokio_util::sync::CancellationToken;
@@ -44,11 +44,43 @@ pub async fn inspect_media(
         });
     }
     let started = Instant::now();
-    let gateway = ReadGateway::start(&request.input, request.limits.max_read_bytes).await?;
+    // The deadline includes DNS/TLS and remote-size discovery, not just ffprobe.
+    let deadline =
+        tokio::time::Instant::now() + Duration::from_secs(request.limits.timeout_seconds);
+    let gateway = tokio::select! {
+        _ = cancellation.cancelled() => return Ok(InspectionOutcome { report: None, failure_code: Some("cancelled".into()), diagnostic: None }),
+        output = tokio::time::timeout_at(deadline, ReadGateway::start(&request.input, request.limits.max_read_bytes)) => match output {
+            Ok(value) => value?,
+            Err(_) => return Ok(InspectionOutcome { report: None, failure_code: Some("probe_timeout".into()), diagnostic: None }),
+        }
+    };
+    let projection = tokio::select! {
+        _ = cancellation.cancelled() => {
+            gateway.stop().await;
+            return Ok(InspectionOutcome { report: None, failure_code: Some("cancelled".into()), diagnostic: None });
+        },
+        // Keep this nested HTTP/parser state machine off the caller's stack.
+        // Agent requests already contain several bounded async layers; on
+        // Windows their debug frames can otherwise overflow the main stack.
+        output = tokio::time::timeout_at(deadline, Box::pin(super::matroska::probe_input(&gateway))) => match output {
+            Err(_) => {
+                gateway.stop().await;
+                return Ok(InspectionOutcome { report: None, failure_code: Some("probe_timeout".into()), diagnostic: None });
+            },
+            Ok(Ok(value)) => value,
+            // Unsupported layouts retain the original probe with the SAME byte
+            // accounting and deadline. No automatic budget or timeout increases.
+            Ok(Err(_)) => None,
+        }
+    };
     let mut command = Command::new(ffprobe);
     command
         .kill_on_drop(true)
-        .stdin(Stdio::null())
+        .stdin(if projection.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(windows)]
@@ -63,7 +95,7 @@ pub async fn inspect_media(
             "-show_format",
             "-show_error",
             "-protocol_whitelist",
-            "http,tcp",
+            "http,tcp,pipe",
             "-format_whitelist",
             "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,avi,mpeg,ogg,flac,wav",
             "-threads",
@@ -80,7 +112,11 @@ pub async fn inspect_media(
         .arg("-rw_timeout")
         .arg((request.limits.timeout_seconds * 1_000_000).to_string())
         .arg("-i")
-        .arg(&gateway.url);
+        .arg(if projection.is_some() {
+            "pipe:0"
+        } else {
+            &gateway.url
+        });
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -92,17 +128,33 @@ pub async fn inspect_media(
     };
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
+    let stdin = child.stdin.take();
+    let input = async {
+        if let (Some(mut stdin), Some(projection)) = (stdin, projection.as_ref()) {
+            if let Err(error) = stdin.write_all(&projection.bytes).await {
+                // FFprobe can finish after enough packets without consuming the
+                // remainder of the bounded sample. Its output/status decide
+                // success; a closed pipe alone must not discard a valid report.
+                if error.kind() != std::io::ErrorKind::BrokenPipe {
+                    return Err(error);
+                }
+            }
+            stdin.shutdown().await?;
+        }
+        Ok::<_, std::io::Error>(())
+    };
     let work = async {
-        let (out, err, status) = tokio::try_join!(
+        let (out, err, status, _) = tokio::try_join!(
             capped(stdout, 2 * 1024 * 1024),
             capped(stderr, 128 * 1024),
-            async { child.wait().await.map_err(SearchError::from) }
+            async { child.wait().await.map_err(SearchError::from) },
+            async { input.await.map_err(SearchError::from) },
         )?;
         Ok::<_, SearchError>((out, err, status.success()))
     };
     let result = tokio::select! {
         _ = cancellation.cancelled() => Err("cancelled"),
-        output = tokio::time::timeout(Duration::from_secs(request.limits.timeout_seconds), work) => match output {
+        output = tokio::time::timeout_at(deadline, work) => match output {
             Err(_) => Err("probe_timeout"), Ok(output) => Ok(output),
         }
     };
@@ -129,6 +181,7 @@ pub async fn inspect_media(
     let kind = match request.input {
         MediaInput::LocalFile { .. } => "local_file",
         MediaInput::DownloadService { .. } => "download_service",
+        MediaInput::RemoteHttps { .. } => "remote_https",
     };
     let mut report = build_report(raw, &request.selection, size, kind);
     let failure_code = read_failure
@@ -151,6 +204,22 @@ pub async fn inspect_media(
         })
         .map(str::to_owned);
     if let Some(report) = &mut report {
+        if let Some(projection) = &projection {
+            report.probe_method = "matroska_compact_headers".into();
+            // A pipe has no original file length. Derive the aggregate bitrate
+            // from the verified source size and the original Segment duration.
+            if let Some(duration) = report.format.duration_seconds.filter(|value| *value > 0.0) {
+                report.format.overall_bitrate_bps = super::MediaValue {
+                    value: Some((size as f64 * 8.0 / duration).round() as u64),
+                    basis: "derived_from_size_and_duration".into(),
+                };
+            }
+            if projection.omitted_font_payloads > 0 {
+                report
+                    .limitations
+                    .push("attachment_font_payloads_not_read".into());
+            }
+        }
         report.read_bytes_charged = bytes;
         report.read_requests = requests;
         report.read_budget_bytes = request.limits.max_read_bytes;

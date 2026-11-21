@@ -573,7 +573,7 @@ fn static_code(code: &str) -> &'static str {
     }
 }
 
-fn catalog(
+pub(crate) fn catalog(
     source_reference: TorrentReference,
     resolved_reference: TorrentReference,
     metadata: TorrentMetadata,

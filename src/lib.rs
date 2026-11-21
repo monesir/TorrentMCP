@@ -1,4 +1,5 @@
 pub mod engine;
+pub mod execution;
 pub mod reference;
 pub mod search;
 pub mod sources;
@@ -15,4 +16,6 @@ pub mod markdown;
 pub mod mcp;
 pub mod media;
 pub mod setup;
+mod subtitle_preparation;
 pub mod torrent;
+mod torrentio;

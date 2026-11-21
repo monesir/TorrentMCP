@@ -51,7 +51,7 @@ struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Directory for owned torrent inspection sessions; partial files are preserved"
+        help = "Temporary inspection session directory; pieces are automatically cleaned, metadata is reused"
     )]
     torrent_cache: Option<PathBuf>,
     #[arg(long, global = true, help = "Print a versioned JSON result")]
@@ -287,6 +287,19 @@ async fn execute(cli: Cli) -> Result<u8, SearchError> {
             ffprobe,
             runtime: torrent_runtime,
             idle: Duration::from_secs(idle_minutes * 60),
+            execution: torrent_search::execution::ExecutionBridge {
+                python,
+                skill_directory: std::env::var_os("TORRENTX_SKILL_DIR")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| {
+                        let bundled = directory.join("skills/torrentx");
+                        if cfg!(debug_assertions) && !bundled.is_dir() {
+                            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skills/torrentx")
+                        } else {
+                            bundled
+                        }
+                    }),
+            },
         };
         torrent_search::mcp::serve(
             config,

@@ -40,6 +40,7 @@ def main():
     for arg in ("program", "rqbit", "ffmpeg", "ffprobe", "output"):
         parser.add_argument("--" + arg, type=Path, required=True)
     parser.add_argument("--bundled-runtime", action="store_true", help="Exercise the executable's default bundled runtime discovery")
+    parser.add_argument("--subtitles", action="store_true", help="Also verify selective sidecar download and overwrite protection")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -57,6 +58,11 @@ def main():
     subprocess.run([str(args.ffmpeg.resolve()), "-hide_banner", "-loglevel", "error", "-i", str(seed / "E01.mkv"), "-map", "0:v", "-map", "0:a:0", "-map", "0:s:0", "-c", "copy", str(seed / "E03.mkv")], check=True, timeout=30, capture_output=True)
     (seed / "readme.txt").write_text("Controlled fixture only", encoding="utf-8")
     names = ["E01.mkv", "E02.mkv", "E03.mkv", "readme.txt"]
+    if args.subtitles:
+        for lang in ("ar", "en"):
+            name = "E01." + lang + ".srt"
+            (seed / name).write_bytes((output / (lang + ".srt")).read_bytes())
+            names.append(name)
     content = b"".join((seed / n).read_bytes() for n in names)
     info = {"name": "Fixture", "piece length": 65536, "pieces": b"".join(hashlib.sha1(content[i:i+65536]).digest() for i in range(0, len(content), 65536)),
             "private": 0, "files": [{"length": (seed / n).stat().st_size, "path": [n]} for n in names]}
@@ -119,11 +125,18 @@ def main():
         if not args.bundled_runtime:
             command += ["--rqbit", str(args.rqbit.resolve()), "--ffprobe", str(args.ffprobe.resolve())]
         command += ["agent"]
-        result = subprocess.run(command, input=json.dumps(request).encode(), capture_output=True, timeout=85, creationflags=flags)
-        (output / (name + ".json")).write_bytes(result.stdout)
-        (output / (name + ".stderr.txt")).write_bytes(result.stderr)
-        envelope = json.loads(result.stdout)
-        assert not result.stderr, result.stderr
+        # A crashed CLI can leave a downloader holding inherited pipe handles.
+        # Files preserve the real crash/status instead of communicate() hanging
+        # until that downloader exits.
+        stdout_path = output / (name + ".json")
+        stderr_path = output / (name + ".stderr.txt")
+        with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
+            result = subprocess.run(command, input=json.dumps(request).encode(), stdout=stdout, stderr=stderr, timeout=85, creationflags=flags)
+        stdout = stdout_path.read_bytes()
+        stderr = stderr_path.read_bytes()
+        assert stdout, (name, result.returncode, stderr)
+        envelope = json.loads(stdout)
+        assert not stderr, stderr
         if envelope["result"] and "service" in envelope["result"]:
             assert envelope["result"]["service"]["stopped"] is True, envelope
         summary["checks"].append({"name": name, "exit": result.returncode, "status": envelope["status"], "elapsed_ms": round((time.perf_counter()-started)*1000), "error": envelope.get("error")})
@@ -156,12 +169,26 @@ def main():
         assert code == 0, response
         catalog = response["result"]["torrent"]
         assert catalog["info_hash_v1"] == info_hash, catalog
-        assert len(catalog["files"]) == 4
+        assert len(catalog["files"]) == len(names)
         assert catalog["source_reference"] == reference
         assert not list(Path(response["result"]["service"]["working_directory"]).rglob("*.mkv")), "Metadata listing must not create media files"
         direct = {"kind": "http", "uri": origin + "/fixture.torrent", "source_id": "controlled-fixture"}
         code, direct_response = agent("direct-http-files", {"schema_version": 1, "operation": "torrent_files", "reference": direct, "resolve_http": False})
         assert code == 0 and direct_response["result"]["torrent"]["info_hash_v1"] == info_hash, direct_response
+        if args.subtitles:
+            chosen = next(file for file in catalog["files"] if file["path"].endswith("E01.ar.srt"))
+            subtitle_path = output / "selected.ar.srt"
+            subtitle_request = {"schema_version":1,"operation":"torrent_subtitle_download","subtitle":{
+                "reference":reference,"file_id":chosen["id"],"output_path":str(subtitle_path),"limits":{"timeout_seconds":45}}}
+            code, downloaded = agent("subtitle-download", subtitle_request)
+            assert code == 0 and downloaded["result"]["service_stopped"] is True, downloaded
+            assert downloaded["result"]["file"] == chosen, downloaded
+            assert subtitle_path.read_bytes() == (seed / "E01.ar.srt").read_bytes()
+            assert downloaded["result"]["sha256"] == hashlib.sha256(subtitle_path.read_bytes()).hexdigest()
+            code, collision = agent("subtitle-existing-output", subtitle_request)
+            assert code == 1 and collision["error"]["code"] == "invalid_request", collision
+            assert subtitle_path.read_bytes() == (seed / "E01.ar.srt").read_bytes()
+            summary["sidecar_download"] = {"file_id":chosen["id"],"bytes":subtitle_path.stat().st_size,"original_preserved":True}
         first = next(f for f in catalog["files"] if f["path"].endswith("E01.mkv"))
         assert first["size_bytes"] < max(f["size_bytes"] for f in catalog["files"]), "Fixture must catch largest-file selection"
         request = {"schema_version": 1, "operation": "inspect_torrent_file", "torrent": catalog, "file_id": first["id"], "limits": {"timeout_seconds": 60},

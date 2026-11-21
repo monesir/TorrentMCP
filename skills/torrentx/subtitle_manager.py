@@ -15,7 +15,8 @@ try:
 except Exception:
     pass
 
-CONFIG_PATH = os.path.expanduser(r"~/.gemini/config/subtitles.json")
+from runtime_config import config_dir
+CONFIG_PATH = str(config_dir() / "subtitles.json")
 
 def load_config():
     if os.path.exists(CONFIG_PATH):
@@ -58,13 +59,17 @@ def convert_to_utf8_bom(file_path):
 # ==========================================
 # 1. SubDL Integration
 # ==========================================
-def search_subdl(query, imdb_id=None, lang="ar"):
+def search_subdl(query, imdb_id=None, lang="ar", *, season=None, episode=None, filename=None):
     cfg = load_config()
     api_key = cfg.get("services", {}).get("subdl", {}).get("api_key")
     if not api_key:
         return {"error": True, "message": "SubDL API key not configured. Obtain at https://subdl.com/panel/api"}
     
-    params = {"api_key": api_key, "languages": lang}
+    params = {"api_key": api_key, "languages": lang, "releases": 1}
+    if season is not None:
+        params.update(type="tv", season_number=season, episode_number=episode, full_season=0)
+    if filename:
+        params["file_name"] = filename
     if imdb_id:
         clean_imdb = imdb_id if imdb_id.startswith("tt") else f"tt{imdb_id}"
         params["imdb_id"] = clean_imdb
@@ -78,7 +83,7 @@ def search_subdl(query, imdb_id=None, lang="ar"):
             data = json.loads(resp.read().decode("utf-8"))
             subs_list = data.get("subtitles", [])
             # Fallback to film_name if imdb returned no subtitles
-            if not subs_list and imdb_id and query:
+            if not subs_list and imdb_id and query and season is None and not filename:
                 fparams = {"api_key": api_key, "languages": lang, "film_name": query}
                 furl = f"https://api.subdl.com/api/v1/subtitles?{urllib.parse.urlencode(fparams)}"
                 freq = urllib.request.Request(furl, headers={"User-Agent": "Mozilla/5.0"})
@@ -98,7 +103,10 @@ def search_subdl(query, imdb_id=None, lang="ar"):
                     "author": s.get("author", ""),
                     "language": s.get("lang") or s.get("language"),
                     "download_url": dl_url,
-                    "hi": s.get("hi", False)
+                    "hi": s.get("hi", False), "fps": s.get("fps"),
+                    "season": s.get("season"), "episode": s.get("episode"),
+                    "all_releases": s.get("releases", []),
+                    "match_evidence": {"hash_match": "unknown", "episode_filter_sent": season is not None}
                 })
             return {"success": True, "provider": "subdl", "count": len(results), "subtitles": results}
     except Exception as e:
@@ -206,32 +214,10 @@ def search_subscene(query, imdb_id=None, lang="arabic"):
 # ==========================================
 # 4. Stremio OpenSubtitles v3 Pro Integration
 # ==========================================
-def search_stremio_opensubtitles(imdb_id, season=None, episode=None):
-    if not imdb_id:
-        return {"success": False, "count": 0, "subtitles": []}
-    clean_id = imdb_id if imdb_id.startswith("tt") else f"tt{imdb_id}"
-    if season and episode:
-        path = f"series/{clean_id}:{season}:{episode}.json"
-    else:
-        path = f"movie/{clean_id}.json"
-    url = f"https://opensubtitlesv3-pro.dexter21767.com/eyJsYW5ncyI6WyJhcmFiaWMiXSwic291cmNlIjoiYWxsIiwiYWlUcmFuc2xhdGVkIjp0cnVlLCJhdXRvQWRqdXN0bWVudCI6dHJ1ZX0=/subtitles/{path}"
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            results = []
-            for s in data.get("subtitles", []):
-                results.append({
-                    "provider": "stremio_opensubtitles",
-                    "id": str(s.get("sub_id")),
-                    "name": s.get("title") or f"OpenSubtitles {s.get('sub_id')}",
-                    "language": s.get("lang_code") or "ar",
-                    "download_url": s.get("url"),
-                    "score": 0
-                })
-            return {"success": True, "provider": "stremio_opensubtitles", "count": len(results), "subtitles": results}
-    except Exception as e:
-        return {"error": True, "provider": "stremio_opensubtitles", "message": str(e)}
+def search_stremio_opensubtitles(imdb_id, season=None, episode=None, lang="ar", identity=None):
+    from subtitle_matching import search_stremio
+    return search_stremio(imdb_id, lang, season, episode, identity)
+
 
 def vtt_to_srt(vtt_text):
     """Converts WebVTT format to standard SubRip SRT."""
@@ -277,165 +263,16 @@ def deduce_release_type(name, all_releases=None):
 # ==========================================
 # Unified Search & Download
 # ==========================================
-def search_all_subtitles(query, imdb_id=None, lang="ar", release_type=None):
-    results = {
-        "query": query,
-        "imdb_id": imdb_id,
-        "language": lang,
-        "release_type": release_type,
-        "sources": {}
-    }
-    # 1. SubDL
-    subdl_res = search_subdl(query, imdb_id=imdb_id, lang=lang)
-    results["sources"]["subdl"] = subdl_res
-    
-    # 2. SubSource
-    subsource_res = search_subsource(query, imdb_id=imdb_id, lang="arabic")
-    results["sources"]["subsource"] = subsource_res
-    
-    # 3. SubScene
-    subscene_res = search_subscene(query, imdb_id=imdb_id, lang="arabic")
-    results["sources"]["subscene"] = subscene_res
-    
-    # 4. Stremio OpenSubtitles v3 Pro (Dexter)
-    if imdb_id:
-        stremio_res = search_stremio_opensubtitles(imdb_id)
-        results["sources"]["stremio_opensubtitles"] = stremio_res
-    
-    # Combine & score
-    combined = []
-    for prov, data in results["sources"].items():
-        if data.get("success"):
-            for s in data.get("subtitles", []):
-                score = 0
-                sname = (s.get("name") or "").lower()
-                author = (s.get("author") or "").lower()
-                raw_rel = str(s.get("release_type", "")).lower()
-                
-                # Deduce release type if missing or Other
-                deduced = deduce_release_type(sname, s.get("all_releases"))
-                s["deduced_type"] = deduced if raw_rel in ["", "none", "null", "other"] else raw_rel
-                
-                # Check release matching
-                if release_type:
-                    rtype = release_type.lower()
-                    eff_type = s["deduced_type"].lower()
-                    
-                    if rtype in eff_type or ("bluray" in rtype and eff_type == "bluray") or ("web" in rtype and eff_type == "web"):
-                        score += 60
-                    elif eff_type == "other":
-                        # "Other" candidate: don't exclude! Give reasonable base score
-                        score += 20
-                        s["needs_inspection"] = True
-                else:
-                    score += 10
-                        
-                # Trusted Arabic translators boost
-                if any(t in author or t in sname for t in ["ali talal", "ahmed elsayed", "nizar", "loki_i", "dr.ali"]):
-                    score += 25
-                    
-                s["score"] = score
-                combined.append(s)
-                
-    # If no exact match found, ensure "other" candidates are still presented
-    combined.sort(key=lambda x: x.get("score", 0), reverse=True)
-    results["ranked_subtitles"] = combined
-    return results
+def search_all_subtitles(query, imdb_id=None, lang="ar", release_type=None, **options):
+    from subtitle_matching import search
+    return search(query, imdb_id, lang, release_type, **options)
 
-def download_subtitle_file(sub_item, output_dir, file_basename=None):
-    os.makedirs(output_dir, exist_ok=True)
-    provider = sub_item.get("provider")
-    cfg = load_config()
-    
-    headers = {"User-Agent": "Mozilla/5.0"}
-    if provider == "subsource":
-        api_key = cfg.get("services", {}).get("subsource", {}).get("api_key")
-        if api_key:
-            headers["X-API-Key"] = api_key
-            
-    dl_url = sub_item.get("download_url")
-    if not dl_url and provider == "subscene":
-        # Resolve download page
-        page_url = sub_item.get("page_url")
-        req = urllib.request.Request(page_url, headers=headers)
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
-            dl_m = re.search(r'href="(/subtitles/download/[^"]+)"', html)
-            if dl_m:
-                dl_url = f"https://sub-scene.com{dl_m.group(1)}"
-                
-    if not dl_url:
-        return {"error": True, "message": "No download URL found for subtitle"}
-        
-    req = urllib.request.Request(dl_url, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        content = resp.read()
-        
-    # Check if zip
-    extracted_files = []
-    if content.startswith(b"PK\x03\x04"):
-        z = zipfile.ZipFile(io.BytesIO(content))
-        valid_entries = [n for n in z.namelist() if n.lower().endswith((".srt", ".ass", ".sub")) and not n.startswith("__MACOSX")]
-        
-        # Determine target episode if specified in file_basename
-        chosen_entry = None
-        if file_basename and valid_entries:
-            ep_match = re.search(r'\b[sS](\d{1,2})[eE](\d{1,2})\b', file_basename)
-            if ep_match:
-                s_int, e_int = int(ep_match.group(1)), int(ep_match.group(2))
-                patterns = [
-                    rf'[sS]{s_int:02d}[eE]{e_int:02d}',
-                    rf'\b[eE]{e_int:02d}\b',
-                    rf'\b[eE]{e_int}\b',
-                    rf'\b{s_int}x{e_int:02d}\b',
-                    rf'episode[.\s_-]*{e_int}\b'
-                ]
-                for p in patterns:
-                    for ve in valid_entries:
-                        if re.search(p, ve, re.IGNORECASE):
-                            chosen_entry = ve
-                            break
-                    if chosen_entry:
-                        break
 
-        # Fallback to first valid entry
-        if not chosen_entry and valid_entries:
-            chosen_entry = valid_entries[0]
+def download_subtitle_file(sub_item, output_dir, file_basename=None, archive_member=None):
+    from subtitle_files import download
+    return download(sub_item, output_dir, file_basename, archive_member)
 
-        if chosen_entry:
-            ext = os.path.splitext(chosen_entry)[1]
-            target_name = f"{file_basename}{ext}" if file_basename else os.path.basename(chosen_entry)
-            target_path = os.path.join(output_dir, target_name)
-            with open(target_path, "wb") as out_f:
-                out_f.write(z.read(chosen_entry))
-            convert_to_utf8_bom(target_path)
-            extracted_files.append(target_path)
-    elif content.startswith(b"WEBVTT") or b"-->" in content:
-        # direct WebVTT or SRT subtitle file
-        target_name = f"{file_basename}.srt" if file_basename else "subtitle.srt"
-        target_path = os.path.join(output_dir, target_name)
-        if content.startswith(b"WEBVTT"):
-            text = content.decode("utf-8", errors="replace")
-            srt_text = vtt_to_srt(text)
-            with open(target_path, "w", encoding="utf-8-sig") as out_f:
-                out_f.write(srt_text)
-        else:
-            with open(target_path, "wb") as out_f:
-                out_f.write(content)
-            convert_to_utf8_bom(target_path)
-        extracted_files.append(target_path)
-    else:
-        # direct file
-        target_name = f"{file_basename}.srt" if file_basename else "subtitle.srt"
-        target_path = os.path.join(output_dir, target_name)
-        with open(target_path, "wb") as out_f:
-            out_f.write(content)
-        convert_to_utf8_bom(target_path)
-        extracted_files.append(target_path)
-        
-    return {"success": True, "files": extracted_files}
 
-# ==========================================
 def shift_subtitle_timestamps(sub_path, offset_seconds, output_path=None):
     """Shifts all timestamps in an SRT file by offset_seconds (+ for delay, - for advance)."""
     if not os.path.exists(sub_path):
@@ -681,67 +518,11 @@ def verify_and_auto_sync(video_path, sub_path):
         return {"status": "error", "message": str(e)}
     return {"status": "unverified"}
 
-def sync_subtitle_with_autosubsync(video_path, subtitle_path, output_path=None):
-    if not output_path:
-        base, ext = os.path.splitext(subtitle_path)
-        output_path = f"{base}.synced{ext}"
+def sync_subtitle_with_autosubsync(video_path, subtitle_path, output_path=None, **options):
+    from subtitle_timing import synchronize
+    return synchronize(video_path, subtitle_path, output_path, **options)
 
-    # Priority 1: alass (State-of-the-art Language-Agnostic Subtitle Synchronization with multi-split detection)
-    skill_dir = os.path.dirname(os.path.abspath(__file__))
-    alass_bat = os.path.join(skill_dir, "bin", "alass-windows64", "alass.bat")
-    if os.path.exists(alass_bat):
-        try:
-            convert_to_utf8_bom(subtitle_path)
-            cmd = [alass_bat, video_path, subtitle_path, output_path]
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-            if os.path.exists(output_path) and os.path.getsize(output_path) > 1000:
-                convert_to_utf8_bom(output_path)
-                return {"success": True, "output_file": output_path, "tool": "alass"}
-        except Exception:
-            pass
 
-    # Priority 2: ffsubsync (State-of-the-art Speech / VAD recognition alignment)
-    ffs_bin = shutil.which("ffsubsync") or r"C:\Users\9jhp9\AppData\Local\Programs\Python\Python311\Scripts\ffsubsync.EXE"
-    if ffs_bin and os.path.exists(ffs_bin):
-        try:
-            # First ensure input subtitle is clean UTF-8 BOM
-            convert_to_utf8_bom(subtitle_path)
-            cmd = [ffs_bin, video_path, "-i", subtitle_path, "-o", output_path, "--max-duration-seconds", "180"]
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-            if os.path.exists(output_path) and os.path.getsize(output_path) > 1000:
-                convert_to_utf8_bom(output_path)
-                return {"success": True, "output_file": output_path, "tool": "ffsubsync"}
-            else:
-                # If ffsubsync computed an offset but had unparseable lines, apply offset cleanly
-                off_match = re.search(r'offset seconds:\s*([-\d\.]+)', proc.stderr)
-                if off_match:
-                    off_val = float(off_match.group(1))
-                    shift_res = shift_subtitle_timestamps(subtitle_path, off_val, output_path=output_path)
-                    if shift_res.get("success"):
-                        return {"success": True, "output_file": output_path, "tool": "ffsubsync (shifted)", "offset": off_val}
-        except Exception:
-            pass
-
-    # Priority 3: AutoSubSync.exe
-    cfg = load_config()
-    exe_path = cfg.get("autosubsync_path", r"C:\Users\9jhp9/Downloads\AutoSubSync\AutoSubSync.exe")
-    if os.path.exists(exe_path):
-        cmd = [exe_path, video_path, subtitle_path, output_path]
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-            if os.path.exists(output_path):
-                convert_to_utf8_bom(output_path)
-                return {"success": True, "output_file": output_path, "tool": "AutoSubSync"}
-            else:
-                return {"error": True, "message": proc.stderr or proc.stdout}
-        except Exception as e:
-            return {"error": True, "message": str(e)}
-
-    return {"error": True, "message": "لم يتم العثور على أداة مزامنة صالحة (alass أو ffsubsync أو AutoSubSync)"}
-
-# ==========================================
-# Auto-Muxing (Embed Subtitle into MKV Container)
-# ==========================================
 def mux_subtitle_into_video(video_path, subtitle_path, output_path=None, sub_lang="ara", sub_title="Arabic"):
     """Losslessly embeds the subtitle into an MKV container using ffmpeg copy mode in seconds."""
     if not os.path.exists(video_path) or not os.path.exists(subtitle_path):

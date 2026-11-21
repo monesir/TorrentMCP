@@ -90,6 +90,26 @@ pub(super) fn source_formats(metadata: &str) -> Vec<(&'static str, String)> {
     found
 }
 
+/// Keep disc/web provenance even when the release type is Remux. A bare Remux
+/// label alone says nothing about the original medium.
+pub(super) fn release_sources(metadata: &str) -> Vec<(&'static str, String)> {
+    let mut found = Vec::new();
+    for matched in FORMAT.find_iter(metadata) {
+        let value = match format_value(matched.as_str()) {
+            "bluray" => "bluray",
+            "webdl" | "webrip" => "web",
+            "hdtv" => "hdtv",
+            "dvdrip" => "dvd",
+            "remux" if matched.as_str().to_ascii_lowercase().starts_with("bd") => "bluray",
+            _ => continue,
+        };
+        if !found.iter().any(|(existing, _)| *existing == value) {
+            found.push((value, matched.as_str().to_owned()));
+        }
+    }
+    found
+}
+
 /// ISO 639-1 code for a language name or release-name tag ("ITA", "Latino").
 pub(super) fn language_code(word: &str) -> Option<&'static str> {
     Some(match word.to_lowercase().as_str() {

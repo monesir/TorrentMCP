@@ -16,6 +16,7 @@ __pycache__/
 
 bot_config.json
 debrid.json
+torrentio.json
 subtitles.json
 tracked_series.json
 node_modules/

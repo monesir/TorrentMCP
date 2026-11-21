@@ -78,6 +78,13 @@ fn subtitle_language(token: &str) -> Option<&'static str> {
 }
 
 pub fn analyze_release(result: &SearchResult, request: &AnalysisRequest) -> ReleaseAnalysis {
+    extract_release(result, Some(&request.target))
+}
+
+pub(super) fn extract_release(
+    result: &SearchResult,
+    target: Option<&SearchTarget>,
+) -> ReleaseAnalysis {
     let mut analysis = ReleaseAnalysis::default();
     let titles: Vec<_> = if result.observations.is_empty() {
         vec![("unattributed", result.title.as_str())]
@@ -95,7 +102,7 @@ pub fn analyze_release(result: &SearchResult, request: &AnalysisRequest) -> Rele
     };
     for (title_index, (source_id, raw)) in titles.into_iter().enumerate() {
         let title = normalize_title(raw, source_id);
-        let end = title_prefix_end(&title.normalized, &request.target);
+        let end = target.and_then(|target| title_prefix_end(&title.normalized, target));
         // A numeric series title (e.g. 1923) must not become its release year.
         let metadata = &title.normalized[end.unwrap_or(0)..];
         let evidence = |token: &str, rule: &str| ExtractionEvidence {
@@ -276,6 +283,13 @@ pub fn analyze_release(result: &SearchResult, request: &AnalysisRequest) -> Rele
             analysis.source_format.push(
                 value.into(),
                 evidence(&token, "source_format_label"),
+                false,
+            );
+        }
+        for (value, token) in super::quality::release_sources(metadata) {
+            analysis.release_source.push(
+                value.into(),
+                evidence(&token, "release_source_label"),
                 false,
             );
         }

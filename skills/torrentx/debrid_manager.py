@@ -8,8 +8,10 @@ import urllib.parse
 import urllib.error
 import subprocess
 
-CONFIG_PATH_DEBRID = os.path.expanduser(r"~\.gemini\config\debrid.json")
-CONFIG_PATH_RD = os.path.expanduser(r"~\.gemini\config\realdebrid.json")
+from runtime_config import config_dir
+
+CONFIG_PATH_DEBRID = str(config_dir() / "debrid.json")
+CONFIG_PATH_RD = str(config_dir() / "realdebrid.json")
 
 SERVICES_META = {
     "realdebrid": {
@@ -323,14 +325,15 @@ def send_to_downloader(download_url, downloader=None, output_dir=None, file_name
     if downloader == "aria2":
         try:
             import shutil
-            aria2_cmd = shutil.which("aria2c") or "aria2c"
+            aria2_cmd = shutil.which("aria2c")
+            if not aria2_cmd:
+                return {"success": False, "error": "aria2c is not installed or available on PATH"}
             
             # Secure sanitization of file_name to prevent any path traversal or injection
             clean_filename = None
             if file_name:
                 clean_filename = os.path.basename(file_name)
-                clean_filename = re.sub(r'[
-"&|<>\^%`$;]', '_', clean_filename).strip()
+                clean_filename = re.sub(r'[\x00-\x1f\\/:*?"<>|&^%`$;]', '_', clean_filename).strip(" .")
 
             cmd = [
                 aria2_cmd,
@@ -346,45 +349,52 @@ def send_to_downloader(download_url, downloader=None, output_dir=None, file_name
             ]
             if clean_filename:
                 cmd.extend(["-o", clean_filename])
+            if sys.platform == "win32":
+                # Match the system resolver used by the API/HTTPS reader. aria2's
+                # c-ares resolver can select an unreachable CDN route on Windows.
+                cmd.append("--async-dns=false")
 
             # Break completely out of Antigravity / PowerShell Job Object via direct WMI process launch
             launched = False
+            process_id = None
+            launch_method = "process"
             if sys.platform == "win32":
                 try:
-                    # Safely escape command line arguments directly for Win32_Process.Create (no batch file)
-                    escaped_args = []
-                    for arg in cmd:
-                        if any(c in arg for c in ' 	"'):
-                            escaped_args.append('"' + arg.replace('"', '\"') + '"')
-                        else:
-                            escaped_args.append(arg)
-                    raw_cli = ' '.join(escaped_args)
-                    
+                    # Windows argv quoting, including trailing backslashes in directories.
+                    raw_cli = subprocess.list2cmdline(cmd)
+
                     ps_cmd = [
                         "powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
-                        f"Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{__import__('base64').b64encode(raw_cli.encode('utf-8')).decode('ascii')}'))}}"
+                        f"$result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{__import__('base64').b64encode(raw_cli.encode('utf-8')).decode('ascii')}'))}}; $result | Select-Object ReturnValue,ProcessId | ConvertTo-Json -Compress"
                     ]
                     res = subprocess.run(ps_cmd, capture_output=True, text=True, timeout=5)
-                    if "ProcessId" in res.stdout or "ReturnValue" in res.stdout:
-                        launched = True
+                    result = json.loads(res.stdout)
+                    launched = (res.returncode == 0 and result.get("ReturnValue") == 0
+                                and type(result.get("ProcessId")) is int and result["ProcessId"] > 0)
+                    if launched:
+                        process_id = result["ProcessId"]
+                        launch_method = "wmi"
                 except Exception:
                     pass
 
             if not launched:
                 creationflags = 0
                 if sys.platform == "win32":
-                    creationflags = subprocess.CREATE_NEW_CONSOLE
-                subprocess.Popen(cmd, creationflags=creationflags)
+                    creationflags = subprocess.CREATE_NO_WINDOW
+                process_id = subprocess.Popen(cmd, creationflags=creationflags).pid
 
             return {
                 "success": True,
                 "downloader": "Aria2",
                 "connections": 16,
                 "output_dir": output_dir,
+                "target_path": os.path.abspath(os.path.join(output_dir, clean_filename)) if clean_filename and not download_url.startswith("magnet:") else None,
+                "process_id": process_id,
+                "launch_method": launch_method,
                 "message": "High-speed 16-connection download launched via Aria2"
             }
-        except Exception as e:
-            return {"success": False, "error": f"Failed to launch Aria2: {e}"}
+        except Exception:
+            return {"success": False, "error": "Failed to launch Aria2"}
 
     elif downloader == "idm":
         idm_path = cfg.get("idm_path", r"C:\Program Files (x86)\Internet Download Manager\IDMan.exe")
@@ -412,102 +422,12 @@ def send_to_downloader(download_url, downloader=None, output_dir=None, file_name
 HARBOR_MPV_PATH = os.path.expanduser(r"~\AppData\Local\Harbor\mpv.exe")
 HARBOR_EXE_PATH = os.path.expanduser(r"~\AppData\Local\Harbor\harbor.exe")
 
-def stream_to_player(video_path_or_url, subtitle_path=None, player=None):
-    """Streams a direct Debrid URL or plays a local video file inside MPC-HC, PotPlayer, MPV, or VLC with subtitles."""
-    # Unwrap any Stremio / Torrentio proxy redirects to pass the pure Real-Debrid CDN link to media players
-    if isinstance(video_path_or_url, str) and "torrentio.strem.fun/resolve" in video_path_or_url:
-        try:
-            import requests
-            r_red = requests.get(video_path_or_url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}, allow_redirects=False, timeout=8)
-            if r_red.status_code in [301, 302, 303, 307] and r_red.headers.get("Location"):
-                video_path_or_url = r_red.headers["Location"]
-        except Exception:
-            pass
-
-    if not player or player.lower() in ["default", "none", "auto"]:
-        cfg = load_config()
-        player = cfg.get("default_player", "mpc")
-    player = player.lower()
-    
-    # Check player binary path dynamically via player_installer
-    player_bin = None
-    try:
-        import player_installer
-        player_bin = player_installer.get_installed_player_path(player)
-    except Exception:
-        pass
-        
-    if player in ["mpc", "mpc-hc", "mpchc"]:
-        mpc_bin = player_bin or r"C:\Program Files (x86)\K-Lite Codec Pack\MPC-HC64\mpc-hc64.exe"
-        if not os.path.exists(mpc_bin):
-            # Fallback to another installed player if available
-            return _handle_missing_player("mpc", video_path_or_url, subtitle_path)
-        cmd = [mpc_bin, video_path_or_url]
-        if subtitle_path and os.path.exists(subtitle_path):
-            cmd.extend(["/sub", subtitle_path])
-        subprocess.Popen(cmd)
-        return {"success": True, "player": "MPC-HC", "target": video_path_or_url, "subtitle": subtitle_path, "message": "Opened in MPC-HC successfully"}
-
-    elif player == "potplayer":
-        pot_bin = player_bin or r"C:\Program Files\DAUM\PotPlayer\PotPlayer64.exe"
-        if not os.path.exists(pot_bin):
-            return _handle_missing_player("potplayer", video_path_or_url, subtitle_path)
-        cmd = [pot_bin, video_path_or_url]
-        if subtitle_path and os.path.exists(subtitle_path):
-            cmd.append(f"/sub={subtitle_path}")
-            cmd.append(subtitle_path)
-        subprocess.Popen(cmd)
-        return {"success": True, "player": "PotPlayer", "target": video_path_or_url, "subtitle": subtitle_path, "message": "Opened in PotPlayer successfully"}
-        
-    elif player in ["mpv", "harbor"]:
-        mpv_bin = player_bin or (HARBOR_MPV_PATH if os.path.exists(HARBOR_MPV_PATH) else "mpv")
-        cmd = [mpv_bin, video_path_or_url, "--force-window=yes"]
-        if subtitle_path and os.path.exists(subtitle_path):
-            cmd.append(f"--sub-file={subtitle_path}")
-        try:
-            subprocess.Popen(cmd)
-            return {"success": True, "player": "MPV", "target": video_path_or_url, "subtitle": subtitle_path, "message": "Opened in MPV engine successfully"}
-        except Exception:
-            return _handle_missing_player("mpv", video_path_or_url, subtitle_path)
-        
-    elif player == "vlc":
-        vlc_bin = player_bin or r"C:\Program Files\VideoLAN\VLC\vlc.exe"
-        if not os.path.exists(vlc_bin):
-            return _handle_missing_player("vlc", video_path_or_url, subtitle_path)
-        cmd = [vlc_bin, video_path_or_url]
-        if subtitle_path and os.path.exists(subtitle_path):
-            cmd.append(f"--sub-file={subtitle_path}")
-        subprocess.Popen(cmd)
-        return {"success": True, "player": "VLC", "target": video_path_or_url, "subtitle": subtitle_path, "message": "Opened in VLC successfully"}
-        
-    return {"error": True, "message": f"Unknown or unsupported player: {player}. Supported: mpc, potplayer, mpv, vlc"}
-
-def _handle_missing_player(requested_player, video_url_or_path, subtitle_path):
-    """Graceful fallback if requested player is not installed on the system."""
-    import player_installer
-    all_players = player_installer.check_all_players()
-    
-    # Find any installed player
-    fallback = None
-    for p_key in ["mpc", "potplayer", "mpv", "vlc"]:
-        if p_key != requested_player and all_players.get(p_key, {}).get("installed"):
-            fallback = p_key
-            break
-            
-    if fallback:
-        res = stream_to_player(video_url_or_path, subtitle_path=subtitle_path, player=fallback)
-        res["warning"] = f"مشغل {requested_player} غير مثبت على هذا الجهاز. تم التشغيل تلقائياً عبر {fallback} لضمان استمرار المشاهدة."
-        res["auto_install_command"] = f"python player_installer.py install {requested_player}"
-        return res
-        
-    return {
-        "error": True,
-        "message": f"مشغل {requested_player} غير مثبت على هذا الجهاز ولا يوجد مشغل بديل مثبت.",
-        "auto_install_available": True,
-        "winget_id": all_players.get(requested_player, {}).get("winget_id"),
-        "official_url": all_players.get(requested_player, {}).get("official_url"),
-        "how_to_install": f"يمكنك تثبيته تلقائياً عبر أمر: python player_installer.py install {requested_player} أو تحميله من موقعه الرسمي."
-    }
+def stream_to_player(video_path_or_url, subtitle_path=None, player=None, *, subtitle_paths=None, title=None, default_subtitle_path=None):
+    """Open only the chosen media and external subtitles; selection stays with the agent."""
+    from media_playback import play
+    configured = load_config().get("default_player", "mpc")
+    return play(video_path_or_url, subtitle_path, player, subtitle_paths=subtitle_paths,
+                title=title, default_subtitle_path=default_subtitle_path, preferred=configured)
 
 def smart_stream_or_download(media_url_or_path, mode="stream", player=None, query=None, imdb_id=None, release_type=None):
     """

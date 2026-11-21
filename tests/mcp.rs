@@ -116,6 +116,12 @@ impl Client {
                 download_limit_bytes_per_second: None,
             },
             idle: Duration::from_secs(60),
+            execution: torrent_search::execution::ExecutionBridge {
+                python: std::env::var_os("TORRENT_SEARCH_TEST_PYTHON")
+                    .map(Into::into)
+                    .unwrap_or_else(|| "python".into()),
+                skill_directory: Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/torrentx"),
+            },
         };
         let (to_server, server_in) = tokio::io::duplex(1 << 20);
         let (server_out, from_server) = tokio::io::duplex(1 << 20);
@@ -219,12 +225,69 @@ async fn initializes_lists_tools_and_answers_protocol_errors() {
             "search",
             "torrent_files",
             "inspect_torrent",
-            "inspect_media"
+            "inspect_media",
+            "torrent_subtitle_download",
+            "compare_subtitles",
+            "subtitle_tracks",
+            "subtitle_extract",
+            "prepare_subtitles",
+            "storage",
+            "subtitle_deduplicate",
+            "media_mux",
+            "download_watch",
+            "subtitle_repair_encoding",
+            "subtitle_shift",
+            "download",
+            "play",
+            "subtitle_search",
+            "subtitle_download",
+            "subtitle_sync",
+            "execution_status",
+            "torrentio_streams",
+            "inspect_stream",
+            "compare_stream_subtitles"
         ]
     );
     for tool in tools["result"]["tools"].as_array().unwrap() {
         assert_eq!(tool["inputSchema"]["type"], "object");
     }
+    let download = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "download")
+        .unwrap();
+    let services =
+        download["inputSchema"]["properties"]["download"]["properties"]["service"]["enum"]
+            .as_array()
+            .unwrap();
+    let owners =
+        download["inputSchema"]["properties"]["reference"]["properties"]["service"]["enum"]
+            .as_array()
+            .unwrap();
+    for service in [
+        "realdebrid",
+        "alldebrid",
+        "offcloud",
+        "torbox",
+        "premiumize",
+        "debridlink",
+        "easydebrid",
+    ] {
+        assert!(services.contains(&json!(service)));
+        assert!(owners.contains(&json!(service)));
+    }
+    let torrentio = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "torrentio_streams")
+        .unwrap();
+    assert_eq!(
+        torrentio["inputSchema"]["properties"]["filters"]["properties"]["cached_only"]["type"],
+        "boolean"
+    );
+    assert!(torrentio["inputSchema"]["properties"]["filters"]["properties"]["services"]["items"]["enum"].as_array().unwrap().contains(&json!("torbox")));
 
     assert_eq!(
         client.request(4, "ping", json!({})).await["result"],
@@ -338,6 +401,75 @@ async fn failures_are_tool_errors_with_their_reason() {
     client.close().await;
 }
 
+#[tokio::test]
+async fn strict_search_filters_run_before_compact_limits_and_report_actual_returned_count() {
+    let mut client = Client::start();
+    let (error,value)=client.call(1,"search",json!({"search":{"query":"Shogun"},"analysis":{"target":{"title":"Shogun"},"filters":{"formats":["webdl"],"size":{"gte":"4 GiB"},"min_seeders":75}},"max_results":1})).await;
+    assert!(!error, "{value}");
+    assert_eq!(value["result"]["results"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        value["result"]["filter_summary"],
+        json!({"input":31,"matched":5,"uncertain":0,"excluded":26,"returned":1})
+    );
+    assert_eq!(value["result"]["results_total"], 5);
+    assert!(value["result"]["results"][0]["seeders"].as_u64().unwrap() >= 75);
+    let (error,value)=client.call(2,"torrentio_streams",json!({"media_type":"movie","id":"tt123","filters":{"cached_only":true,"transports":["p2p"]}})).await;
+    assert!(error);
+    assert_eq!(value["error"]["code"], "invalid_request");
+    client.close().await;
+}
+
+#[tokio::test]
+async fn independent_execution_tools_validate_without_research_or_side_effects() {
+    let mut client = Client::start();
+    for (i, (name, arguments)) in [
+        (
+            "download",
+            json!({"reference":{"kind":"torrentio_stream","id":"../bad"}}),
+        ),
+        (
+            "play",
+            json!({"media":"missing-file.mkv","stream_id":"a".repeat(32)}),
+        ),
+        (
+            "subtitle_search",
+            json!({"query":"chosen","language":["ar"]}),
+        ),
+        ("subtitle_download", json!({"subtitle":{},"output_dir":"."})),
+        (
+            "subtitle_sync",
+            json!({"video_path":"missing.mkv","subtitle_path":"missing.srt"}),
+        ),
+        ("execution_status", json!({"job_id":"../bad"})),
+        (
+            "torrentio_streams",
+            json!({"media_type":"series","id":"tt123"}),
+        ),
+        (
+            "inspect_stream",
+            json!({"stream_id":"a".repeat(32),"limits":{"timeout_seconds":0}}),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let response = client
+            .request(
+                100 + i as u64,
+                "tools/call",
+                json!({"name":name,"arguments":arguments}),
+            )
+            .await;
+        let result = &response["result"];
+        assert_eq!(result["isError"], true, "{name}: {result}");
+        assert_eq!(result["structuredContent"]["state"], "failed", "{result}");
+        let text: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(text, result["structuredContent"]);
+    }
+    client.close().await;
+}
+
 #[test]
 fn the_binary_speaks_mcp_on_stdio() {
     let directory = tempfile::tempdir().unwrap();
@@ -375,7 +507,7 @@ fn the_binary_speaks_mcp_on_stdio() {
                    "clientInfo": {"name": "t", "version": "1"}}}));
     assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
     let listed = exchange(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 25);
     drop(input);
     let status = server.wait().unwrap();
     assert!(status.success(), "closing stdin stops the server cleanly");

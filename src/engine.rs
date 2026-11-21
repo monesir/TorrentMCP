@@ -64,8 +64,8 @@ impl SearchEngine {
             if !selected {
                 continue;
             }
-            // A site without the requested category is searched with "all"
-            // rather than skipped; release analysis filters the results.
+            // A relevant specialist or an explicitly named source can lack a
+            // category filter. Query it as "all" and disclose that fallback.
             let query_category = descriptor.query_category(&request.category).to_owned();
             let fallback = (query_category != request.category).then(|| query_category.clone());
             let source = source.clone();

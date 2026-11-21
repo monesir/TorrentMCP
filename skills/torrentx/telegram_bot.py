@@ -198,7 +198,7 @@ class TelegramBot:
 
         # Regular intent handling
         self.send_chat_action(chat_id, "typing")
-        self.send_message(chat_id, "⏳ جاري فحص ومعالجة طلبك...", reply_to_message_id=msg_id)
+        self.send_message(chat_id, "⏳ جاري التحقق من طلب JSON وتنفيذ العملية المحددة...", reply_to_message_id=msg_id)
 
         def process_request():
             try:
