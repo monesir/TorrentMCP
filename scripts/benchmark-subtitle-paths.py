@@ -124,7 +124,7 @@ class Mcp:
         result = raw.get('structuredContent') or json.loads(raw['content'][0]['text'])
         result = result.get('result') or result
         self.calls.append({'tool': name, 'seconds': round(time.perf_counter()-started, 4),
-                           'arguments': args, 'result': result})
+                           'arguments': json.loads(json.dumps(args)), 'result': result})
         if raw.get('isError') or result.get('error'):
             raise RuntimeError(f'Tool call failed: {name}: {result}')
         return result
@@ -248,6 +248,10 @@ def benchmark(args):
     shutil.copyfile(fixture/'profile/sync-engines.json', profile/'sync-engines.json')
     audit = {'episode': str(episode), 'protected_sha256_before': protected,
         'friend_module_sha256': digest(args.friend_module), 'our_executable_sha256': digest(bundle/'torrentx.exe'),
+        'our_timing_helper_sha256': digest(bundle/'skills/torrentx/subtitle_timing.py'),
+        'baseline_bundle': str(args.baseline_bundle.resolve()) if args.baseline_bundle else None,
+        'baseline_executable_sha256': digest(args.baseline_bundle/'torrentx.exe') if args.baseline_bundle else None,
+        'baseline_timing_helper_sha256': digest(args.baseline_bundle/'skills/torrentx/subtitle_timing.py') if args.baseline_bundle else None,
         'cue_count': len(expected), 'network_host': 'ssh pc', 'provider_requests': False,
         'search_and_release_selection': 'Fixed explicit agent choice; neither implementation searches or selects a release.',
         'scope': 'Subtitle preparation only on host-local media; excludes search, subtitle-provider latency, CDN/P2P transfer, playback and LLM inference.',
@@ -262,12 +266,15 @@ def benchmark(args):
             candidate = root/(case+'.srt')
             make_candidate(expected, candidate, case if case != 'discovery' else 'aligned', float(metadata['format']['duration']))
             for repeat in range(1, args.repeats+1):
-                order = ('friend', 'ours') if repeat % 2 else ('ours', 'friend')
+                order = ('friend', 'before', 'ours') if args.baseline_bundle else ('friend', 'ours')
+                if repeat % 2 == 0:
+                    order = tuple(reversed(order))
                 for mode in order:
                     output = root/f'{case}-{repeat}-{mode}'
                     output.mkdir()
-                    params = [sys.executable, str(Path(__file__).resolve()), '--worker', mode,
-                        '--bundle', str(bundle), '--friend-module', str(args.friend_module.resolve()),
+                    selected_bundle = args.baseline_bundle.resolve() if mode == 'before' else bundle
+                    params = [sys.executable, str(Path(__file__).resolve()), '--worker', 'ours' if mode == 'before' else mode,
+                        '--bundle', str(selected_bundle), '--friend-module', str(args.friend_module.resolve()),
                         '--output', str(output), '--media', str(episode if case == 'discovery' else variant),
                         '--candidate', str(candidate), '--profile', str(profile), '--ffmpeg', str(ffmpeg),
                         '--stream-index', str(selected['index'])]
@@ -291,7 +298,7 @@ def benchmark(args):
                     print(json.dumps(row, ensure_ascii=False), flush=True)
         summary = []
         for case in ('aligned', 'constant', 'fps_drift', 'piecewise'):
-            for mode in ('ours', 'friend'):
+            for mode in (('ours', 'before', 'friend') if args.baseline_bundle else ('ours', 'friend')):
                 rows = [r for r in audit['rows'] if r['case'] == case and r['mode'] == mode]
                 summary.append({'case': case, 'mode': mode,
                     'median_wall_seconds': round(statistics.median(r['wall_seconds'] for r in rows), 4),
@@ -314,6 +321,7 @@ def benchmark(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', required=True, type=Path)
+    parser.add_argument('--baseline-bundle', type=Path, help='Optionally measure the previous bundle on identical inputs in the same run')
     parser.add_argument('--friend-module', required=True, type=Path)
     parser.add_argument('--fixtures', type=Path)
     parser.add_argument('--output', required=True, type=Path)

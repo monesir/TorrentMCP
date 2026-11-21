@@ -51,6 +51,12 @@ still needs independent comparison against the selected video's reference.
 
 `subtitle_sync` remains separate from search, download, playback and muxing.
 Choose one local video or a known-synchronized `reference_subtitle_path`.
+With a full subtitle reference, `auto` first checks a uniform common-FPS affine
+model against EVERY ordered start/end, not just timing samples. Equal cue counts,
+distinctive timing and at most 2 ms residual before AND after serialization are
+required. This path reports `tool:torrentx_verified_affine`, checks the whole
+supplied reference and preserves all original payload/formatting. It does not
+establish completeness of the reference file or translation quality. Otherwise
 `tool:"auto"` tries configured `lapse` first, with `alass` as fallback, using one
 shared deadline (at most 540 seconds). Failure, LAPSE's uncertain verdict or
 missing engine confidence, or inconclusive independent subtitle samples trigger

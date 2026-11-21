@@ -244,7 +244,8 @@ other windows agree. `requires_full_reference:true` and
 to the already selected track: call `subtitle_extract` with a new matching
 ASS/SSA/SRT output, then `subtitle_sync` with that saved
 `reference_subtitle_path`, the chosen candidate and a new output. Omit `tool` to
-use LAPSE first and alass on failure/uncertainty. A drift verdict also takes this
+use a strict uniform-FPS check against the full supplied reference, then LAPSE
+and alass on failure/uncertainty when that shortcut is unsuitable. A drift verdict also takes this
 route; `subtitle_shift` cannot fix it. If extraction or synchronization fails,
 preserve the candidate and report unverified timing instead of retrying a guessed
 shift or silently downloading/scanning the video. For compatibility-only requests,
@@ -287,8 +288,14 @@ candidate with the cached reference to check the same timing samples again.
 {"video_path":"C:\\Downloads\\chosen.mkv","reference_stream":"s:0","subtitle_path":"C:\\Downloads\\chosen.ar.ass","output_path":"C:\\Downloads\\chosen.ar.synced.ass","tool":"ffsubsync","timeout_seconds":540}
 ```
 
-`tool` is `auto`, `alass` or `ffsubsync`. With no explicit stream, `auto` prefers
-an installed alass, then ffsubsync. The engine must be installed locally; the
+`tool` is `auto`, `lapse`, `alass`, `ffsubsync` or `autosubsync`. With an explicit
+subtitle reference, `auto` can finish a uniform FPS correction directly only when
+all ordered cue starts AND ends agree with a common frame-rate ratio within
+2 ms, the serialized output passes the same check, and the reference is distinctive.
+It reports `tool:torrentx_verified_affine` and the model and residuals; it preserves
+text, styling, encoding and originals. Different counts, cuts, piecewise offsets,
+ambiguous references or excessive residuals keep the default LAPSE -> alass path.
+Explicit engine choices always run that engine. The engine must be installed locally; the
 tool returns `needs_dependency` if absent. Video/audio references also require
 ffmpeg. No software is installed by a runtime subtitle operation.
 

@@ -82,7 +82,8 @@ translation text or whole-work synchronization. Apply a \
 supported constant offset with subtitle_shift; never use it for drift or different cuts.\n\
 For requested synchronization, requires_full_reference=true, uncertain, inconsistent_samples or \
 drift_detected means subtitle_extract the chosen track to a new file, then subtitle_sync with \
-that saved reference_subtitle_path. Omit tool for LAPSE first, alass on failure/uncertainty. \
+that saved reference_subtitle_path. Omit tool for a strict full-reference uniform-FPS shortcut; \
+otherwise LAPSE first, alass on failure/uncertainty. \
 Missing or ambiguous sampled windows must not justify a constant shift. Failed extraction leaves \
 timing unverified; do not replace it with a guessed shift or implicit video download.\n\
 \n\

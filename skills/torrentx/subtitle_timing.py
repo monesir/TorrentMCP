@@ -357,6 +357,44 @@ def verify_reference_timings(candidate, reference):
             'basis':'Three reference onset windows; score is not a verified dialogue percentage','whole_track_verified':False}
 
 
+def _try_uniform_fps(subtitle_path, reference_path, output, deadline):
+    """Avoid an engine process only when the complete supplied reference agrees."""
+    from subtitle_affine import fit_uniform_fps, MAX_RESIDUAL_SECONDS
+    try:
+        before, reference = cues(subtitle_path), cues(reference_path)
+        fitted = fit_uniform_fps(reference, before)
+        if fitted is None or time.monotonic() >= deadline:
+            return None
+        data = retimed_bytes(subtitle_path, fitted['adjusted'])
+        # Reparse the serialized timestamps as well: ASS rounding, for example,
+        # can make a good floating-point model unsuitable for the actual file.
+        with tempfile.TemporaryDirectory(prefix='torrentx-affine-', dir=output.parent) as directory:
+            trial = Path(directory) / ('adjusted' + output.suffix)
+            trial.write_bytes(data)
+            after = cues(trial)
+            if len(after) != len(reference) or any(a[2] != b[2] for a, b in zip(before, after)):
+                return None
+            residual = max(abs(a[i]-b[i]) for a, b in zip(after, reference) for i in (0, 1))
+            if residual > MAX_RESIDUAL_SECONDS + 1e-9:
+                return None
+            verification = verify_reference_timings(trial, reference_path)
+            if verification['verdict'] != 'compatible_samples' or time.monotonic() >= deadline:
+                return None
+    except (ValueError, UnicodeError, KeyError, IndexError, OSError):
+        return None
+    verification.update(every_parsed_boundary_checked=True, paired_cues=len(after),
+                        max_boundary_residual_ms=round(residual*1000, 4),
+                        boundary_basis='All ordered starts and ends in the supplied reference; not reference completeness or text quality')
+    with output.open('xb') as stream:
+        stream.write(data)
+    return {'success':True, 'state':'completed', 'output_file':str(output),
+            'tool':'torrentx_verified_affine', 'reference_kind':'subtitle', 'reference_scope':'whole_reference',
+            'original_preserved':True, 'cue_count':len(after), 'timing_status':'compatible_samples',
+            'whole_track_verified':False, 'verification':verification,
+            'affine_model':{k:v for k,v in fitted.items() if k != 'adjusted'},
+            'attempts':[{'tool':'torrentx_verified_affine','state':'completed','verification':verification}]}
+
+
 def synchronize(video_path, subtitle_path, output_path=None, *, reference_subtitle_path=None, reference_stream=None, tool="auto", timeout_seconds=540):
     # Validate before discovering/running engines, including when none is present.
     request={'subtitle_path':subtitle_path,'tool':tool,'timeout_seconds':timeout_seconds}
@@ -365,6 +403,11 @@ def synchronize(video_path, subtitle_path, output_path=None, *, reference_subtit
     if reference_stream is not None:request['reference_stream']=reference_stream
     if output_path is not None:request['output_path']=output_path
     output=validate_fields(request)
+    deadline=time.monotonic()+timeout_seconds
+    if tool == 'auto' and reference_subtitle_path:
+        affine = _try_uniform_fps(subtitle_path, reference_subtitle_path, output, deadline)
+        if affine is not None:
+            return affine
     engines=[tool] if tool!='auto' else ['ffsubsync'] if reference_stream else ['lapse','alass']
     available=[]
     for name in engines:
@@ -375,7 +418,6 @@ def synchronize(video_path, subtitle_path, output_path=None, *, reference_subtit
         if executable and actual not in available:available.append(actual)
     if not available:
         return {'success':False,'state':'needs_dependency','error':{'code':'sync_tool_unavailable','message':'Configure LAPSE or install alass for auto; ffsubsync and autosubsync remain explicitly selectable'}}
-    deadline=time.monotonic()+timeout_seconds
     attempts=[];best=None
     with tempfile.TemporaryDirectory(prefix='torrentx-fallback-',dir=output.parent) as directory:
         for index,name in enumerate(available):

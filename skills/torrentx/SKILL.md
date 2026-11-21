@@ -39,7 +39,8 @@ On the command line every request carries `schema_version: 1` and `operation` (`
   For requested synchronization, `requires_full_reference:true`, `uncertain`,
   `inconsistent_samples` or `drift_detected` requires `subtitle_extract` on the
   chosen track, then `subtitle_sync` with that saved `reference_subtitle_path`.
-  Leave `tool` omitted: LAPSE runs first, alass only if needed. Never apply a
+  Leave `tool` omitted: a strict whole-reference FPS check may finish directly;
+  otherwise LAPSE runs first, alass only if needed. Never apply a
   guessed constant offset; failed extraction leaves timing unverified.
 - Report unavailable sources and result caps when they limit the search. Preserve
   returned hashes and counts; do not add `+` to an exact seeder count.
