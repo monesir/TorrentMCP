@@ -125,6 +125,12 @@ pub(super) fn extract_release(
             );
         }
         let ordinal_seasons = ORDINAL_SEASON.captures_iter(metadata).collect::<Vec<_>>();
+        let inside_ordinal_season = |start: usize| {
+            ordinal_seasons.iter().any(|ordinal| {
+                let span = ordinal.get(0).unwrap();
+                span.start() <= start && start < span.end()
+            })
+        };
         for found in &ordinal_seasons {
             analysis.season.push(
                 found[1].parse().unwrap(),
@@ -136,10 +142,7 @@ pub(super) fn extract_release(
             // "2nd Season - 01" labels season 2, episode 1. Do not let
             // the conventional parser reinterpret its "Season - 01" as S01.
             let start = found.get(0).unwrap().start();
-            if ordinal_seasons.iter().any(|ordinal| {
-                let span = ordinal.get(0).unwrap();
-                span.start() <= start && start < span.end()
-            }) {
+            if inside_ordinal_season(start) {
                 continue;
             }
             if let Ok(value) = found[1].parse() {
@@ -154,6 +157,9 @@ pub(super) fn extract_release(
             (&*SEASON_RANGE, "season_range_label"),
         ] {
             for found in pattern.captures_iter(metadata) {
+                if inside_ordinal_season(found.get(0).unwrap().start()) {
+                    continue;
+                }
                 let (Ok(first), Ok(last)) = (found[1].parse::<u16>(), found[2].parse::<u16>())
                 else {
                     continue;
@@ -168,6 +174,9 @@ pub(super) fn extract_release(
             }
         }
         for found in SEASON_LIST.captures_iter(metadata) {
+            if inside_ordinal_season(found.get(0).unwrap().start()) {
+                continue;
+            }
             for number in NUMBER.find_iter(&found[1]) {
                 if let Ok(value) = number.as_str().parse() {
                     analysis

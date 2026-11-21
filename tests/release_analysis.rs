@@ -89,12 +89,29 @@ fn ordinal_season_episode_ranges_stay_batches() {
         &release("Frieren 2nd Season - 01-12 [1080p]"),
         &target("Frieren"),
     );
-    assert_eq!(batch.season.claims[0].value, 2);
+    assert_eq!(
+        batch
+            .season
+            .claims
+            .iter()
+            .map(|claim| claim.value)
+            .collect::<Vec<_>>(),
+        vec![2]
+    );
     assert_eq!(
         batch.episodes.claims[0].value,
         vec![EpisodeRange { start: 1, end: 12 }]
     );
     assert_eq!(batch.coverage.claims[0].value, CoverageKind::EpisodeBatch);
+    let mut req = target("Frieren");
+    req.target.season = Some(1);
+    req.target.episodes = Some(EpisodeRange { start: 1, end: 1 });
+    let wrong = analyze_report(
+        report(vec![release("Frieren 2nd Season - 01-12 [1080p]")]),
+        req,
+    )
+    .unwrap();
+    assert_eq!(wrong.summary.excluded, 1);
 }
 
 fn release(title: &str) -> SearchResult {
