@@ -24,9 +24,11 @@ def save(path, value):
     temporary.replace(path)
 
 
-def title_match(title):
+def title_match(title, query="nirvana in fire"):
     compact = "".join(c for c in title.casefold() if c.isalnum())
-    return any(term in compact for term in ("nirvanainfire", "langyabang", "琅琊榜"))
+    needle = "".join(c for c in query.casefold() if c.isalnum())
+    terms = ("nirvanainfire", "langyabang", "琅琊榜") if needle == "nirvanainfire" else (needle,)
+    return any(term and term in compact for term in terms)
 
 
 def main():
@@ -72,7 +74,8 @@ def main():
         command = [str(executable), "--assets", str(assets), "--python", str(python),
                    "--source-backend", backend, "--json", "search", args.query,
                    "--category", "all", "--timeout", str(args.timeout),
-                   "--limit", str(args.limit), "--parallel", str(args.parallel)]
+                   "--limit", str(args.limit), "--parallel", str(args.parallel),
+                   "--source", ",".join(sorted(expected))]
         state["phase"] = backend
         save(output / "state.json", state)
         started = time.monotonic()
@@ -103,7 +106,7 @@ def main():
                     continue
                 seen[identifier].add(identity)
                 values[identifier]["unique_results"] += 1
-                values[identifier]["title_matches"] += title_match(observation["title"])
+                values[identifier]["title_matches"] += identifier != "jackett" and title_match(observation["title"], args.query)
         by_source[backend] = values
     rows = []
     for source in sources:
@@ -113,14 +116,14 @@ def main():
                 row[f"{backend}_{key}"] = by_source[backend][source["id"]][key]
         rows.append(row)
     save(output / "comparison.json", dict(settings=state, sources=rows,
-        title_match_note="Heuristic title labels for Nirvana in Fire / Lang Ya Bang / 琅琊榜; not full relevance validation."))
+        title_match_note=f"Heuristic title labels for query {args.query!r}; Jackett configuration rows excluded; not full relevance validation."))
     with (output / "sources.csv").open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
     lines = ["# Live search of all public plugins", "", f"Query: `{args.query}`. Category: all. Per-source timeout: {args.timeout}s, limit: {args.limit}, parallel: {args.parallel}.", "",
         "Rust and Python ran sequentially against live websites. Network/cache/site changes affect comparisons; these are observations, not a controlled speed benchmark. Jackett has no local credentials. Completed with zero results does not prove that a site parser works.", "",
-        "Title matches are advisory checks for Nirvana in Fire / Lang Ya Bang / 琅琊榜, not full content validation. No torrent payload was downloaded.", "",
+        "Title matches are advisory checks for the requested query, not full content validation. No torrent payload was downloaded.", "",
         "| Source | Rust status | Results | Title matches | ms | Python status | Results | Title matches | ms |",
         "|---|---|---:|---:|---:|---|---:|---:|---:|"]
     for row in rows:
