@@ -178,12 +178,41 @@ pub async fn extract_subtitle(
             .map_or(0, |s| s.requests.load(Ordering::Relaxed))
     );
     value["read_budget_bytes"] = json!(request.limits.max_read_bytes);
+    if value["reason"] == "reference_timeout" {
+        value["retry_guidance"] = timeout_retry_guidance(request.limits.timeout_seconds);
+    }
     value["limitations"] = json!([
         "All indexed packets of the chosen track are extracted; an index alone does not prove complete track coverage",
         "No video/audio payload scan, OCR, font extraction, translation, encoding repair or timing shift",
         "P2P may fetch whole torrent pieces containing nearby data; the range budget measures requested reads"
     ]);
     Ok(value)
+}
+
+fn timeout_retry_guidance(timeout_seconds: u64) -> Value {
+    json!({
+        "repeat_identical_request":false,
+        "larger_timeout_may_help":timeout_seconds < 120,
+        "maximum_timeout_seconds":120,
+        "max_larger_budget_retries_per_reference":1,
+        "increase_read_budget_for_timeout":false,
+        "after_exhaustion":"report_unverified_timing",
+        "scope":"Same source/file/stream within this user request; a different output path does not change the reference"
+    })
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn a_maximum_deadline_timeout_does_not_recommend_an_identical_retry() {
+        let maximum = timeout_retry_guidance(120);
+        assert_eq!(maximum["repeat_identical_request"], false);
+        assert_eq!(maximum["larger_timeout_may_help"], false);
+        assert_eq!(maximum["after_exhaustion"], "report_unverified_timing");
+        assert_eq!(timeout_retry_guidance(60)["larger_timeout_may_help"], true);
+    }
 }
 
 fn extract_reason(error: SearchError) -> String {

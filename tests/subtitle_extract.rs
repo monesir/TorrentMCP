@@ -298,6 +298,12 @@ async fn stalled_ranges_respect_deadline_and_leave_no_output() {
     let value = run(req).await;
     assert_eq!(value["state"], "partial");
     assert_eq!(value["reason"], "reference_timeout");
+    assert_eq!(value["retry_guidance"]["repeat_identical_request"], false);
+    assert_eq!(value["retry_guidance"]["larger_timeout_may_help"], true);
+    assert_eq!(
+        value["retry_guidance"]["max_larger_budget_retries_per_reference"],
+        1
+    );
     assert!(started.elapsed() < std::time::Duration::from_secs(3));
     assert!(!output.exists());
     server.abort();

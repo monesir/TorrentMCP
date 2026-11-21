@@ -42,6 +42,9 @@ On the command line every request carries `schema_version: 1` and `operation` (`
   Leave `tool` omitted: a strict whole-reference FPS check may finish directly;
   otherwise LAPSE runs first, alass only if needed. Never apply a
   guessed constant offset; failed extraction leaves timing unverified.
+  A reference timeout permits at most one justified larger-deadline attempt for
+  that exact file/stream. After that, stop and report unverified timing. Do not
+  repeat the same extraction or raise its byte budget when time was the limit.
 - Report unavailable sources and result caps when they limit the search. Preserve
   returned hashes and counts; do not add `+` to an exact seeder count.
 - Give whole-request elapsed time only from observed start/end timestamps. Tool

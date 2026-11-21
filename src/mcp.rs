@@ -86,6 +86,9 @@ that saved reference_subtitle_path. Omit tool for a strict full-reference unifor
 otherwise LAPSE first, alass on failure/uncertainty. \
 Missing or ambiguous sampled windows must not justify a constant shift. Failed extraction leaves \
 timing unverified; do not replace it with a guessed shift or implicit video download.\n\
+For reference_timeout, follow retry_guidance: at most one justified larger-deadline \
+attempt per source/file/stream, then report unverified timing. Never repeat the \
+same timed-out extraction merely with another output name or unused byte budget.\n\
 \n\
 download, play, subtitle_search, subtitle_download, subtitle_repair_encoding, subtitle_shift, subtitle_sync and execution_status are \
 independent execution tools. Call only the requested action after choosing its inputs. \

@@ -251,6 +251,13 @@ preserve the candidate and report unverified timing instead of retrying a guesse
 shift or silently downloading/scanning the video. For compatibility-only requests,
 report the uncertainty; comparison itself remains read-only.
 
+For `reference_timeout`, follow `retry_guidance`: do not repeat an identical
+request. At most one justified attempt with a larger deadline is appropriate per
+source/file/stream; after that, report unverified timing and retain the downloaded
+candidate. A new output filename is not a new reference, and increasing a byte
+budget that was not reached does not fix a timeout. Another attempt needs changed
+source/reference availability or an explicit user request to keep waiting.
+
 These verdicts cover timing samples only. They do not verify translation text,
 actual language, every cue, or an entire edition. The agent combines them with
 release/episode identity and chooses; absence of sufficient evidence is explicit.
