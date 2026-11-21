@@ -9,6 +9,12 @@ static YEAR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(?:18[89]\d|19\d{2}|20\d{2}|2100)\b").unwrap());
 static SEASON: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:s|season[ ._-]*)(\d{1,3})(?:\b|e)").unwrap());
+static ORDINAL_SEASON: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(\d{1,3})(?:st|nd|rd|th)[ ._-]+season\b(?:[ ._]*[-–][ ._]*(\d{1,4})(?:[ ._]*[-–][ ._]*(\d{1,4}))?(?:v\d+)?\b)?",
+    )
+    .unwrap()
+});
 static SEASON_EPISODES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bs(\d{1,3})((?:e\d{1,4})+(?:-e?\d{1,4})?)\b").unwrap());
 static EPISODE_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)e(\d{1,4})").unwrap());
@@ -118,7 +124,24 @@ pub(super) fn extract_release(
                 false,
             );
         }
+        let ordinal_seasons = ORDINAL_SEASON.captures_iter(metadata).collect::<Vec<_>>();
+        for found in &ordinal_seasons {
+            analysis.season.push(
+                found[1].parse().unwrap(),
+                evidence(&found[0], "ordinal_season_label"),
+                false,
+            );
+        }
         for found in SEASON.captures_iter(metadata) {
+            // "2nd Season - 01" labels season 2, episode 1. Do not let
+            // the conventional parser reinterpret its "Season - 01" as S01.
+            let start = found.get(0).unwrap().start();
+            if ordinal_seasons.iter().any(|ordinal| {
+                let span = ordinal.get(0).unwrap();
+                span.start() <= start && start < span.end()
+            }) {
+                continue;
+            }
             if let Ok(value) = found[1].parse() {
                 analysis
                     .season
@@ -195,6 +218,16 @@ pub(super) fn extract_release(
                 &found[0],
                 "episode_label",
             );
+        }
+        for found in &ordinal_seasons {
+            if let Some(episode) = found.get(2) {
+                record_range(
+                    episode.as_str(),
+                    found.get(3).map(|end| end.as_str()),
+                    &found[0],
+                    "ordinal_season_episode_label",
+                );
+            }
         }
         for found in X_EPISODES.captures_iter(metadata) {
             analysis.season.push(
@@ -346,7 +379,10 @@ pub(super) fn extract_release(
                 evidence(found.as_str(), "complete_is_only_a_title_claim"),
                 false,
             );
-        } else if let Some(found) = SEASON.find(metadata) {
+        } else if let Some(found) = SEASON
+            .find(metadata)
+            .or_else(|| ORDINAL_SEASON.find(metadata))
+        {
             analysis.coverage.push(
                 CoverageKind::SeasonPack,
                 evidence(found.as_str(), "season_without_episode_label"),

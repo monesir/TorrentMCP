@@ -17,6 +17,86 @@ fn request() -> AnalysisRequest {
     }
 }
 
+#[test]
+fn ordinal_anime_seasons_do_not_turn_episode_numbers_into_seasons() {
+    let title = "[Erai-raws] Sousou no Frieren 2nd Season - 01 [1080p CR WEBRip HEVC AAC]";
+    let mut req = target("Sousou no Frieren");
+    req.target.season = Some(2);
+    req.target.episodes = Some(EpisodeRange { start: 1, end: 1 });
+    let parsed = analyze_release(&release(title), &req);
+    assert_eq!(
+        parsed
+            .season
+            .claims
+            .iter()
+            .map(|claim| claim.value)
+            .collect::<Vec<_>>(),
+        vec![2]
+    );
+    assert_eq!(
+        parsed.episodes.claims[0].value,
+        vec![EpisodeRange { start: 1, end: 1 }]
+    );
+    assert_eq!(parsed.coverage.claims[0].value, CoverageKind::SingleEpisode);
+    let matched = analyze_report(report(vec![release(title)]), req.clone()).unwrap();
+    assert_eq!(matched.summary.eligible, 1);
+    req.target.season = Some(1);
+    let wrong_season = analyze_report(report(vec![release(title)]), req).unwrap();
+    assert_eq!(wrong_season.summary.excluded, 1);
+}
+
+#[test]
+fn ordinal_packs_and_explicit_episode_labels_keep_their_evidence() {
+    for (label, season, episode) in [
+        ("1st Season - 03v2", 1, Some(3)),
+        ("3rd Season - 04", 3, Some(4)),
+        ("4th Season", 4, None),
+        ("2nd Season EP 07", 2, Some(7)),
+    ] {
+        let parsed = analyze_release(
+            &release(&format!("Frieren {label} [1080p]")),
+            &target("Frieren"),
+        );
+        assert_eq!(
+            parsed
+                .season
+                .claims
+                .iter()
+                .map(|claim| claim.value)
+                .collect::<Vec<_>>(),
+            vec![season],
+            "{label}"
+        );
+        if let Some(episode) = episode {
+            assert_eq!(
+                parsed.episodes.claims[0].value,
+                vec![EpisodeRange {
+                    start: episode,
+                    end: episode
+                }]
+            );
+            assert_eq!(parsed.coverage.claims[0].value, CoverageKind::SingleEpisode);
+        } else {
+            assert!(parsed.episodes.claims.is_empty());
+            assert_eq!(parsed.coverage.claims[0].value, CoverageKind::SeasonPack);
+        }
+    }
+}
+
+#[test]
+fn ordinal_season_episode_ranges_stay_batches() {
+    let batch = analyze_release(
+        &release("Frieren 2nd Season - 01-12 [1080p]"),
+        &target("Frieren"),
+    );
+    assert_eq!(batch.season.claims[0].value, 2);
+    assert_eq!(
+        batch.episodes.claims[0].value,
+        vec![EpisodeRange { start: 1, end: 12 }]
+    );
+    assert_eq!(batch.coverage.claims[0].value, CoverageKind::EpisodeBatch);
+}
+
 fn release(title: &str) -> SearchResult {
     SearchResult {
         title: title.into(),
