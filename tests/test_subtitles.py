@@ -156,6 +156,31 @@ class TimingTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertEqual(result["reference_kind"],"subtitle")
 
+    def test_srt_blank_lines_do_not_hide_dialogue_or_numeric_text(self):
+        text = "1\n00:00:10,000 --> 00:00:12,000\n\n\na perspicacious woman.\n\n2\n00:00:13,000 --> 00:00:14,000\nfirst\n\n2024\n\n3\n00:00:15,000 --> 00:00:16,000\nlast\n"
+        self.reference.write_text(text, encoding='utf-8')
+        parsed = subtitle_timing.cues(self.reference)
+        self.assertEqual([row[2] for row in parsed], ['a perspicacious woman.', 'first\n\n2024', 'last'])
+        prepared = Path(subtitle_timing.alass_reference_copy(str(self.reference), self.root))
+        self.assertEqual([row[:2] for row in subtitle_timing.cues(prepared)], [row[:2] for row in parsed])
+        self.assertEqual([row[2] for row in subtitle_timing.cues(prepared)], ['a perspicacious woman.', 'first\n2024', 'last'])
+        self.assertEqual(self.reference.read_text(encoding='utf-8'), text)
+
+    def test_alass_receives_strict_reference_copy_and_original_is_preserved(self):
+        original = "1\n00:00:10,000 --> 00:00:12,000\n\n\nreference dialogue\n\n2\n00:00:13,000 --> 00:00:14,000\n\n\n"
+        self.reference.write_text(original, encoding='utf-8')
+        # A strict engine rejects blank payloads or blank lines inside a cue.
+        engine = "import sys,shutil;from pathlib import Path;s=Path(sys.argv[1]).read_text(encoding='utf-8');assert s=='1\\n00:00:10,000 --> 00:00:12,000\\nreference dialogue\\n';shutil.copyfile(sys.argv[2],sys.argv[3])"
+        result = self.run_engine(engine, reference_subtitle_path=str(self.reference))
+        self.assertTrue(result['success'])
+        self.assertEqual(self.reference.read_text(encoding='utf-8'), original)
+        self.assertEqual(self.subtitle.read_text(encoding='utf-8'), SRT)
+
+    def test_blank_line_cannot_hide_candidate_text_changes(self):
+        self.subtitle.write_text("1\n00:00:10,000 --> 00:00:12,000\nfirst\n\nhidden\n", encoding='utf-8')
+        result = self.run_engine("import sys;from pathlib import Path;s=Path(sys.argv[2]).read_text(encoding='utf-8');Path(sys.argv[3]).write_text(s.replace('hidden','changed'),encoding='utf-8')")
+        self.assertEqual(result['error']['code'], 'invalid_sync_output')
+
     def test_engine_failure_cannot_turn_an_output_into_success(self):
         result=self.run_engine("import sys,shutil;shutil.copyfile(sys.argv[2],sys.argv[3]);sys.exit(1)")
         self.assertEqual(result["state"],"failed")

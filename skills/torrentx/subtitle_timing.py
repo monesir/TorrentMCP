@@ -46,9 +46,16 @@ def cues(path):
         text = text.replace("\r\n", "\n")
         for index, match in enumerate(matches):
             end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-            # The next cue identifier follows a blank separator. A numeric
-            # dialogue line (for example a year) remains subtitle content.
-            body = re.split(r"\n[ \t]*\n", text[match.end():end], maxsplit=1)[0].strip()
+            body = text[match.end():end]
+            if Path(path).suffix.lower() == ".srt":
+                # Embedded SubRip can contain blank lines inside one packet.
+                # Bound its text by the next timestamp, removing only that
+                # next cue's index, rather than truncating at the first blank.
+                if index + 1 < len(matches):
+                    body = re.sub(r"\n[ \t]*\d+[ \t]*$", "", body.rstrip())
+                body = body.strip()
+            else:
+                body = re.split(r"\n[ \t]*\n", body, maxsplit=1)[0].strip()
             result.append((seconds(match[1]), seconds(match[2]), body))
     if not result or any(start < 0 or end <= start for start, end, _ in result):
         raise ValueError("No valid subtitle cues, or invalid cue times")
@@ -249,6 +256,31 @@ def lapse_assessment(log_path):
     return {'verdict':'not_reported', 'source':'lapse_engine', 'whole_track_verified':False}
 
 
+def alass_reference_copy(reference, directory):
+    """Give alass strict SubRip without changing the extracted reference."""
+    if Path(reference).suffix.lower() != ".srt":
+        return reference
+    rows = cues(reference)
+    def stamp(value):
+        ticks = round(value * 1000)
+        hours, ticks = divmod(ticks, 3600000)
+        minutes, ticks = divmod(ticks, 60000)
+        whole, fraction = divmod(ticks, 1000)
+        return f"{hours:02d}:{minutes:02d}:{whole:02d},{fraction:03d}"
+    blocks = []
+    for start, end, text in rows:
+        # Empty reference cues carry no dialogue for alignment. Internal blank
+        # lines are a SubRip separator to alass, so omit them in this input only.
+        lines = [line for line in text.splitlines() if line.strip()]
+        if lines:
+            blocks.append(f"{len(blocks)+1}\n{stamp(start)} --> {stamp(end)}\n" + "\n".join(lines))
+    if not blocks:
+        raise ValueError("Reference subtitle contains no dialogue cues")
+    prepared = directory / "alass-reference.srt"
+    prepared.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
+    return str(prepared)
+
+
 def _synchronize_once(video_path, subtitle_path, output_path=None, *, reference_subtitle_path=None, reference_stream=None, tool="auto", timeout_seconds=540):
     request = {"subtitle_path":subtitle_path,"tool":tool,"timeout_seconds":timeout_seconds}
     if video_path is not None:
@@ -273,6 +305,8 @@ def _synchronize_once(video_path, subtitle_path, output_path=None, *, reference_
         source = root / ("input" + Path(subtitle_path).suffix)
         destination = root / ("output" + output.suffix)
         shutil.copyfile(subtitle_path, source)
+        if engine == "alass" and reference_subtitle_path:
+            reference = alass_reference_copy(reference, root)
         if engine in ("alass", "autosubsync"):
             arguments = executable + [reference,str(source),str(destination)]
         elif engine == "lapse":
