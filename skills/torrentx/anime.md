@@ -69,6 +69,7 @@ Add relevant general sites explicitly when the anime sources are insufficient. E
 
 - `search.query`: the romaji or English title, whichever groups use for this work; the other goes in `aliases`.
 - `analysis.target`: `title`, `aliases`, and `season` or `episodes` as the research showed they are numbered.
+- Sequel-title aliases must include the known base title when releases use a separate `Sxx` marker; keep the requested season explicit. Before declaring Blu-ray/Remux unavailable, check one base-title plus `Sxx` query with the required format/source filters. A title-only `II` or `Part 1` query is not equivalent to this check, and an unrequested `part` can exclude a full-season pack. Episode identity is then verified against the chosen file list.
 - Subtitles in a language: `media.constraints.subtitle_languages`, for example `["en"]`.
 - Japanese audio: `media.preferences.audio_languages: ["ja"]`. Raw tracks often carry no language tag; that reads as unknown, not as a mismatch.
 - Raw: there is no field for "no subtitles". Inspect, then check that the verified streams contain no subtitle track.

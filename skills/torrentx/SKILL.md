@@ -7,6 +7,8 @@ For an already existing cloud transfer, `provider_files` reads its manifest with
 
 A requested episode is a file-selection target, not a requirement for a single-episode torrent. Blu-ray/Remux often comes in season packs: search the work/season without an episode token first, keep the requested episode in the target, then select its file. Do not invent `coverage:single_episode` from a request for one episode.
 
+For a season released under a sequel title (`Title II`, `Title 2nd Season`), include the established base work title in `analysis.target.aliases` alongside the sequel name and keep `season` explicit. Otherwise the target matcher can reject a valid `Title S02` pack even if the provider found it. Before declaring a required format missing or substituting an encode, run one query using that base title plus the literal season marker (`S02`, for example), with the required format filters still applied. Do not invent a `part` constraint the user did not request. Select the exact episode from the resulting manifest to verify numbering.
+
 For the first search, explicitly pass a short `search.sources` list from the user's enabled sources: anime commonly uses `['nyaasi', 'animetosho_community_006']`; films commonly use `['thepiratebay', 'torrentdownload']`. Read the relevant domain guide before searching, and expand the list only to address a missing result or material quality alternative. For a known title/year, do not research that identity again. `inspect_stream` accepts `limits`, not `inspection_limits` or `view`; check its own schema rather than copying another tool's arguments.
 
 # torrentx
