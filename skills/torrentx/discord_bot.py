@@ -21,48 +21,24 @@ CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 if CURRENT_DIR not in sys.path:
     sys.path.insert(0, CURRENT_DIR)
 
-from ai_assistant import execute_user_action, query_ollama
+from ai_assistant import execute_user_action
+from bot_configuration import load as load_bot_config, save_section, message_chunks
+from runtime_config import config_dir
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("TorrentX-Discord")
 
-CONFIG_PATH = os.path.join(CURRENT_DIR, "bot_config.json")
+CONFIG_PATH = str(config_dir() / "bot_config.json")
+LEGACY_CONFIG_PATH = os.path.join(CURRENT_DIR, "bot_config.json")
+
 
 def load_config():
-    default_cfg = {
-        "telegram": {
-            "token": "",
-            "allowed_chat_ids": []
-        },
-        "discord": {
-            "token": "",
-            "allowed_user_ids": []
-        }
-    }
-    if not os.path.exists(CONFIG_PATH):
-        try:
-            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-                json.dump(default_cfg, f, indent=4, ensure_ascii=False)
-        except Exception as e:
-            logger.error(f"Error creating config: {e}")
-        return default_cfg
+    return load_bot_config(LEGACY_CONFIG_PATH)
 
-    try:
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-            cfg = json.load(f)
-            if "discord" not in cfg:
-                cfg["discord"] = default_cfg["discord"]
-            return cfg
-    except Exception as e:
-        logger.error(f"Error reading config: {e}")
-        return default_cfg
 
 def save_config(cfg):
-    try:
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=4, ensure_ascii=False)
-    except Exception as e:
-        logger.error(f"Error saving config: {e}")
+    save_section("discord", cfg["discord"], LEGACY_CONFIG_PATH)
+
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -94,18 +70,17 @@ async def cmd_status(ctx):
     embed = discord.Embed(title="📊 حالة خادم TorrentX وجهاز الكمبيوتر", color=0x38bdf8)
     embed.add_field(name="حالة النظام", value="متصل ويعمل بكفاءة ✅", inline=False)
     embed.add_field(name="ملفات الفيديو في Downloads", value=f"{files_count} ملف", inline=True)
-    embed.add_field(name="آخر ملف تم تنزيله", value=f"`{recent_file}`", inline=False)
+    embed.add_field(name="آخر ملف فيديو معدل", value=f"`{recent_file}`", inline=False)
     await ctx.reply(embed=embed)
 
 @bot.command(name="help_cmd", aliases=["مساعدة", "تعليمات"])
 async def cmd_help(ctx):
     embed = discord.Embed(title="📖 دليل استخدام بوت TorrentX", color=0x22c55e)
     embed.description = (
-        "يمكنك إرسال رسائل نصية عادية مباشرة في الخاص أو القناة لتنفيذ الأوامر:\n\n"
-        "• **التحميل:** `حمل مسلسل 11.22.63 4k مع ترجمه`\n"
-        "• **التشغيل:** `شغل الحلقة 1`\n"
-        "• **المزامنة:** `ضبط توقيت الترجمة`\n"
-        "• **الحالة:** `!status`"
+        "أرسل طلب JSON جهزه الإيجنت بعد البحث والاختيار. كل طلب ينفذ عملية واحدة.\n"
+        "التنزيل download، التشغيل play، المزامنة subtitle_sync، وحالة العملية status.\n"
+        "الأوامر النصية تعيد needs_agent_decision دون بحث أو تنزيل.\n"
+        "!status يعرض حالة البوت والملفات المحلية فقط."
     )
     await ctx.reply(embed=embed)
 
@@ -136,7 +111,7 @@ async def on_message(message):
             f"🎉 أهلاً بك يا {message.author.name}!\n\n"
             f"تم تسجيل حسابك كمالك ومتحكم وحيد بالبوت بنجاح.\n"
             f"معرّفك (User ID): `{message.author.id}`\n"
-            "الآن يمكنك إرسال أي طلب وسينفذه جهازك فوراً!"
+            "أرسل طلب JSON جهزه الإيجنت لتنفيذ العملية المحددة."
         )
         await message.reply(welcome_owner)
 
@@ -149,40 +124,16 @@ async def on_message(message):
     wait_msg = await message.reply("⏳ جاري التحقق من طلب JSON وتنفيذ العملية المحددة...")
     async with message.channel.typing():
         try:
-            # 1. Direct Intent Router (Async thread)
-            is_action, result = await asyncio.to_thread(execute_user_action, text, "auto", False)
-            if is_action and result:
-                clean_res = result.replace("\u202A", "").replace("\u202C", "")
-                if len(clean_res) <= 1900:
-                    await wait_msg.edit(content=clean_res)
-                else:
-                    await wait_msg.edit(content=clean_res[:1900])
-                    for i in range(1900, len(clean_res), 1900):
-                        await message.reply(clean_res[i:i+1900])
-                return
+            _, result = await asyncio.to_thread(execute_user_action, text)
+            chunks = message_chunks(result, 1900)
+            if chunks:
+                await wait_msg.edit(content=chunks[0])
+                for chunk in chunks[1:]:
+                    await message.reply(chunk)
+        except Exception as error:
+            logger.error("JSON execution failed: %s", type(error).__name__)
+            await wait_msg.edit(content="تعذر تنفيذ طلب JSON؛ راجع حالة العملية والإعدادات المحلية.")
 
-            # 2. Local AI Assistant (Ollama fallback)
-            ai_reply = await asyncio.to_thread(query_ollama, text)
-            if ai_reply and not ("خطأ أثناء الاتصال" in ai_reply or "timed out" in ai_reply):
-                if len(ai_reply) <= 1900:
-                    await wait_msg.edit(content=ai_reply)
-                else:
-                    await wait_msg.edit(content=ai_reply[:1900])
-                    for i in range(1900, len(ai_reply), 1900):
-                        await message.reply(ai_reply[i:i+1900])
-            else:
-                fallback_msg = (
-                    "💡 **مرحباً بك!**\n\n"
-                    "أنا جاهز لتنفيذ طلبات التحميل والتشغيل فوراً. أرسل لي مثلاً:\n"
-                    "• `الحلقة الاولى من الموسم الثاني من انمي Black Clover بدون ضغط`\n"
-                    "• `حمل مسلسل 11.22.63 4k`\n"
-                    "• `شغل آخر حلقة تم تحميلها`\n"
-                    "• `مزامنة الترجمة`"
-                )
-                await wait_msg.edit(content=fallback_msg)
-        except Exception as ex:
-            logger.error(f"Error handling message: {ex}")
-            await wait_msg.edit(content=f"⚠️ حدث خطأ أثناء المعالجة: {ex}")
 
 def main():
     cfg = load_config()
