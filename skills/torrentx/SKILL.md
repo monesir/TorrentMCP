@@ -3,6 +3,8 @@ name: torrentx
 description: Find torrents and verify what is really inside them with torrentx. Use when the user asks for a movie, series, anime or other release, asks which release is best, or wants to know a torrent file's real resolution, codecs, audio or subtitle tracks.
 ---
 
+For an already existing cloud transfer, `provider_files` reads its manifest without adding or selecting anything. Choose an exact file ID, then call `inspect_stream` with `provider_file:{service,transfer_id,file_id}`. This direct provider path works independently of Torrentio; see [execution.md](execution.md). TorBox can locate an existing transfer by exact `info_hash_v1`; other direct providers need the existing transfer ID. Search and release/file choice stay with you.
+
 # torrentx
 
 torrentx searches torrent sites, lists the files inside a torrent, and reads a file's real streams with ffprobe through bounded peer or HTTPS reads. Full downloading and playback are separate, explicitly requested execution operations.

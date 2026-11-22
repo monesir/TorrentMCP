@@ -8,6 +8,7 @@ from download_execution import ExecutionError
 from debrid_providers import SERVICES, ProviderError
 
 FIELDS = {
+    "provider_files": ({"service", "transfer_id", "info_hash_v1"}, {"service"}),
     "storage": ({"action", "directories", "relative_directory", "size_bytes", "temporary_bytes", "reservation_id"}, set()),
     "subtitle_deduplicate": ({"paths"}, {"paths"}),
     "media_mux": ({"video_path", "subtitles", "output_path", "working_directories", "timeout_seconds", "on_insufficient_space"}, {"video_path", "subtitles", "output_path"}),
@@ -37,7 +38,10 @@ def validate(request):
     for key in required - {"reference", "subtitle", "offset_seconds", "paths", "subtitles", "expected_size_bytes"}:
         if not isinstance(request[key], str) or not request[key].strip():
             raise ValueError(key + " must be a nonempty string")
-    if operation in ("storage", "subtitle_deduplicate", "media_mux", "download_watch"):
+    if operation == "provider_files":
+        from provider_stream import validate as validate_provider
+        validate_provider({key:value for key,value in request.items() if key not in ('schema_version','operation')})
+    elif operation in ("storage", "subtitle_deduplicate", "media_mux", "download_watch"):
         import importlib
         module = importlib.import_module({"storage":"media_storage", "subtitle_deduplicate":"subtitle_duplicates", "media_mux":"media_mux", "download_watch":"download_watch"}[operation])
         module.validate(request)
@@ -148,7 +152,7 @@ def execute(request):
     identifier = None
     try:
         operation = validate(request)
-        if operation not in ("status", "subtitle_search", "subtitle_deduplicate"):
+        if operation not in ("provider_files", "status", "subtitle_search", "subtitle_deduplicate"):
             identifier = uuid.uuid4().hex
             record_path = config_dir() / "torrentx-execution" / (identifier + ".json")
             # Ensure the result store is writable before requesting an external action.
@@ -178,7 +182,11 @@ def execute(request):
             # Worker owns subsequent status writes. Do not overwrite its progress
             # with the parent's scheduled acknowledgement after it starts.
             return {"schema_version":1,"operation":operation,**result}
-        if operation == "storage":
+        if operation == "provider_files":
+            from provider_stream import catalog
+            import debrid_manager as manager
+            result = catalog({key:value for key,value in request.items() if key not in ('schema_version','operation')}, manager)
+        elif operation == "storage":
             from media_storage import execute as storage
             result = storage(request)
         elif operation == "subtitle_deduplicate":

@@ -27,6 +27,15 @@ An existing API's numerical ID is not portable to another provider.
 
 ## Requests and continuation
 
+For inspecting existing cloud content without Torrentio, MCP `provider_files`
+reads the chosen `service` / `transfer_id` and returns readiness plus exact file
+IDs. TorBox can instead match `info_hash_v1` against its existing account library;
+no match or duplicate transfers remain explicit. Other services require the ID.
+`inspect_stream.provider_file` then resolves only the explicitly selected ready
+file through the bounded HTTPS inspector. Neither call adds a magnet or changes
+cloud selection. Real-Debrid unrestricts only the link corresponding to an
+already selected file. Signed links remain private IPC, never execution records.
+
 ```json
 {"schema_version":1,"operation":"download","reference":{"kind":"magnet","uri":"magnet:?xt=urn:btih:REPLACE_WITH_REAL_HASH"},"download":{"service":"torbox","client":"aria2"},"selection":{"paths":["Season/E01.mkv"]}}
 ```

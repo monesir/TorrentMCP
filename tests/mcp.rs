@@ -231,6 +231,7 @@ async fn initializes_lists_tools_and_answers_protocol_errors() {
             "subtitle_tracks",
             "subtitle_extract",
             "prepare_subtitles",
+            "provider_files",
             "storage",
             "subtitle_deduplicate",
             "media_mux",
@@ -507,7 +508,7 @@ fn the_binary_speaks_mcp_on_stdio() {
                    "clientInfo": {"name": "t", "version": "1"}}}));
     assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
     let listed = exchange(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 25);
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 26);
     drop(input);
     let status = server.wait().unwrap();
     assert!(status.success(), "closing stdin stops the server cleanly");

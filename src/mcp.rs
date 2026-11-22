@@ -65,6 +65,9 @@ IMDb or Kitsu identity. The agent chooses the identity, sources and release. Cac
 claims, not inspected tracks or guaranteed availability. inspect_stream probes one selected \
 debrid stream with bounded HTTPS reads; P2P streams use inspect_torrent. Resolving a debrid \
 stream can enqueue it at the provider and requires explicit allow_provider_download.\n\
+For an existing ready cloud transfer, provider_files lists exact files without adding anything. \
+Choose a file and use inspect_stream.provider_file to read it directly without Torrentio. \
+TorBox supports exact info_hash_v1 lookup in the existing library; never treat a library miss as permission to enqueue.\n\
 \n\
 If timing_status is unknown or reference sampling failed, report that subtitle timing is unverified. \
 Downloading, repairing encoding or seeing plausible timestamps never proves synchronization. \

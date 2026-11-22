@@ -117,6 +117,7 @@ args = ["mcp"]
 | `compare_stream_subtitles` | The same bounded timing comparison for one selected Torrentio stream; provider resolution requires `allow_provider_download`. |
 | `subtitle_shift` | Apply an explicit constant offset to a new subtitle file without an external sync engine. |
 | `subtitle_repair_encoding` | Undo an unambiguous UTF-8/Windows-1252 mix-up on a new copy, preserving cue times. |
+| `provider_files` | Read an existing cloud transfer's files; agent chooses a file for direct `inspect_stream.provider_file` inspection without Torrentio or adding a transfer. |
 
 Indexed Matroska timing comparison reads subtitle times/durations from its Cues index, skipping video/audio and attachments. The result reports `reference.evidence_source:matroska_subtitle_cue_index`; missing indexes or other containers retain the bounded packet path and may remain uncertain. Subtitle downloads warn about reversible mojibake but never convert automatically; repair is independent.
 

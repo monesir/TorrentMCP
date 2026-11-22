@@ -38,6 +38,22 @@ returns `needs_agent_decision` without searching or downloading.
 
 ## Operations are independent
 
+`provider_files` reads one existing cloud transfer using `service` and `transfer_id`.
+TorBox also accepts an exact `info_hash_v1` instead of the transfer ID to match
+its existing account library. A miss returns `not_in_library` and duplicates
+return `needs_transfer_selection`; neither starts a cloud download. Seven
+providers support explicit transfer IDs. Returned file IDs are strings.
+
+After choosing a ready file, MCP `inspect_stream` accepts
+`{"provider_file":{"service":"torbox","transfer_id":"7","file_id":"1"}}`
+instead of `stream_id`. This bypasses Torrentio and uses the same bounded public
+HTTPS reader. It generates a link for that existing file in memory, with no
+magnet addition, change to cloud file selection, local download or playback.
+Provider readiness and identity are checked again. Real-Debrid files must
+already be selected; inspection never selects them. Keys and signed URLs are
+omitted from public results. Account IDs and manifests do not prove the torrent's
+content hash, disc provenance or perceptual quality.
+
 The additional `storage`, `subtitle_deduplicate`, `media_mux` and `download_watch`
 tools are documented in [postprocessing.md](postprocessing.md). They use the same
 versioned JSON execution entry point; no natural-language intent parsing or

@@ -25,6 +25,7 @@ pub struct ExecutionBridge {
 }
 
 pub const TOOLS: &[&str] = &[
+    "provider_files",
     "storage",
     "subtitle_deduplicate",
     "media_mux",
@@ -258,7 +259,10 @@ impl ExecutionBridge {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Request {
-            stream_id: String,
+            #[serde(default)]
+            stream_id: Option<String>,
+            #[serde(default)]
+            provider_file: Option<Value>,
             #[serde(default)]
             allow_provider_download: bool,
             #[serde(default)]
@@ -271,10 +275,15 @@ impl ExecutionBridge {
             Err(_) => {
                 return failure(
                     "invalid_request",
-                    "Supply stream_id, optional allow_provider_download, limits and selection",
+                    "Supply exactly one stream_id or provider_file, optional limits and selection",
                 );
             }
         };
+        if request.stream_id.is_some() == request.provider_file.is_some()
+            || request.provider_file.as_ref().is_some_and(|v| !v.is_object())
+        {
+            return failure("invalid_request", "Supply exactly one stream_id or provider_file");
+        }
         let started = Instant::now();
         // Validate inspection limits before any provider side effect.
         let validation = MediaInspectionRequest {
@@ -287,8 +296,13 @@ impl ExecutionBridge {
         if let Err(error) = validation.validate() {
             return failure("invalid_request", &error.to_string());
         }
-        let mut resolved = self.run("torrentio.py", json!({"schema_version":1,"operation":"resolve_stream", "stream_id":request.stream_id,
-            "allow_provider_download":request.allow_provider_download}), cancel.clone(), 45).await;
+        let provider_file = request.provider_file.is_some();
+        let (script, payload) = match request.provider_file {
+            Some(file) => ("provider_stream.py", json!({"schema_version":1,"operation":"resolve_provider_file","provider_file":file})),
+            None => ("torrentio.py", json!({"schema_version":1,"operation":"resolve_stream", "stream_id":request.stream_id,
+                "allow_provider_download":request.allow_provider_download})),
+        };
+        let mut resolved = self.run(script, payload, cancel.clone(), 45).await;
         // Remove the private URL before creating any tool output, including failures.
         let url = resolved
             .as_object_mut()
@@ -306,7 +320,7 @@ impl ExecutionBridge {
         let input = MediaInspectionRequest {
             input: MediaInput::RemoteHttps {
                 url,
-                size_bytes: None,
+                size_bytes: if provider_file { resolved["stream"]["size_bytes"].as_u64() } else { None },
             },
             limits: request.limits,
             selection: request.selection,
@@ -317,7 +331,7 @@ impl ExecutionBridge {
                 "state": if outcome.report.is_none() {"failed"} else if outcome.failure_code.is_some() {"partial"} else {"completed"},
                 "stream":resolved["stream"], "media":outcome.report,
                 "failure_code":outcome.failure_code, "diagnostic":outcome.diagnostic,
-                "elapsed_ms":started.elapsed().as_millis(), "identity_evidence":"torrentio_reference_not_content_hash"}),
+                "elapsed_ms":started.elapsed().as_millis(), "identity_evidence":if provider_file {"provider_manifest_not_content_hash"} else {"torrentio_reference_not_content_hash"}}),
             Err(SearchError::InvalidRequest(message)) => failure("invalid_media_source", &message),
             Err(_) => failure(
                 "inspection_failed",
@@ -428,6 +442,12 @@ pub fn tools() -> Vec<Value> {
     let reference = json!({"type":"object","properties":{"kind":{"type":"string","enum":["magnet","https","provider_transfer","torrentio_stream"]},"uri":{"type":"string"},"id":{"type":"string"},"service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"],"description":"Provider owning a provider_transfer ID; defaults to realdebrid only for legacy requests"}},"required":["kind"],"additionalProperties":false});
     let mut definitions = vec![
         (
+            "provider_files",
+            "Read files of one EXISTING cloud transfer without adding a magnet, selecting cloud files, generating links or downloading. Supply service and transfer_id; TorBox also accepts exact info_hash_v1 to match its existing account library. Returns transfer readiness and exact string file IDs for agent selection. Seven direct providers supported by transfer ID; no title search or automatic release choice. Use inspect_stream.provider_file for bounded inspection of one ready file without Torrentio.",
+            json!({"service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},"transfer_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},"info_hash_v1":{"type":"string","pattern":"^[a-fA-F0-9]{40}$","description":"Exact torrent hash; existing TorBox library only, never starts a cloud transfer"}}),
+            vec!["service"],
+        ),
+        (
             "storage",
             "Plan or reserve disk space for files YOU already chose. Considers shared cross-process reservations on each volume; insufficient space is explicit. action=plan has no reservation, reserve returns reservation_id, release takes that ID. No search or download. Reservations require explicit release; use temporary_bytes for extra mux space.",
             json!({"action":{"type":"string","enum":["plan","reserve","release"],"default":"plan"},"directories":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":32,"description":"Existing absolute candidate directories; omitted scans fixed drives on Windows"},"relative_directory":{"type":"string","default":"Movies","description":"Agent-selected folder policy, e.g. Series/Title/Season 02"},"size_bytes":{"type":"integer","minimum":1},"temporary_bytes":{"type":"integer","minimum":0},"reservation_id":{"type":"string","pattern":"^[a-f0-9]{32}$"}}),
@@ -507,9 +527,9 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "inspect_stream",
-            "Inspect one exact Torrentio stream_id with bounded HTTPS ranges and ffprobe. Reading headers verifies actual tracks, codecs, dimensions and reported/estimated bitrates, not title claims. Resolving requires allow_provider_download=true because even claimed-cached links can enqueue at the provider. P2P results instead use inspect_torrent. Never plays or starts a local full download.",
+            "Inspect exactly one Torrentio stream_id OR provider_file selected from provider_files using bounded HTTPS ranges and ffprobe. provider_file={service,transfer_id,file_id} reads an existing ready cloud file directly, without Torrentio, magnet addition or changing cloud selection. Torrentio resolution requires allow_provider_download=true because cached claims can enqueue. Reports real tracks and bitrate limits; provider manifests do not prove content hashes or Remux provenance. Never plays or starts a local full download.",
             json!({"stream_id":{"type":"string","pattern":"^[a-f0-9]{32}$"},"allow_provider_download":{"type":"boolean","default":false},"limits":{"type":"object","properties":{"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":60},"max_read_bytes":{"type":"integer","minimum":65536,"maximum":134217728,"default":16777216}},"additionalProperties":false},"selection":{"type":"object","properties":{"video_stream_index":{"type":"integer"},"audio_languages":{"type":"array","items":{"type":"string"}},"subtitle_languages":{"type":"array","items":{"type":"string"}}},"additionalProperties":false}}),
-            vec!["stream_id"],
+            vec![],
         ),
         (
             "compare_stream_subtitles",
@@ -531,11 +551,23 @@ pub fn tools() -> Vec<Value> {
             vec!["stream_id", "stream_index", "candidates"],
         ),
     ];
-    definitions.drain(..).map(|(name, description, properties, required)| json!({
+    definitions.drain(..).map(|(name, description, properties, required)| {
+        let mut definition = json!({
         "name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
-        "annotations":{"readOnlyHint":matches!(name,"execution_status"|"subtitle_search"|"torrentio_streams"|"subtitle_deduplicate"),"destructiveHint":false,"openWorldHint":!matches!(name,"storage"|"subtitle_deduplicate"|"media_mux"|"download_watch"|"subtitle_shift"|"subtitle_repair_encoding"|"subtitle_sync")},
+        "annotations":{"readOnlyHint":matches!(name,"provider_files"|"execution_status"|"subtitle_search"|"torrentio_streams"|"subtitle_deduplicate"),"destructiveHint":false,"openWorldHint":!matches!(name,"storage"|"subtitle_deduplicate"|"media_mux"|"download_watch"|"subtitle_shift"|"subtitle_repair_encoding"|"subtitle_sync")},
         "outputSchema":{"type":"object","properties":{"state":{"type":"string"}},"required":["state"],"additionalProperties":true}
-    })).collect()
+        });
+        if name == "inspect_stream" {
+            definition["inputSchema"]["properties"]["provider_file"] = json!({"type":"object","properties":{
+                "service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},
+                "transfer_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},
+                "file_id":{"type":"string","minLength":1,"maxLength":4096}},"required":["service","transfer_id","file_id"],"additionalProperties":false});
+            definition["inputSchema"]["oneOf"] = json!([{"required":["stream_id"]},{"required":["provider_file"]}]);
+        } else if name == "provider_files" {
+            definition["inputSchema"]["oneOf"] = json!([{"required":["transfer_id"]},{"required":["info_hash_v1"]}]);
+        }
+        definition
+    }).collect()
 }
 
 #[cfg(test)]
@@ -652,6 +684,35 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn provider_file_inspection_redacts_urls_and_waits_without_probing() {
+        let (_directory, bridge) = fixture("provider_stream.py", "import json,sys\nr=json.load(sys.stdin)\nassert r['operation']=='resolve_provider_file'\nprint(json.dumps({'state':'waiting_provider','url':'https://private.invalid/token=secret','cloud_download_started':False}))\n");
+        let result=bridge.call("inspect_stream",json!({"provider_file":{"service":"torbox","transfer_id":"7","file_id":"1"}}),Path::new("must-not-run"),CancellationToken::new()).await;
+        assert_eq!(result["state"],"waiting_provider");
+        assert!(!result.to_string().contains("secret"));
+        let result=bridge.call("inspect_stream",json!({"stream_id":"a".repeat(32),"provider_file":{"service":"torbox"}}),Path::new("must-not-run"),CancellationToken::new()).await;
+        assert_eq!(result["error"]["code"],"invalid_request");
+    }
+
+    #[tokio::test]
+    async fn direct_provider_file_uses_the_same_public_https_reader_boundary() {
+        let (_directory, bridge) = fixture("provider_stream.py", "import json\nprint(json.dumps({'state':'ready','url':'https://127.0.0.1/private?token=secret','stream':{'size_bytes':100}}))\n");
+        let result=bridge.call("inspect_stream",json!({"provider_file":{"service":"torbox","transfer_id":"7","file_id":"1"}}),Path::new("must-not-run"),CancellationToken::new()).await;
+        assert_eq!(result["error"]["code"],"invalid_media_source");
+        assert!(!result.to_string().contains("secret"));
+        assert!(!result.to_string().contains("127.0.0.1"));
+    }
+
+    #[test]
+    fn provider_file_tools_expose_exclusive_source_schemas() {
+        let definitions=tools();
+        for name in ["provider_files","inspect_stream"] {
+            let tool=definitions.iter().find(|tool|tool["name"]==name).unwrap();
+            assert_eq!(tool["inputSchema"]["oneOf"].as_array().unwrap().len(),2);
+        }
+        assert_eq!(definitions.iter().find(|t|t["name"]=="provider_files").unwrap()["annotations"]["readOnlyHint"],true);
     }
 
     #[tokio::test]
