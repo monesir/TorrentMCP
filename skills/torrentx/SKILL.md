@@ -7,6 +7,8 @@ For an already existing cloud transfer, `provider_files` reads its manifest with
 
 A requested episode is a file-selection target, not a requirement for a single-episode torrent. Blu-ray/Remux often comes in season packs: search the work/season without an episode token first, keep the requested episode in the target, then select its file. Do not invent `coverage:single_episode` from a request for one episode.
 
+For the first search, explicitly pass a short `search.sources` list from the user's enabled sources: anime commonly uses `['nyaasi', 'animetosho_community_006']`; films commonly use `['thepiratebay', 'torrentdownload']`. Read the relevant domain guide before searching, and expand the list only to address a missing result or material quality alternative. For a known title/year, do not research that identity again. `inspect_stream` accepts `limits`, not `inspection_limits` or `view`; check its own schema rather than copying another tool's arguments.
+
 # torrentx
 
 torrentx searches torrent sites, lists the files inside a torrent, and reads a file's real streams with ffprobe through bounded peer or HTTPS reads. Full downloading and playback are separate, explicitly requested execution operations.

@@ -58,9 +58,10 @@ See the [complete filter reference](filters.md).
 4. Download only if requested: `download` with
    `reference:{"kind":"torrentio_stream","id":"<stream_id>"}`, optional downloader
    settings and the explicit resolution flag. This uses the selected Torrentio
-   service regardless of the direct-magnet executor's Real-Debrid-only support.
+   service independently of the direct-magnet executor's selected provider.
    Acknowledgement is `submitted`, not completion. `execution_status` reads that
-   job's result; desktop-client completion is not monitored.
+   job's result. Schedule `download_watch` separately when supported completion
+   monitoring is needed; a submission acknowledgement alone is not completion.
 
 Each action stands alone. Inspecting never plays a video or starts a local full
 download. Downloading never searches subtitles or plays a video. A P2P result
@@ -86,8 +87,12 @@ identified that torrent; this is not a complete content hash verification.
 Torrentio error/downloading placeholder videos are never passed to ffprobe or a
 player as the requested media. `waiting_provider` means retry the selected stream
 later, not a successful inspection. A stale cache label is possible, especially
-for Real-Debrid. No API key was available during development; fixtures verify the
-contracts, not live account support or provider speed.
+for Real-Debrid. In the 2026-11-22 SSH test, Torrentio returned HTTP 403 both
+without a key and with TorBox configured; no successful live Torrentio resolution
+is claimed. The independent direct-provider path did inspect existing ready
+TorBox files successfully. Other direct providers have fixture coverage, not
+live account verification. Neither a cache label nor a successful cloud header
+read guarantees a speed improvement over healthy torrent peers.
 
 Official references: [configuration](https://torrentio.strem.fun/configure),
 [stream handler](https://github.com/TheBeastLT/torrentio-scraper/blob/master/addon/addon.js),
