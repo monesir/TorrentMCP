@@ -5,6 +5,8 @@ description: Find torrents and verify what is really inside them with torrentx. 
 
 For an already existing cloud transfer, `provider_files` reads its manifest without adding or selecting anything. Choose an exact file ID, then call `inspect_stream` with `provider_file:{service,transfer_id,file_id}`. This direct provider path works independently of Torrentio; see [execution.md](execution.md). TorBox can locate an existing transfer by exact `info_hash_v1`; other direct providers need the existing transfer ID. Search and release/file choice stay with you.
 
+A requested episode is a file-selection target, not a requirement for a single-episode torrent. Blu-ray/Remux often comes in season packs: search the work/season without an episode token first, keep the requested episode in the target, then select its file. Do not invent `coverage:single_episode` from a request for one episode.
+
 # torrentx
 
 torrentx searches torrent sites, lists the files inside a torrent, and reads a file's real streams with ffprobe through bounded peer or HTTPS reads. Full downloading and playback are separate, explicitly requested execution operations.

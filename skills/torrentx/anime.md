@@ -52,6 +52,8 @@ Typical: `[Group] Title - 05 (1080p) [ABCD1234].mkv`, a batch `[Group] Title (01
 
 Search with `category: "anime"` and an explicit shortlist in `search.sources`. For example, start with `['nyaasi', 'animetosho_community_006']` when these sources are available and enabled. Expand to other relevant sources when the results are insufficient or do not settle the quality choice; do not query every installed site to find one episode.
 
+For a Blu-ray/Remux episode request, search the work and season first: such releases commonly live in season packs whose title contains no episode number. For example, a season marker such as `S02` or the actual sequel title belongs in the discovery query; `S02E02`, `Episode 2` or an exact single-episode phrase can hide the right pack. Keep the requested episode in `analysis.target.episodes`, then choose its exact file from `provider_files` or `torrent_files`. Requesting one episode does **not** imply `coverage:single_episode` unless the user specifically requires a separate single-episode torrent. An empty episode-title search does not establish that no Blu-ray/Remux exists; check the season-pack query before that conclusion.
+
 | Source id | Notes |
 | --- | --- |
 | `nyaasi` | The main anime tracker; most groups publish here first. |
