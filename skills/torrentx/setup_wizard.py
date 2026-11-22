@@ -3,6 +3,7 @@ import os
 import sys
 import json
 import webbrowser
+from runtime_config import config_dir, write_json
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -10,7 +11,7 @@ try:
 except ImportError:
     player_installer = None
 
-CONFIG_DIR = os.path.expanduser(r"~/.gemini/config")
+CONFIG_DIR = str(config_dir())
 DEBRID_CONFIG_PATH = os.path.join(CONFIG_DIR, "debrid.json")
 SUBTITLE_CONFIG_PATH = os.path.join(CONFIG_DIR, "subtitles.json")
 TRACKED_CONFIG_PATH = os.path.join(CONFIG_DIR, "tracked_series.json")
@@ -85,9 +86,7 @@ def load_json(path, default):
     return default
 
 def save_json(path, data):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+    write_json(path, data)
 
 def run_gui_wizard():
     """Dark Mode graphical wizard matching TorrentX AI Assistant design."""
@@ -606,7 +605,7 @@ def run_cli_wizard():
             print(f"Tracker '{tname}' saved.")
         
     print("\n" + "=" * 65)
-    print("SUCCESS: Setup complete! MPC-HC set as default player.")
+    print(f"SUCCESS: Setup complete! Preferred player: {debrid_cfg['default_player']}")
     print("=" * 65)
 
 if __name__ == "__main__":

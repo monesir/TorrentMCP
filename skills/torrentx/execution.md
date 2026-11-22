@@ -49,6 +49,11 @@ returns `needs_agent_decision` without searching or downloading.
 
 ## Operations are independent
 
+For episode follow-up, [monitoring.md](monitoring.md) describes the small local
+tracking CLI: it prepares work for the agent and advances only from an existing
+download's matching completed watcher. It performs no hidden release search or
+automatic selection.
+
 `provider_files` reads one existing cloud transfer using `service` and `transfer_id`.
 TorBox also accepts an exact `info_hash_v1` instead of the transfer ID to match
 its existing account library. A miss returns `not_in_library` and duplicates
