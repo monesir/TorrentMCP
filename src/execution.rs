@@ -1,4 +1,5 @@
 //! Bounded local Python bridge. Research and selection remain native/agent work.
+mod status;
 use crate::{
     SearchError,
     media::{
@@ -177,6 +178,13 @@ impl ExecutionBridge {
                 "invalid_request",
                 "MCP supplies operation and schema_version; omit both fields",
             );
+        }
+        // Keep this optional I/O future off the shared dispatch frame, which
+        // also sits inside deep CLI inspection futures on Windows's main stack.
+        if tool == "execution_status"
+            && let Some(result) = Box::pin(status::read(object, cancel.clone())).await
+        {
+            return result;
         }
         if tool == "inspect_stream" {
             return self.inspect(arguments, ffprobe, cancel).await;
