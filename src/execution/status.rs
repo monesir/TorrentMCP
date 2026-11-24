@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_RECORD_BYTES: u64 = 8 * 1024 * 1024;
 
-fn config_directory() -> Option<PathBuf> {
+pub(super) fn config_directory() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("TORRENTX_CONFIG_DIR") {
         return Some(path.into());
     }

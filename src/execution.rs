@@ -1,4 +1,5 @@
 //! Bounded local Python bridge. Research and selection remain native/agent work.
+pub(crate) mod local_job;
 mod status;
 use crate::{
     SearchError,
@@ -188,6 +189,13 @@ impl ExecutionBridge {
         }
         if tool == "subtitle_shift" {
             return crate::media::subtitles::execute_shift(arguments, cancel).await;
+        }
+        if let Some(operation) = match tool {
+            "subtitle_repair_encoding" => Some("subtitle_repair_encoding"),
+            "subtitle_deduplicate" => Some("subtitle_deduplicate"),
+            _ => None,
+        } {
+            return crate::media::subtitles::execute_local_text(operation, arguments, cancel).await;
         }
         if tool == "inspect_stream" {
             return self.inspect(arguments, ffprobe, cancel).await;
