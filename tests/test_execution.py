@@ -184,9 +184,10 @@ class ExecutionTests(unittest.TestCase):
     def test_sync_requires_both_explicit_existing_files(self):
         video, subtitle = Path(self.temp.name) / "v.mkv", Path(self.temp.name) / "s.srt"
         video.touch(); subtitle.touch()
-        result = execution.execute(self.request("subtitle_sync", video_path=str(video), subtitle_path=str(subtitle)))
+        with patch('subtitle_timing.synchronize', return_value={"success": True, "state": "completed"}) as synchronize:
+            result = execution.execute(self.request("subtitle_sync", video_path=str(video), subtitle_path=str(subtitle)))
         self.assertEqual(result["state"], "completed")
-        self.subtitles.sync_subtitle_with_autosubsync.assert_called_once_with(str(video), str(subtitle), None)
+        synchronize.assert_called_once_with(str(video), str(subtitle), None)
         self.manager.send_to_downloader.assert_not_called()
         self.subtitles.search_all_subtitles.assert_not_called()
 

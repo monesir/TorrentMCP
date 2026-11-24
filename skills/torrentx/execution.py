@@ -214,6 +214,17 @@ def execute(request):
                 if key in raw:result[key] = raw[key]
             if result['state']=='failed':
                 result['error'] = raw['error'] if isinstance(raw.get('error'),dict) else {'code':'player_launch_failed','message':'Player did not acknowledge the launch'}
+        elif operation == "subtitle_shift":
+            from subtitle_timing import shift
+            result = shift(request["subtitle_path"], request["offset_seconds"], request.get("output_path"))
+        elif operation == "subtitle_repair_encoding":
+            from subtitle_encoding import repair
+            result = repair(request["subtitle_path"], request.get("output_path"))
+        elif operation == "subtitle_sync":
+            from subtitle_timing import synchronize
+            options = {key:request[key] for key in ("reference_subtitle_path", "reference_stream", "tool", "timeout_seconds") if key in request}
+            result = synchronize(request.get("video_path"), request["subtitle_path"], request.get("output_path"), **options)
+            result.setdefault("state", "completed" if result.get("success") is True else "failed")
         else:
             import subtitle_manager as subtitles
             if operation == "subtitle_search":
@@ -229,16 +240,6 @@ def execute(request):
                 basename = safe_filename(request["basename"]) if request.get("basename") else None
                 options = {"archive_member":request["archive_member"]} if "archive_member" in request else {}
                 result = subtitles.download_subtitle_file(request["subtitle"], request["output_dir"], basename, **options)
-                result.setdefault("state", "completed" if result.get("success") is True else "failed")
-            elif operation == "subtitle_shift":
-                from subtitle_timing import shift
-                result = shift(request["subtitle_path"], request["offset_seconds"], request.get("output_path"))
-            elif operation == "subtitle_repair_encoding":
-                from subtitle_encoding import repair
-                result = repair(request["subtitle_path"], request.get("output_path"))
-            else:
-                options = {key:request[key] for key in ("reference_subtitle_path", "reference_stream", "tool", "timeout_seconds") if key in request}
-                result = subtitles.sync_subtitle_with_autosubsync(request.get("video_path"), request["subtitle_path"], request.get("output_path"), **options)
                 result.setdefault("state", "completed" if result.get("success") is True else "failed")
         if record_path is not None:
             # Persist only the result, never keys, raw prompts, or signed source URLs.

@@ -6,7 +6,6 @@ Signed URLs stay in memory. Provider failures never expose response bodies/keys.
 import hashlib
 from pathlib import PurePosixPath
 from urllib.parse import unquote, urlparse
-import requests
 from runtime_config import config_dir, read_json, write_json
 
 SERVICES = ("realdebrid", "alldebrid", "offcloud", "torbox", "premiumize", "debridlink", "easydebrid")
@@ -45,7 +44,12 @@ class CloudHTTP:
         require(service in BASES, "Unsupported provider")
         require(isinstance(key, str) and key.strip() and not any(c in key for c in "\r\n"), "Provider API key is not configured")
         self.service, self.key = service, key
-        self.session = session or requests.Session()
+        # Local subtitle operations import the executor too. Load the HTTP
+        # stack only for a configured cloud action, not for every timing edit.
+        if session is None:
+            import requests
+            session = requests.Session()
+        self.session = session
         self.session.trust_env = False
 
     def request(self, path, method="GET", data=None, params=None, json_body=None, multipart=False):

@@ -163,7 +163,7 @@ class ProviderLifecycleTests(unittest.TestCase):
 
     def test_missing_credentials_fail_before_network(self):
         for service in providers.ADAPTERS:
-            with self.subTest(service=service),patch.object(providers.requests,'Session') as session:
+            with self.subTest(service=service),patch('requests.Session') as session:
                 result=execution.execute(self.request(service));self.assertEqual(result['state'],'failed',result);session.assert_not_called()
 
 
