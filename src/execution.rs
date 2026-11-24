@@ -186,6 +186,9 @@ impl ExecutionBridge {
         {
             return result;
         }
+        if tool == "subtitle_shift" {
+            return crate::media::subtitles::execute_shift(arguments, cancel).await;
+        }
         if tool == "inspect_stream" {
             return self.inspect(arguments, ffprobe, cancel).await;
         }

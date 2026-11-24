@@ -3,10 +3,12 @@ mod extract;
 mod indexed_text;
 mod matching;
 mod matroska;
+mod shift;
 mod text;
 mod tracks;
 pub use extract::{SubtitleExtractRequest, extract_schema, extract_subtitle};
 pub use tracks::{SubtitleTracksRequest, list_tracks, tracks_schema};
+pub(crate) use shift::execute as execute_shift;
 
 use super::{MediaInput, MediaInspectionLimits, MediaInspectionRequest, gateway::ReadGateway};
 use crate::{
