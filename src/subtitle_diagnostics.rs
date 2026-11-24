@@ -1,0 +1,544 @@
+//! Read-only subtitle suitability evidence, separate from synchronization.
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{fs::File, io::Read, path::PathBuf, sync::OnceLock};
+use tokio_util::sync::CancellationToken;
+
+const MAX_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_CUES: usize = 100_000;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    subtitle_path: PathBuf,
+    #[serde(default)]
+    media_duration_seconds: Option<f64>,
+    #[serde(default)]
+    expected_language: Option<String>,
+    #[serde(default = "default_reading_speed")]
+    max_characters_per_second: f64,
+}
+fn default_reading_speed() -> f64 {
+    25.0
+}
+struct Cue {
+    start: f64,
+    end: f64,
+    text: String,
+    style: String,
+}
+
+pub(crate) async fn call(args: Value, cancel: CancellationToken) -> Value {
+    match tokio::task::spawn_blocking(move || inspect(args, &cancel)).await {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => crate::progressive_search::failure(e),
+        Err(_) => crate::progressive_search::failure("Subtitle diagnostic worker failed"),
+    }
+}
+fn inspect(args: Value, cancel: &CancellationToken) -> Result<Value, String> {
+    let request: Request = serde_json::from_value(args).map_err(|e| e.to_string())?;
+    let path = &request.subtitle_path;
+    let path_text = path.to_string_lossy();
+    if !path.is_absolute() || path_text.contains("://") || path_text.starts_with("\\\\") {
+        return Err("Choose an absolute local subtitle path; no network reads".into());
+    }
+    if request
+        .media_duration_seconds
+        .is_some_and(|n| !n.is_finite() || n <= 0.0 || n > 86400.0)
+    {
+        return Err("media_duration_seconds must be finite and within 0..86400".into());
+    }
+    if !request.max_characters_per_second.is_finite()
+        || !(1.0..=100.0).contains(&request.max_characters_per_second)
+    {
+        return Err("max_characters_per_second must be 1..100".into());
+    }
+    if request
+        .expected_language
+        .as_ref()
+        .is_some_and(|s| !["ar", "en", "ja"].contains(&s.as_str()))
+    {
+        return Err("Script hints support expected_language ar/en/ja only; these are not language verification".into());
+    }
+    if cancel.is_cancelled() {
+        return Err("Subtitle diagnostics cancelled".into());
+    }
+    if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        return Err("Not a regular subtitle file".into());
+    }
+    let file = File::open(path).map_err(|_| "Subtitle unreadable")?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("Subtitle exceeds 8 MiB limit".into());
+    }
+    let (text, encoding) = decode(&bytes)?;
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let (mut cues, invalid) = match extension.as_str() {
+        "ass" | "ssa" => parse_ass(&text)?,
+        "srt" => parse_srt(&text)?,
+        "vtt" => parse_vtt(&text)?,
+        _ => return Err("Unsupported subtitle format; use SRT, VTT, ASS or SSA".into()),
+    };
+    if cancel.is_cancelled() {
+        return Err("Subtitle diagnostics cancelled".into());
+    }
+    let out_of_order = cues
+        .windows(2)
+        .filter(|pair| pair[1].start < pair[0].start)
+        .count();
+    let mut empty = 0;
+    let mut fast = 0;
+    let mut arabic = 0;
+    let mut latin = 0;
+    let mut japanese = 0;
+    let mut signs_style = 0;
+    let mut mojibake = 0;
+    let mut replacement = 0;
+    for cue in &cues {
+        let visible = visible_text(&cue.text);
+        let characters = visible.chars().filter(|c| !c.is_whitespace() && !c.is_control() && !matches!(*c,'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')).count();
+        if characters == 0 {
+            empty += 1;
+        }
+        if characters as f64 / (cue.end - cue.start) > request.max_characters_per_second {
+            fast += 1;
+        }
+        arabic += visible.chars().filter(|c| matches!(*c,'\u{0620}'..='\u{063f}'|'\u{0641}'..='\u{064a}'|'\u{066e}'..='\u{06d3}'|'\u{fb50}'..='\u{fdff}'|'\u{fe70}'..='\u{fefc}')).count();
+        latin += visible.chars().filter(char::is_ascii_alphabetic).count();
+        japanese += visible
+            .chars()
+            .filter(|c| matches!(*c,'\u{3040}'..='\u{30ff}'|'\u{4e00}'..='\u{9fff}'))
+            .count();
+        replacement += visible.matches('\u{fffd}').count();
+        // A hint used by the existing encoding-repair workflow, never an automatic rewrite.
+        mojibake += ["Ø§", "Ù„", "Ø©", "Ã©", "â€"]
+            .iter()
+            .map(|pattern| visible.matches(pattern).count())
+            .sum::<usize>();
+        if cue.style.split(|c: char| !c.is_alphanumeric()).any(|s| {
+            ["sign", "signs", "song", "songs", "op", "ed", "karaoke"]
+                .iter()
+                .any(|name| s.eq_ignore_ascii_case(name))
+        }) {
+            signs_style += 1;
+        }
+    }
+    cues.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let first = cues.first().map(|c| c.start);
+    let last = cues.iter().map(|c| c.end).max_by(f64::total_cmp);
+    let mut overlap = 0;
+    let mut active = 0.0;
+    let mut union_end = 0.0;
+    for cue in &cues {
+        if cue.start < union_end {
+            overlap += 1;
+        }
+        active += (cue.end - cue.start.max(union_end)).max(0.0);
+        union_end = union_end.max(cue.end);
+    }
+    let mut issues: Vec<&str> = Vec::new();
+    if cues.is_empty() {
+        issues.push("no_valid_cues");
+    }
+    if invalid > 0 {
+        issues.push("invalid_cues");
+    }
+    if out_of_order > 0 {
+        issues.push("out_of_order");
+    }
+    if overlap > 0 {
+        issues.push("overlap_requires_context");
+    }
+    if empty > 0 {
+        issues.push("empty_text_cues");
+    }
+    if fast > 0 {
+        issues.push("high_estimated_reading_speed");
+    }
+    if replacement > 0 || mojibake >= 3 {
+        issues.push("possible_encoding_damage");
+    }
+    if !cues.is_empty() && signs_style * 5 >= cues.len() * 4 {
+        issues.push("mostly_signs_or_song_styles_hint");
+    }
+    if let Some(duration) = request.media_duration_seconds {
+        if last.is_some_and(|end| end > duration + 2.0) {
+            issues.push("cues_beyond_supplied_duration");
+        }
+        if last.is_some_and(|end| end < duration * 0.75) {
+            issues.push("ends_early_against_supplied_duration");
+        }
+        if first.is_some_and(|start| start > duration * 0.25) {
+            issues.push("starts_late_against_supplied_duration");
+        }
+    }
+    let expected_count = match request.expected_language.as_deref() {
+        Some("ar") => Some(arabic),
+        Some("en") => Some(latin),
+        Some("ja") => Some(japanese),
+        _ => None,
+    };
+    if expected_count == Some(0) {
+        issues.push("expected_script_not_observed");
+    }
+    Ok(
+        json!({"schema_version":1,"state":"completed","subtitle_path":path,"sha256":format!("{:x}",Sha256::digest(&bytes)),"bytes":bytes.len(),"format":extension,"encoding":encoding,
+        "assessment":if issues.is_empty(){"no_structural_issues_detected"}else{"needs_review"},"issues":issues,
+        "cues":{"valid":cues.len(),"invalid":invalid,"out_of_order":out_of_order,"overlapping":overlap,"empty_text":empty,"high_estimated_reading_speed":fast,"signs_or_song_style_hints":signs_style},
+        "timing":{"first_seconds":first,"last_seconds":last,"active_seconds":active,"supplied_media_duration_seconds":request.media_duration_seconds,"duration_source":request.media_duration_seconds.map(|_|"caller_unverified"),"active_fraction":request.media_duration_seconds.map(|d|active/d),"last_cue_fraction":request.media_duration_seconds.and_then(|d|last.map(|end|end/d))},
+        "text_hints":{"arabic_characters":arabic,"ascii_letters":latin,"cjk_characters":japanese,"replacement_characters":replacement,"mojibake_patterns":mojibake,"expected_language":request.expected_language,"max_characters_per_second":request.max_characters_per_second},
+        "synchronization_verified":false,"language_verified":false,"translation_quality_verified":false,"completeness_verified":false,"file_modified":false,
+        "limitations":["Structural and script hints only; no dialogue, semantic translation or synchronization check.","Overlap is common in styled anime subtitles. Signs/song styles and early end can be intentional; the agent reviews them.","A whole-work timing span or active-time ratio does not prove complete dialogue coverage. Reading speed is an approximate visible-character metric."]}),
+    )
+}
+
+fn decode(bytes: &[u8]) -> Result<(String, &'static str), String> {
+    if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+        let (decoder, name) = if bytes[0] == 0xff {
+            (encoding_rs::UTF_16LE, "utf-16le")
+        } else {
+            (encoding_rs::UTF_16BE, "utf-16be")
+        };
+        let (text, errors) = decoder.decode_without_bom_handling(&bytes[2..]);
+        if errors {
+            return Err("Invalid UTF-16; encoding was not guessed or repaired".into());
+        }
+        Ok((text.into_owned(), name))
+    } else {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| "Invalid UTF-8; legacy encoding requires explicit diagnosis/repair")?;
+        Ok((
+            text.trim_start_matches('\u{feff}').into(),
+            if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
+                "utf-8-bom"
+            } else {
+                "utf-8"
+            },
+        ))
+    }
+}
+fn time(value: &str) -> Option<f64> {
+    let value = value.trim().replace(',', ".");
+    let fields: Vec<_> = value.split(':').collect();
+    if !(2..=3).contains(&fields.len()) {
+        return None;
+    }
+    let mut total = 0.0;
+    for (i, field) in fields.iter().enumerate() {
+        let number: f64 = field.parse().ok()?;
+        if !number.is_finite() || number < 0.0 || (i > 0 && number >= 60.0) {
+            return None;
+        }
+        total = total * 60.0 + number;
+    }
+    Some(total)
+}
+fn push(
+    cues: &mut Vec<Cue>,
+    invalid: &mut usize,
+    start: Option<f64>,
+    end: Option<f64>,
+    text: String,
+    style: String,
+) -> Result<(), String> {
+    if cues.len() + *invalid >= MAX_CUES {
+        return Err("Subtitle exceeds 100000-cue limit".into());
+    }
+    match (start, end) {
+        (Some(start), Some(end)) if end > start && end <= 86400.0 => cues.push(Cue {
+            start,
+            end,
+            text,
+            style,
+        }),
+        _ => *invalid += 1,
+    }
+    Ok(())
+}
+fn timing_fields(line: &str) -> Option<(&str, &str)> {
+    let (start, end) = line.split_once("-->")?;
+    Some((start.trim(), end.split_whitespace().next().unwrap_or("")))
+}
+
+fn parse_srt(text: &str) -> Result<(Vec<Cue>, usize), String> {
+    let lines: Vec<_> = text.lines().collect();
+    let mut headers = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let Some((start, end)) = timing_fields(line) else {
+            continue;
+        };
+        let numbered = index > 0
+            && cue_number(lines[index - 1])
+            && (index == 1 || lines[index - 2].trim().is_empty());
+        // An arrow in dialogue is not a timestamp line.
+        if numbered
+            || start.as_bytes().first().is_some_and(u8::is_ascii_digit) && start.contains(':')
+        {
+            headers.push((index, usize::from(numbered), start, end));
+        }
+        if headers.len() > MAX_CUES {
+            return Err("Subtitle exceeds 100000-cue limit".into());
+        }
+    }
+    let mut cues = Vec::new();
+    let mut invalid = 0;
+    for (i, &(index, _, start, end)) in headers.iter().enumerate() {
+        let until = headers
+            .get(i + 1)
+            .map_or(lines.len(), |&(next, number, _, _)| next - number);
+        let body = lines[index + 1..until].join("\n");
+        push(
+            &mut cues,
+            &mut invalid,
+            time(start),
+            time(end),
+            body.trim_end().into(),
+            String::new(),
+        )?;
+    }
+    Ok((cues, invalid))
+}
+
+fn cue_number(line: &str) -> bool {
+    let line = line.trim();
+    !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn parse_vtt(text: &str) -> Result<(Vec<Cue>, usize), String> {
+    let mut lines = text.lines();
+    let Some(header) = lines.next() else {
+        return Err("Missing WEBVTT header".into());
+    };
+    if header != "WEBVTT" && !header.starts_with("WEBVTT ") && !header.starts_with("WEBVTT\t") {
+        return Err("Missing WEBVTT header".into());
+    }
+    // Header metadata belongs before the first blank line.
+    let mut lines = lines.skip_while(|line| !line.trim().is_empty()).peekable();
+    let mut cues = Vec::new();
+    let mut invalid = 0;
+    while let Some(first) = lines.next() {
+        let first = first.trim();
+        if first.is_empty() {
+            continue;
+        }
+        let mut block = vec![first];
+        while lines.peek().is_some_and(|line| !line.trim().is_empty()) {
+            block.push(lines.next().unwrap());
+        }
+        if first == "NOTE"
+            || first.starts_with("NOTE ")
+            || first.starts_with("NOTE\t")
+            || matches!(first, "STYLE" | "REGION")
+        {
+            continue;
+        }
+        let timing_index = usize::from(!first.contains("-->"));
+        let timings = block.get(timing_index).and_then(|line| timing_fields(line));
+        if let Some((start, end)) = timings {
+            push(
+                &mut cues,
+                &mut invalid,
+                time(start),
+                time(end),
+                block[timing_index + 1..].join("\n"),
+                String::new(),
+            )?;
+        } else {
+            push(
+                &mut cues,
+                &mut invalid,
+                None,
+                None,
+                String::new(),
+                String::new(),
+            )?;
+        }
+    }
+    Ok((cues, invalid))
+}
+fn parse_ass(text: &str) -> Result<(Vec<Cue>, usize), String> {
+    let mut fields: Option<Vec<String>> = None;
+    let mut cues = Vec::new();
+    let mut invalid = 0;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            fields = if line.eq_ignore_ascii_case("[events]") {
+                Some(vec![])
+            } else {
+                None
+            };
+            continue;
+        }
+        let Some((kind, value)) = line.split_once(':') else {
+            continue;
+        };
+        let Some(format) = fields.as_mut() else {
+            continue;
+        };
+        if kind.eq_ignore_ascii_case("format") {
+            *format = value
+                .split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .collect();
+            continue;
+        }
+        if !kind.eq_ignore_ascii_case("dialogue") {
+            continue;
+        }
+        let text_position = format.iter().position(|s| s == "text");
+        let values = text_position.and_then(|position| ass_values(value, format.len(), position));
+        let field = |name: &str| {
+            format
+                .iter()
+                .position(|s| s == name)
+                .and_then(|i| values.as_ref().and_then(|v| v.get(i).copied()))
+        };
+        push(
+            &mut cues,
+            &mut invalid,
+            field("start").and_then(time),
+            field("end").and_then(time),
+            field("text").unwrap_or("").into(),
+            field("style").unwrap_or("").trim().into(),
+        )?;
+    }
+    Ok((cues, invalid))
+}
+fn ass_values(value: &str, count: usize, text_position: usize) -> Option<Vec<&str>> {
+    let mut values = Vec::new();
+    let mut rest = value;
+    for _ in 0..text_position {
+        let (head, tail) = rest.split_once(',')?;
+        values.push(head);
+        rest = tail;
+    }
+    let mut right = Vec::new();
+    for _ in text_position + 1..count {
+        let (head, tail) = rest.rsplit_once(',')?;
+        right.push(tail);
+        rest = head;
+    }
+    values.push(rest);
+    values.extend(right.into_iter().rev());
+    Some(values)
+}
+fn visible_text(text: &str) -> String {
+    static TAGS: OnceLock<regex::Regex> = OnceLock::new();
+    let tags = TAGS.get_or_init(|| regex::Regex::new(r"\{[^}]*\}|<[^>]*>").unwrap());
+    html_escape::decode_html_entities(
+        &tags
+            .replace_all(text, "")
+            .replace("\\N", " ")
+            .replace("\\n", " ")
+            .replace("\\h", " "),
+    )
+    .into_owned()
+}
+pub(crate) fn schema() -> Value {
+    json!({"type":"object","properties":{"subtitle_path":{"type":"string"},"media_duration_seconds":{"type":"number","exclusiveMinimum":0,"maximum":86400,"description":"Optional caller-supplied duration of the selected file. Early/late span is a hint, not proof of completeness."},"expected_language":{"type":"string","enum":["ar","en","ja"],"description":"Expected script hint only; never verified language or translation quality."},"max_characters_per_second":{"type":"number","minimum":1,"maximum":100,"default":25}},"required":["subtitle_path"],"additionalProperties":false})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn inspect_bytes(bytes: &[u8], extension: &str, duration: f64) -> (Value, tempfile::TempDir) {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(format!("subtitle.{extension}"));
+        std::fs::write(&path, bytes).unwrap();
+        let value = inspect(json!({"subtitle_path":path,"media_duration_seconds":duration,"expected_language":"ar"}),&CancellationToken::new()).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        (value, root)
+    }
+    #[test]
+    fn short_candidate_and_timing_damage_are_hints_not_false_sync_or_language_proof() {
+        let text = "1\n00:00:03,000 --> 00:00:04,000\nمرحبا\n\n2\n00:00:01,000 --> 00:00:02,000\nالنص\n\n3\n00:00:01,500 --> 00:00:02,500\nمتداخل\n\n4\n00:00:09,000 --> 00:00:08,000\nتوقيت خاطئ\n";
+        let (value, _root) = inspect_bytes(text.as_bytes(), "srt", 1200.0);
+        assert_eq!(value["cues"]["valid"], 3);
+        assert_eq!(value["cues"]["invalid"], 1);
+        assert_eq!(value["cues"]["out_of_order"], 1);
+        assert_eq!(value["cues"]["overlapping"], 1);
+        assert_eq!(value["timing"]["active_seconds"], 2.5);
+        assert!(
+            value["issues"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("ends_early_against_supplied_duration"))
+        );
+        for field in [
+            "synchronization_verified",
+            "language_verified",
+            "translation_quality_verified",
+            "completeness_verified",
+            "file_modified",
+        ] {
+            assert_eq!(value[field], false);
+        }
+    }
+    #[test]
+    fn ass_styled_overlaps_comments_and_commas_keep_read_only_semantics() {
+        let text = "[Script Info]\nTitle: example\n[Events]\nFormat: Layer, Start, End, Style, Text, Name\nComment: 0,0:00:00.00,0:00:01.00,Signs,comment,N\nDialogue: 0,0:00:01.00,0:00:03.00,Signs,{\\an8}لا، تغيير,Name\nDialogue: 1,0:00:02.00,0:00:04.00,Signs,سطر آخر,Name\n[Fonts]\nDialogue: ignored\n";
+        let (value, _root) = inspect_bytes(text.as_bytes(), "ass", 5.0);
+        assert_eq!(value["cues"]["valid"], 2);
+        assert_eq!(value["cues"]["overlapping"], 1);
+        assert_eq!(value["cues"]["signs_or_song_style_hints"], 2);
+        assert!(value["text_hints"]["arabic_characters"].as_u64().unwrap() > 0);
+        assert_eq!(value["timing"]["active_seconds"], 3.0);
+        let (cues, invalid) = parse_ass(text).unwrap();
+        assert_eq!(invalid, 0);
+        assert_eq!(cues[0].text, "{\\an8}لا، تغيير");
+    }
+    #[test]
+    fn utf16_vtt_and_embedded_blank_lines_are_preserved_without_guessing_legacy_encoding() {
+        let text = "WEBVTT\r\n\r\nfirst\r\n00:01.000 --> 00:02.500 align:start\r\n<i>مرحبا</i>\r\n\r\nNOTE ignored --> arrow\r\n00:03.000 --> 00:04.000\r\n";
+        let mut bytes = vec![0xff, 0xfe];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        let (value, _root) = inspect_bytes(&bytes, "vtt", 3.0);
+        assert_eq!(value["encoding"], "utf-16le");
+        assert_eq!(value["cues"]["valid"], 1);
+        let text = "1\n00:00:01,000 --> 00:00:02,000\nLine one --> direct\n\nLine two\n\n2\n00:00:03,000 --> 00:00:04,000\nLast\n";
+        let (cues, _) = parse_srt(text).unwrap();
+        assert_eq!(cues.len(), 2);
+        assert!(cues[0].text.contains("Line one --> direct\n\nLine two"));
+        assert!(!cues[0].text.ends_with('2'));
+        assert!(decode(&[0xff]).is_err());
+        assert!(decode(&[0xff, 0xfe, 1]).is_err());
+        assert_eq!(visible_text("{\\an8}<i>A&amp;B</i>\\NC"), "A&B C");
+    }
+    #[test]
+    fn malformed_empty_mojibake_and_invalid_inputs_are_explicit() {
+        let (value, _root) = inspect_bytes(
+            "1\n00:99:01,000 --> 00:00:02,000\nBad\n".as_bytes(),
+            "srt",
+            20.0,
+        );
+        assert_eq!(value["cues"]["valid"], 0);
+        assert_eq!(value["cues"]["invalid"], 1);
+        assert_eq!(value["assessment"], "needs_review");
+        let (value, _root) = inspect_bytes(
+            "1\n00:00:01,000 --> 00:00:02,000\nØ§Ø§Ø§\n".as_bytes(),
+            "srt",
+            3.0,
+        );
+        assert!(
+            value["issues"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("possible_encoding_damage"))
+        );
+        for args in [
+            json!({"subtitle_path":"https://example.org/a.srt"}),
+            json!({"subtitle_path":"relative.srt"}),
+            json!({"subtitle_path":"C:/a.srt","media_duration_seconds":0}),
+            json!({"subtitle_path":"C:/a.srt","expected_language":"xx"}),
+        ] {
+            assert!(inspect(args, &CancellationToken::new()).is_err());
+        }
+    }
+}

@@ -21,6 +21,8 @@ torrentx searches torrent sites, lists the files inside a torrent, and reads a f
 
 Use the connected MCP tools directly. Start ordinary release discovery with `search`; list files, inspect streams or check subtitle timings only as the request needs. The server keeps sources loaded and one torrent session warm. Read this guide and the relevant domain guide once; inspect schemas only for the tool you need, and consult implementation code only to diagnose an actual tool defect.
 
+If slow sources delay discovery, use search_start with the same criteria as search, then search_status to read completed sources. The agent decides when to use search_cancel. Use request_state to resume an explicit choice and check artifact hashes after a restart. Use subtitle_validate on a chosen local subtitle when structure, encoding or unusually short coverage is in doubt. Check timing separately against a chosen reference.
+
 Without MCP, use the command line and pipe the request on stdin. Do not write request files.
 
 ```powershell

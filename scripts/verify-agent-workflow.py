@@ -6,10 +6,12 @@ contacts paid providers, installs anything, or changes the original fixtures.
 """
 import argparse
 import concurrent.futures
+from copy import deepcopy
 import hashlib
 import importlib.util
 import json
 import os
+import sys
 from pathlib import Path
 import time
 
@@ -42,6 +44,8 @@ def main():
         names = {tool['name'] for tool in tools}
         assert len(tools) == len(names) == args.expected_tools
         assert {'search_start', 'search_status', 'search_cancel', 'request_state'} <= names
+        if args.anime_fixture:
+            assert 'subtitle_validate' in names
         return client, names
 
     def call(client, name, arguments, fail=False):
@@ -50,7 +54,7 @@ def main():
         value = raw.get('structuredContent') or json.loads(raw['content'][0]['text'])
         elapsed = round((time.perf_counter() - begin) * 1000, 3)
         assert bool(raw.get('isError')) == fail, (name, value)
-        calls.append({'tool': name, 'milliseconds': elapsed, 'arguments': arguments, 'result': value})
+        calls.append({'tool': name, 'milliseconds': elapsed, 'arguments': deepcopy(arguments), 'result': value})
         return value
 
     def check(name, **facts):
@@ -156,7 +160,7 @@ def main():
         audit['all_mcp_stopped'] = all(client.process.poll() is not None for client in clients)
         audit['all_mcp_exit_zero'] = all(client.process.returncode == 0 for client in clients)
         audit['artifact_preserved'] = subtitle.read_bytes() == original
-        audit['verification_completed'] = not __import__('sys').exc_info()[0]
+        audit['verification_completed'] = sys.exc_info()[0] is None
         (root / 'audit.json').write_text(json.dumps(audit, ensure_ascii=False, indent=2), encoding='utf-8')
     assert audit['all_mcp_stopped'] and audit['all_mcp_exit_zero'] and audit['artifact_preserved']
     print(json.dumps({'checks': len(checks), 'verification_completed': audit['verification_completed'], 'all_mcp_stopped': audit['all_mcp_stopped'], 'audit': str(root / 'audit.json')}))

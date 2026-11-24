@@ -72,3 +72,20 @@ an agent assertion, not fresh execution evidence. After a timeout/disconnect,
 read the latest revision before retrying a write; do not blindly recreate work.
 
 These native operations use `std::fs::File` locking (Rust 1.89+ to build).
+
+## Subtitle diagnostics
+
+Call subtitle_validate with the absolute local subtitle_path. The tool reads
+SRT, VTT, ASS and SSA files up to 8 MiB. It returns a SHA256 of the bytes read,
+cue counts, the first and last timestamps, summed active time with overlaps
+counted once, and structural findings. It preserves the original file.
+
+Supply media_duration_seconds for the exact release to get early or late
+timing hints. The caller supplies this duration. Optional expected_language
+(ar, en or ja) checks for corresponding script characters. The default
+reading speed threshold is 25 estimated visible characters per second.
+
+Review overlaps and signs or song styles in context. Both can be intentional
+in styled subtitles. The report does not verify dialogue completeness,
+translation quality, language or synchronization. Use a chosen dialogue
+reference with compare_subtitles to check timing.

@@ -309,6 +309,9 @@ impl Shared {
     }
 
     async fn call(&self, tool: &str, arguments: Value, cancel: CancellationToken) -> Value {
+        if tool == "subtitle_validate" {
+            return native_result(crate::subtitle_diagnostics::call(arguments, cancel).await);
+        }
         if tool == "request_state" {
             return native_result(crate::request_state::call(arguments, cancel).await);
         }
@@ -433,7 +436,7 @@ fn native_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
 }
 
-const TOOL_NAMES: [&str; 14] = [
+const TOOL_NAMES: [&str; 15] = [
     "find",
     "search",
     "torrent_files",
@@ -448,6 +451,7 @@ const TOOL_NAMES: [&str; 14] = [
     "search_status",
     "search_cancel",
     "request_state",
+    "subtitle_validate",
 ];
 
 fn tools() -> Value {
@@ -700,6 +704,7 @@ fn tools() -> Value {
         json!({"name":"search_cancel","description":"Cancel only this search job, retaining completed-source results. Cancelling is explicit; it does not select a release or cancel any download.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"],"additionalProperties":false}}),
     ]);
     result.as_array_mut().unwrap().push(json!({"name":"request_state","description":"Save/resume agent-authored work identity, criteria, chosen torrent/provider/local file and execution job IDs across MCP restarts. Never searches, selects or executes. create/read/update/list/archive; updates require expected_revision. Optional local artifact paths are hash-stamped; reads flag changed/missing files and evidence from another selection. Stage completed is an agent assertion, not execution or synchronization proof. No keys, signed URLs or raw reports. Archive keeps artifacts and immutable revision history.","inputSchema":crate::request_state::schema(search,analysis),"annotations":{"destructiveHint":false,"openWorldHint":false}}));
+    result.as_array_mut().unwrap().push(json!({"name":"subtitle_validate","description":"Inspect one selected local SRT, VTT, ASS or SSA for cue count, timing span, malformed or overlapping cues, estimated reading speed and possible encoding issues. Optional media_duration_seconds enables early-end and overrun hints. Findings help review suitability. This does not establish synchronization, completeness, semantic translation quality or language, and never modifies the file.","inputSchema":crate::subtitle_diagnostics::schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}}));
     result.as_array_mut().unwrap().extend(crate::execution::tools());
     result
 }
