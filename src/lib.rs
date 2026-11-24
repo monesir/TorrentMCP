@@ -19,3 +19,4 @@ pub mod setup;
 mod subtitle_preparation;
 pub mod torrent;
 mod torrentio;
+mod progressive_search;

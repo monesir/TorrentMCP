@@ -42,7 +42,9 @@ def main():
         client=module.Mcp(bundle,path,environment)
         services.append(client)
         client.request('initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'project-overhead-audit','version':'1'}})
-        tools=client.request('tools/list',{})['tools'];assert len(tools)==26
+        tools=client.request('tools/list',{})['tools']
+        names={tool['name'] for tool in tools}
+        assert len(names)==len(tools) and {'search','execution_status','subtitle_shift','subtitle_sync','compare_subtitles'}<=names
         return client,tools
     try:
         for repeat in range(args.boot_repeats):

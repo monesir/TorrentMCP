@@ -194,7 +194,7 @@ impl Default for AgentLimits {
 }
 
 impl AgentLimits {
-    fn search_limits(&self) -> SearchLimits {
+    pub(crate) fn search_limits(&self) -> SearchLimits {
         SearchLimits {
             source_timeout: Duration::from_secs(self.timeout_seconds),
             parallel_sources: self.parallel_sources,

@@ -46,10 +46,26 @@ impl SearchEngine {
         request: SearchRequest,
         cancellation: CancellationToken,
     ) -> Result<SearchReport, SearchError> {
+        self.search_with_progress(request, cancellation, |_| {}).await
+    }
+
+    pub(crate) fn selected_source_ids(&self, request: &SearchRequest) -> Result<Vec<String>, SearchError> {
         request.validate()?;
-        for id in &request.sources {
-            self.find_source(id)?;
-        }
+        for id in &request.sources { self.find_source(id)?; }
+        let ids: Vec<_> = self.sources.iter().filter(|source| {
+            let descriptor = source.descriptor();
+            if request.sources.is_empty() { descriptor.selected_by_default(&request.category) }
+            else { request.sources.contains(&descriptor.id) }
+        }).map(|source| source.descriptor().id.clone()).collect();
+        if ids.is_empty() { return Err(SearchError::InvalidRequest(format!("No default source covers category '{}'; name sources explicitly", request.category))); }
+        Ok(ids)
+    }
+
+    pub(crate) async fn search_with_progress(
+        &self, request: SearchRequest, cancellation: CancellationToken,
+        mut progress: impl FnMut(&SourceOutcome) + Send,
+    ) -> Result<SearchReport, SearchError> {
+        self.selected_source_ids(&request)?;
         let semaphore = Arc::new(Semaphore::new(self.limits.parallel_sources));
         let mut tasks = JoinSet::new();
         let mut task_sources = HashMap::new();
@@ -83,7 +99,11 @@ impl SearchEngine {
                     _ = cancellation.cancelled() => return empty_outcome(&id, SourceStatus::Cancelled, None),
                     permit = semaphore.acquire_owned() => permit.expect("Semaphore is owned by the search"),
                 };
-                let mut outcome = source.search(&request, &limits, cancellation).await;
+                let mut outcome = tokio::select! {
+                    biased;
+                    result = source.search(&request, &limits, cancellation.clone()) => result,
+                    _ = cancellation.cancelled() => empty_outcome(&id, SourceStatus::Cancelled, None),
+                };
                 outcome.report.queried_category = fallback;
                 // Results gathered before a failure are kept and reported as such.
                 if matches!(outcome.report.status, SourceStatus::Failed | SourceStatus::TimedOut)
@@ -105,41 +125,17 @@ impl SearchEngine {
         let mut outcomes = Vec::new();
         while let Some(joined) = tasks.join_next().await {
             match joined {
-                Ok(outcome) => outcomes.push(outcome),
+                Ok(outcome) => { progress(&outcome); outcomes.push(outcome); },
                 Err(error) => {
                     let id = &task_sources[&error.id()];
-                    outcomes.push(empty_outcome(
-                        id,
-                        SourceStatus::Failed,
-                        Some(format!("Source task failed: {error}")),
-                    ));
+                    let outcome = empty_outcome(id, SourceStatus::Failed,
+                        Some(format!("Source task failed: {error}")));
+                    progress(&outcome);
+                    outcomes.push(outcome);
                 }
             }
         }
-        outcomes.sort_by(|a, b| a.report.source_id.cmp(&b.report.source_id));
-        let mut reports = Vec::new();
-        let mut collected = Vec::new();
-        for outcome in outcomes {
-            let mut report = outcome.report;
-            if report.status != SourceStatus::Completed {
-                report.failure_kind = report
-                    .error
-                    .as_deref()
-                    .map(|error| crate::search::failure_kind(error).to_owned());
-            }
-            reports.push(report);
-            collected.extend(outcome.results);
-        }
-        Ok(SearchReport {
-            schema_version: 1,
-            query: request.query,
-            category: request.category,
-            partial: reports
-                .iter()
-                .any(|report| report.status != SourceStatus::Completed),
-            sources: reports,
-            results: merge_results(collected),
-        })
+        Ok(report_from_outcomes(request, outcomes))
     }
 
     pub async fn resolve(
@@ -159,6 +155,33 @@ impl SearchEngine {
             .find(|source| source.descriptor().id == id)
             .ok_or_else(|| SearchError::InvalidRequest(format!("Unknown source: {id}")))
     }
+}
+
+pub(crate) fn report_from_outcomes(request: SearchRequest, mut outcomes: Vec<SourceOutcome>) -> SearchReport {
+        outcomes.sort_by(|a, b| a.report.source_id.cmp(&b.report.source_id));
+        let mut reports = Vec::new();
+        let mut collected = Vec::new();
+        for outcome in outcomes {
+            let mut report = outcome.report;
+            if report.status != SourceStatus::Completed {
+                report.failure_kind = report
+                    .error
+                    .as_deref()
+                    .map(|error| crate::search::failure_kind(error).to_owned());
+            }
+            reports.push(report);
+            collected.extend(outcome.results);
+        }
+        SearchReport {
+            schema_version: 1,
+            query: request.query,
+            category: request.category,
+            partial: reports
+                .iter()
+                .any(|report| report.status != SourceStatus::Completed),
+            sources: reports,
+            results: merge_results(collected),
+        }
 }
 
 pub fn empty_outcome(id: &str, status: SourceStatus, error: Option<String>) -> SourceOutcome {

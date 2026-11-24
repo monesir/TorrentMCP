@@ -231,6 +231,9 @@ async fn initializes_lists_tools_and_answers_protocol_errors() {
             "subtitle_tracks",
             "subtitle_extract",
             "prepare_subtitles",
+            "search_start",
+            "search_status",
+            "search_cancel",
             "provider_files",
             "storage",
             "subtitle_deduplicate",
@@ -508,8 +511,30 @@ fn the_binary_speaks_mcp_on_stdio() {
                    "clientInfo": {"name": "t", "version": "1"}}}));
     assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
     let listed = exchange(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 26);
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 29);
     drop(input);
     let status = server.wait().unwrap();
     assert!(status.success(), "closing stdin stops the server cleanly");
+}
+
+#[tokio::test]
+async fn progressive_search_routes_through_mcp_without_replacing_blocking_search() {
+    let mut client = Client::start();
+    let (failed, start) = client.call(1, "search_start", json!({"search":{"query":"Shogun","sources":["fixture"]},"analysis":{"target":{"title":"Shogun"}},"max_results":2})).await;
+    assert!(!failed, "{start}");
+    assert!(start["job_id"].is_string());
+    let mut value = start.clone();
+    for id in 2..100 {
+        let (failed, snapshot) = client.call(id,"search_status",json!({"job_id":start["job_id"]})).await;
+        assert!(!failed, "{snapshot}");
+        value = snapshot;
+        if value["done"] == true { break; }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(value["state"],"completed");
+    assert_eq!(value["result"]["results"].as_array().unwrap().len(),2);
+    assert_eq!(value["result"]["summary"]["total"],31);
+    let (failed, _) = client.call(101,"search_status",json!({"job_id":"absent"})).await;
+    assert!(failed);
+    client.close().await;
 }

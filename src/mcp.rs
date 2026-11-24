@@ -122,6 +122,7 @@ struct Shared {
     /// In-flight tool calls by JSON-RPC id, for `notifications/cancelled`.
     calls: Mutex<HashMap<String, CancellationToken>>,
     shutdown: CancellationToken,
+    searches: crate::progressive_search::Searches,
     replies: mpsc::UnboundedSender<Value>,
 }
 
@@ -150,6 +151,7 @@ where
         runtime: config.runtime,
         calls: Mutex::new(HashMap::new()),
         shutdown: CancellationToken::new(),
+        searches: Default::default(),
         replies,
     });
     let reaper = {
@@ -212,6 +214,7 @@ where
     if drained.is_err() {
         tasks.abort_all();
     }
+    shared.searches.shutdown().await;
     reaper.abort();
     let stopped = shared.pool.shutdown().await;
     drop(shared);
@@ -306,6 +309,14 @@ impl Shared {
     }
 
     async fn call(&self, tool: &str, arguments: Value, cancel: CancellationToken) -> Value {
+        if matches!(tool, "search_start" | "search_status" | "search_cancel") {
+            let value = match tool {
+                "search_start" => self.searches.start(arguments, self.sources.clone(), &self.shutdown),
+                "search_status" => self.searches.status(arguments, false),
+                _ => self.searches.status(arguments, true),
+            };
+            return native_result(value);
+        }
         if tool == "prepare_subtitles" {
             let value = crate::subtitle_preparation::prepare(
                 arguments,
@@ -414,7 +425,12 @@ fn tool_error(message: &str) -> Value {
     json!({"content": [{"type": "text", "text": message}], "isError": true})
 }
 
-const TOOL_NAMES: [&str; 10] = [
+fn native_result(value: Value) -> Value {
+    let failed = value["state"] == "failed";
+    json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
+}
+
+const TOOL_NAMES: [&str; 13] = [
     "find",
     "search",
     "torrent_files",
@@ -425,6 +441,9 @@ const TOOL_NAMES: [&str; 10] = [
     "subtitle_tracks",
     "subtitle_extract",
     "prepare_subtitles",
+    "search_start",
+    "search_status",
+    "search_cancel",
 ];
 
 fn tools() -> Value {
@@ -671,10 +690,12 @@ fn tools() -> Value {
     result.as_array_mut().unwrap()
         .push(json!({"name":"prepare_subtitles","description":"Optional shortcut after YOU choose the release, embedded full-dialogue stream and 1..8 external subtitle records. Downloads selected candidates, optionally repairs diagnosed encoding only with repair_encoding=true, then compares all ready files against one bounded cached native reference. Keeps candidate IDs and per-stage failures/ZIP selections. Never searches, selects a winner, shifts timing, downloads the video or plays it. Existing independent tools remain available.","inputSchema":crate::subtitle_preparation::schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true},"outputSchema":{"type":"object","properties":{"state":{"type":"string"}},"required":["state"],"additionalProperties":true}}));
     result.as_array_mut().unwrap().insert(8, json!({"name":"subtitle_extract","description":"Extract ONE explicitly selected embedded ASS/SSA/SubRip track from a Matroska file into a NEW local file. Supply source directly, global stream_index from subtitle_tracks, matching output extension, and optional time/read budgets. Reads all indexed subtitle blocks and reports index coverage separately: complete_track_verified remains false because Cues and packet-count tags cannot prove completeness. Missing/inconsistent indexes or unsupported codecs fail explicitly with no partial output. Preserves ASS styling/text and container timestamps; no full-video scan, OCR, translation, font extraction or synchronization.","inputSchema":crate::media::subtitles::extract_schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true}}));
-    result
-        .as_array_mut()
-        .unwrap()
-        .extend(crate::execution::tools());
+    result.as_array_mut().unwrap().extend([
+        json!({"name":"search_start","description":"Start an agent-controlled progressive search. Returns job_id immediately; search_status returns completed-source results before slow sources finish. Same name-claim analysis and strict filters as search, before max_results. No automatic release choice, inspection or download. Jobs live in this MCP process; finished jobs expire after 300s. At most 4 active. Client disconnect cancels all jobs.","inputSchema":{"type":"object","properties":{"search":search,"analysis":analysis,"limits":search_limits,"max_results":{"type":"integer","minimum":1,"maximum":200,"default":20}},"required":["search","analysis"],"additionalProperties":false}}),
+        json!({"name":"search_status","description":"Read a progressive search snapshot. pending_sources and partial disclose incomplete coverage. Results/ranks can change as more sources finish. Agent chooses whether to wait or cancel. Unknown/expired IDs never repeat a search.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}),
+        json!({"name":"search_cancel","description":"Cancel only this search job, retaining completed-source results. Cancelling is explicit; it does not select a release or cancel any download.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"],"additionalProperties":false}}),
+    ]);
+    result.as_array_mut().unwrap().extend(crate::execution::tools());
     result
 }
 
@@ -711,7 +732,7 @@ fn compact_response(tool: &str, response: &mut Value, max_results: usize, max_fi
     tidy(response);
 }
 
-fn compact_search(report: &Value, max_results: usize) -> Value {
+pub(crate) fn compact_search(report: &Value, max_results: usize) -> Value {
     let results = report["results"].as_array().map_or(&[][..], Vec::as_slice);
     let shown: Vec<Value> = results
         .iter()

@@ -9,6 +9,7 @@ use crate::{
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
+#[derive(Clone)]
 pub struct SourceOutcome {
     pub report: SourceReport,
     pub results: Vec<SearchResult>,

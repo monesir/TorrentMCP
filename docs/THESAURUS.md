@@ -7,6 +7,9 @@ skill: ubiquitous-language
 
 ## Index
 
+- **بحث تدريجي** `progressive search` kind:query — يعرض المصادر المكتملة قبل انتهاء جميع المصادر؛ الإيجنت يختار الانتظار أو الإلغاء.
+- **معرف مهمة البحث** `job_id` kind:value — صالح داخل عملية MCP الحالية؛ ليس معرف اختيار إصدار.
+
 - **منفّذ العمليات** `execution` kind:service
 - **طلب تنفيذ** `execution request` kind:command
 - **إقرار التسليم** `submitted` kind:state
