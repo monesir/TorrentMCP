@@ -32,10 +32,32 @@ pub struct ReadState {
     pub failure: Mutex<Option<String>>,
 }
 
+impl ReadState {
+    fn reserve(&self, count: u64, budget: u64) -> bool {
+        if self
+            .bytes_read
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(count).filter(|next| *next <= budget)
+            })
+            .is_err()
+        {
+            self.failure
+                .lock()
+                .unwrap()
+                .get_or_insert("read_budget_exceeded".into());
+            return false;
+        }
+        self.requests.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+}
+
 pub struct ReadGateway {
     pub url: String,
     pub size: u64,
     pub state: Arc<ReadState>,
+    local_reader: Option<Arc<Mutex<std::fs::File>>>,
+    budget: u64,
     shutdown: CancellationToken,
     task: Option<JoinHandle<()>>,
 }
@@ -87,6 +109,10 @@ impl ReadGateway {
                 )
             }
         };
+        let local_reader = match &source {
+            ByteSource::File(path) => Some(Arc::new(Mutex::new(std::fs::File::open(path)?))),
+            ByteSource::Http { .. } => None,
+        };
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}/media", listener.local_addr()?);
         let state = Arc::new(ReadState::default());
@@ -117,8 +143,56 @@ impl ReadGateway {
             url,
             size,
             state,
+            local_reader,
+            budget,
             shutdown,
             task: Some(task),
+        })
+    }
+
+    /// Native EBML readers can seek a local file without hundreds of loopback
+    /// HTTP connections. Remote inputs still use the strict range gateway.
+    /// Charge exactly the same shared budget before any I/O, including failures.
+    pub(crate) async fn local_range(
+        &self,
+        start: u64,
+        length: usize,
+    ) -> Option<Result<Vec<u8>, SearchError>> {
+        let file = self.local_reader.as_ref()?.clone();
+        if length == 0 {
+            return Some(Ok(Vec::new()));
+        }
+        if length as u64 > READ_CHUNK
+            || start
+                .checked_add(length as u64)
+                .is_none_or(|end| end > self.size)
+        {
+            return Some(Err(SearchError::Runtime("reference_read_failed".into())));
+        }
+        if !self.state.reserve(length as u64, self.budget) {
+            return Some(Err(SearchError::Runtime("read_budget_exceeded".into())));
+        }
+        let result = tokio::task::spawn_blocking(move || {
+            use std::io::{Read, Seek};
+            let mut file = file
+                .lock()
+                .map_err(|_| io::Error::other("Local reader unavailable"))?;
+            file.seek(io::SeekFrom::Start(start))?;
+            let mut bytes = vec![0; length];
+            file.read_exact(&mut bytes)?;
+            Ok::<_, io::Error>(bytes)
+        })
+        .await;
+        Some(match result {
+            Ok(Ok(bytes)) => Ok(bytes),
+            _ => {
+                self.state
+                    .failure
+                    .lock()
+                    .unwrap()
+                    .get_or_insert("source_read_failed".into());
+                Err(SearchError::Runtime("reference_read_failed".into()))
+            }
         })
     }
 
@@ -207,9 +281,10 @@ async fn serve(
         .min(size - 1)
         .min(start.saturating_add(READ_CHUNK.min(remaining)) - 1);
     let count = end - start + 1;
-    state.requests.fetch_add(1, Ordering::Relaxed);
     // Reserve the full range before I/O: even a failed read consumes budget.
-    state.bytes_read.fetch_add(count, Ordering::Relaxed);
+    if !state.reserve(count, budget) {
+        return reply(socket, 503, "Read Budget Exceeded").await;
+    }
     let begun = std::time::Instant::now();
     let read = read_range(source, start, end, size).await;
     if std::env::var_os("TORRENT_SEARCH_TRACE_READS").is_some() {
@@ -345,10 +420,90 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn native_local_reads_share_exact_budget_with_http_and_stop_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("local.bin");
+        std::fs::write(&path, b"0123456789abcdef").unwrap();
+        let gateway = ReadGateway::start(&MediaInput::LocalFile { path }, 8)
+            .await
+            .unwrap();
+        let address = gateway
+            .url
+            .strip_prefix("http://")
+            .unwrap()
+            .strip_suffix("/media")
+            .unwrap()
+            .to_owned();
+        assert_eq!(gateway.local_range(2, 4).await.unwrap().unwrap(), b"2345");
+        let response = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(&gateway.url)
+            .header("Range", "bytes=8-11")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 206);
+        assert_eq!(&response.bytes().await.unwrap()[..], b"89ab");
+        assert_eq!(gateway.state.bytes_read.load(Ordering::Relaxed), 8);
+        assert_eq!(gateway.state.requests.load(Ordering::Relaxed), 2);
+        assert!(gateway.local_range(0, 1).await.unwrap().is_err());
+        assert_eq!(gateway.state.bytes_read.load(Ordering::Relaxed), 8);
+        assert_eq!(
+            gateway.state.failure.lock().unwrap().as_deref(),
+            Some("read_budget_exceeded")
+        );
+        gateway.stop().await;
+        assert!(TcpStream::connect(address).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn failed_local_read_consumes_budget_and_http_sources_cannot_take_local_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("truncated.bin");
+        std::fs::write(&path, b"01234567").unwrap();
+        let gateway = ReadGateway::start(&MediaInput::LocalFile { path: path.clone() }, 8)
+            .await
+            .unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_len(2)
+            .unwrap();
+        assert!(gateway.local_range(0, 8).await.unwrap().is_err());
+        assert_eq!(gateway.state.bytes_read.load(Ordering::Relaxed), 8);
+        assert_eq!(
+            gateway.state.failure.lock().unwrap().as_deref(),
+            Some("source_read_failed")
+        );
+        gateway.stop().await;
+        let remote = ReadGateway::start(
+            &MediaInput::DownloadService {
+                url: "http://127.0.0.1:1/not-opened".into(),
+                size_bytes: 8,
+            },
+            8,
+        )
+        .await
+        .unwrap();
+        assert!(remote.local_range(0, 1).await.is_none());
+        assert_eq!(remote.state.bytes_read.load(Ordering::Relaxed), 0);
+        remote.stop().await;
+    }
+
+    #[tokio::test]
     async fn size_discovery_requires_a_single_exact_uncompressed_range() {
         for (status, content_range, encoding, body, expected) in [
             ("206 Partial Content", "bytes 0-0/100", "", "x", Some(100)),
-            ("206 Partial Content", "bytes 0-0/100", "Content-Encoding: identity\r\n", "x", Some(100)),
+            (
+                "206 Partial Content",
+                "bytes 0-0/100",
+                "Content-Encoding: identity\r\n",
+                "x",
+                Some(100),
+            ),
             ("200 OK", "bytes 0-0/100", "", "x", None),
             ("206 Partial Content", "bytes 1-1/100", "", "x", None),
             ("206 Partial Content", "bytes 0-0/0", "", "x", None),
@@ -394,7 +549,11 @@ mod tests {
             ("Content-Encoding: gzip\r\n", 4, false),
             ("Content-Encoding: br\r\n", 4, false),
             ("Content-Encoding: identity, gzip\r\n", 4, false),
-            ("Content-Encoding: identity\r\nContent-Encoding: gzip\r\n", 4, false),
+            (
+                "Content-Encoding: identity\r\nContent-Encoding: gzip\r\n",
+                4,
+                false,
+            ),
             ("Content-Encoding: identity\r\n", 3, false),
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -408,10 +567,18 @@ mod tests {
                 socket.write_all(format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-5/100\r\nContent-Length: {length}\r\n{encoding}Connection: close\r\n\r\nabcd").as_bytes()).await.unwrap();
             });
             let source = ByteSource::Http {
-                client: reqwest::Client::builder().no_proxy().no_gzip().build().unwrap(),
+                client: reqwest::Client::builder()
+                    .no_proxy()
+                    .no_gzip()
+                    .build()
+                    .unwrap(),
                 url: format!("http://{address}/media"),
             };
-            assert_eq!(read_range(&source, 2, 5, 100).await.is_ok(), expected, "{encoding}");
+            assert_eq!(
+                read_range(&source, 2, 5, 100).await.is_ok(),
+                expected,
+                "{encoding}"
+            );
             task.await.unwrap();
         }
     }

@@ -150,6 +150,10 @@ impl Reader<'_> {
         while data.len() < wanted {
             let start = offset + data.len() as u64;
             let length = (wanted - data.len()).min(256 * 1024);
+            if let Some(bytes) = self.gateway.local_range(start, length).await {
+                data.extend_from_slice(&bytes?);
+                continue;
+            }
             let response = self
                 .client
                 .get(&self.gateway.url)
