@@ -31,3 +31,44 @@ one second), rather than creating a tight loop of agent calls.
 
 See the MCP tool schemas for exact inputs. No provider account or Python process
 is needed by the progressive search coordinator itself.
+
+## Durable request state
+
+`request_state` stores agent-authored progress under
+`TORRENTX_CONFIG_DIR/torrentx-requests` (default `.gemini/config` in the user home).
+No search, download, provider resolution, playback or subtitle adjustment occurs.
+
+- `create`: `request` containing `search`, `analysis`, `agent_stage`, optional
+  `selected` and `execution_job_ids`. Returns a new `request_id`, revision 1.
+- `read`: `request_id`, including after a server restart.
+- `update`: `request_id`, `expected_revision`, full replacement `request`, and
+  optional `attach_artifacts`. Omitted attachments retain their original stamps.
+- `list`: optional `limit` (1–100), `after_id` and `include_archived`.
+- `archive`: `request_id` and `expected_revision`; preserves media, artifacts and
+  all revisions. Archived records are read-only.
+
+The chosen identity is either `torrent` (`info_hash_v1`, optional exact `file_id`),
+`provider` (`service`, `transfer_id`, `file_id`), or `local` (`path`). Provider URLs
+must be resolved afresh; credentials and signed URLs have no input field.
+Do not put secrets in title/query fields. Execution IDs are references only;
+read their current `execution_status` before claiming completion.
+
+`attach_artifacts` accepts `{role,path}` records for local files up to 16 MiB.
+Roles are `search`, `inspection`, `subtitle`, `reference_subtitle`, `sync_result`
+and `other`. Only paths, byte counts, SHA256 and the chosen identity digest are
+saved, not file contents. Reads flag `changed`, `missing_or_unreadable`, or
+`stale_selection`; `unchanged` proves file identity, not translation or timing.
+Changing selection does not silently rebind old evidence to the new release.
+Attach freshly verified evidence explicitly after a change. The tool does not
+infer a relationship between an artifact and a release from a filename.
+
+A nonblocking OS file lock prevents concurrent writes; contention returns busy.
+Updates also check revision and fail on conflict. Every write creates a flushed,
+immutable revision and atomically renames it into place; a corrupt latest revision
+is reported rather than reset or replaced. Limits: 512 records, 1000 revisions
+per record, 32 artifacts/job IDs, 1 MiB per record. Interrupted `.pending` files
+are never treated as committed revisions. Saving a stage such as `completed` is
+an agent assertion, not fresh execution evidence. After a timeout/disconnect,
+read the latest revision before retrying a write; do not blindly recreate work.
+
+These native operations use `std::fs::File` locking (Rust 1.89+ to build).

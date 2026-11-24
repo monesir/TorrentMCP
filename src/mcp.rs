@@ -309,6 +309,9 @@ impl Shared {
     }
 
     async fn call(&self, tool: &str, arguments: Value, cancel: CancellationToken) -> Value {
+        if tool == "request_state" {
+            return native_result(crate::request_state::call(arguments, cancel).await);
+        }
         if matches!(tool, "search_start" | "search_status" | "search_cancel") {
             let value = match tool {
                 "search_start" => self.searches.start(arguments, self.sources.clone(), &self.shutdown),
@@ -430,7 +433,7 @@ fn native_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
 }
 
-const TOOL_NAMES: [&str; 13] = [
+const TOOL_NAMES: [&str; 14] = [
     "find",
     "search",
     "torrent_files",
@@ -444,6 +447,7 @@ const TOOL_NAMES: [&str; 13] = [
     "search_start",
     "search_status",
     "search_cancel",
+    "request_state",
 ];
 
 fn tools() -> Value {
@@ -695,6 +699,7 @@ fn tools() -> Value {
         json!({"name":"search_status","description":"Read a progressive search snapshot. pending_sources and partial disclose incomplete coverage. Results/ranks can change as more sources finish. Agent chooses whether to wait or cancel. Unknown/expired IDs never repeat a search.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}),
         json!({"name":"search_cancel","description":"Cancel only this search job, retaining completed-source results. Cancelling is explicit; it does not select a release or cancel any download.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"],"additionalProperties":false}}),
     ]);
+    result.as_array_mut().unwrap().push(json!({"name":"request_state","description":"Save/resume agent-authored work identity, criteria, chosen torrent/provider/local file and execution job IDs across MCP restarts. Never searches, selects or executes. create/read/update/list/archive; updates require expected_revision. Optional local artifact paths are hash-stamped; reads flag changed/missing files and evidence from another selection. Stage completed is an agent assertion, not execution or synchronization proof. No keys, signed URLs or raw reports. Archive keeps artifacts and immutable revision history.","inputSchema":crate::request_state::schema(search,analysis),"annotations":{"destructiveHint":false,"openWorldHint":false}}));
     result.as_array_mut().unwrap().extend(crate::execution::tools());
     result
 }
