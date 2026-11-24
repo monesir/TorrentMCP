@@ -192,7 +192,8 @@ impl Limits {
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
-    match execute(cli).await {
+    // Avoid retaining every CLI mode's async state on Windows's main stack.
+    match Box::pin(execute(cli)).await {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("Error: {error}");

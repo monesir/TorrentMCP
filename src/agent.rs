@@ -611,8 +611,10 @@ pub async fn execute_with_pool(
     pool: Option<&TorrentPool>,
 ) -> AgentResponse {
     let started = std::time::Instant::now();
+    // Request dispatch contains all inspection branches. Keep its retained
+    // state on the heap rather than embedding it through every caller frame.
     let mut response =
-        execute_request(request, sources, cancellation, ffprobe, runtime, pool).await;
+        Box::pin(execute_request(request, sources, cancellation, ffprobe, runtime, pool)).await;
     response.elapsed_ms = started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
     response
 }
