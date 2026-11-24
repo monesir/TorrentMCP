@@ -19,7 +19,7 @@ results remain name claims. Strict `analysis.filters` run before the display
 cap, using the same merge/analysis implementation as blocking `search`.
 
 Jobs live only in the current MCP process. There are at most four active jobs,
-eight retained finished jobs, a 16 MiB result retention limit per job, and a
+eight retained jobs in total, a 16 MiB result retention limit per job, and a
 300-second completion TTL. Resource-limit failure discloses incomplete results.
 Disconnect cancels and drains all jobs. Expired/restarted IDs return an error;
 they never silently repeat network work. Poll at useful intervals (for example
