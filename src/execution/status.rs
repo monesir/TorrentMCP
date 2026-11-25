@@ -1,5 +1,5 @@
 //! Read durable local job results without starting an interpreter.
-//! Provider-preparation states retain their existing live-provider refresh path.
+//! Provider-preparation states refresh through the read-only native manifest path.
 use serde_json::{Map, Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -63,11 +63,27 @@ async fn read_in(directory: &Path, arguments: &Map<String, Value>) -> Option<Val
     if matches!(
         state,
         "waiting_provider" | "needs_selection" | "provider_ready" | "cache_miss"
-    ) && result
+    ) && let Some(transfer_id) = result
         .get("transfer_id")
-        .is_some_and(|value| !value.is_null())
+        .filter(|value| !value.is_null() && value.as_str() != Some(""))
     {
-        return None;
+        let service = result
+            .get("service")
+            .map_or(Some("realdebrid"), Value::as_str);
+        let mut refreshed = match (service, transfer_id.as_str()) {
+            (Some(service), Some(transfer_id)) => {
+                super::provider_files::refresh(directory, service, transfer_id).await
+            }
+            _ => {
+                json!({"state":"failed","error":{"code":"ValueError","message":"Invalid provider identity in stored job"}})
+            }
+        };
+        if refreshed["error"].is_null() {
+            refreshed["job_id"] = json!(id);
+        }
+        refreshed["schema_version"] = json!(1);
+        refreshed["operation"] = json!("status");
+        return Some(refreshed);
     }
     // Every read reopens the atomic result file: a watcher can replace a
     // scheduled/running receipt with completion while this MCP stays alive.
@@ -120,7 +136,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cloud_preparation_delegates_to_existing_refresh_without_returning_stale_data() {
+    async fn cloud_preparation_refreshes_natively_without_returning_stale_data() {
         let dir = tempfile::tempdir().unwrap();
         for state in [
             "waiting_provider",
@@ -132,11 +148,35 @@ mod tests {
                 dir.path(),
                 json!({"state":state,"transfer_id":"owned","service":"torbox"}),
             );
-            assert!(
-                read_in(dir.path(), &arguments(&"a".repeat(32)))
-                    .await
-                    .is_none()
+            let result = read_in(dir.path(), &arguments(&"a".repeat(32)))
+                .await
+                .unwrap();
+            assert_eq!(result["state"], "failed");
+            assert_eq!(result["operation"], "status");
+            assert_eq!(result["error"]["code"], "ProviderError");
+            assert_eq!(
+                result["error"]["message"],
+                "Provider API key is not configured"
             );
+            assert!(result.get("job_id").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_provider_identity_cannot_return_stale_readiness_or_pick_another_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "a".repeat(32);
+        for (transfer, service) in [
+            (json!(true), json!("torbox")),
+            (json!("owned"), Value::Null),
+        ] {
+            store(
+                dir.path(),
+                json!({"state":"provider_ready","transfer_id":transfer,"service":service}),
+            );
+            let result = read_in(dir.path(), &arguments(&id)).await.unwrap();
+            assert_eq!(result["state"], "failed");
+            assert_eq!(result["error"]["code"], "ValueError");
         }
     }
 

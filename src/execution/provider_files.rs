@@ -7,7 +7,7 @@ use reqwest::{
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
 };
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, sync::OnceLock, time::Duration};
+use std::{collections::HashSet, path::Path, sync::OnceLock, time::Duration};
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
@@ -77,6 +77,48 @@ pub(super) async fn resolve(args: Value, cancel: CancellationToken) -> Value {
     process(args, true, cancel).await
 }
 
+pub(super) async fn refresh(directory: &Path, service: &str, transfer_id: &str) -> Value {
+    let args = json!({"service":service,"transfer_id":transfer_id});
+    let mut request = match Request::parse(&args, false) {
+        Ok(request) => request,
+        Err(message) => return provider_error("ValueError", message),
+    };
+    request.refresh = true;
+    let result =
+        tokio::time::timeout(Duration::from_secs(45), query(&request, Some(directory))).await;
+    match result {
+        Ok(Ok(mut value)) => {
+            if let Some(receipt) = value.as_object_mut() {
+                // Status historically returned a transfer state, without
+                // the read-only catalog flags from provider_files.
+                receipt.remove("links_generated");
+                receipt.remove("cloud_download_started");
+            }
+            value
+        }
+        Ok(Err(message)) => provider_error(provider_error_code(message), message),
+        Err(_) => provider_error("executor_timeout", "Provider status refresh timed out"),
+    }
+}
+
+fn provider_error(code: &str, message: &str) -> Value {
+    json!({"state":"failed","error":{"code":code,"message":message}})
+}
+
+fn provider_error_code(message: &str) -> &'static str {
+    if matches!(message, RD_REJECTED | RD_FAILED) {
+        "ExecutionError"
+    } else {
+        "ProviderError"
+    }
+}
+
+async fn query(request: &Request<'_>, directory: Option<&Path>) -> ProviderResult<Value> {
+    let key = read_key(request.service, directory).await?;
+    let transport = Transport::new(request.service, request.service.base(), &key)?;
+    request.run(&transport).await
+}
+
 async fn process(args: Value, resolve: bool, cancel: CancellationToken) -> Value {
     let render = |value: Result<Value, (&str, &str)>| {
         let mut value = match value {
@@ -95,17 +137,12 @@ async fn process(args: Value, resolve: bool, cancel: CancellationToken) -> Value
         Ok(request) => request,
         Err(message) => return render(Err(("ValueError", message))),
     };
-    let work = async {
-        let key = read_key(request.service).await?;
-        let transport = Transport::new(request.service, request.service.base(), &key)?;
-        request.run(&transport).await
-    };
     tokio::select! {
         biased;
         _ = cancel.cancelled() => json!({"schema_version":1,"state":"cancelled"}),
-        result = tokio::time::timeout(Duration::from_secs(45),work) => match result {
+        result = tokio::time::timeout(Duration::from_secs(45),query(&request,None)) => match result {
             Ok(Ok(value)) => render(Ok(value)),
-            Ok(Err(message)) => render(Err((if matches!(message, RD_REJECTED | RD_FAILED) {"ExecutionError"} else {"ProviderError"},message))),
+            Ok(Err(message)) => render(Err((provider_error_code(message),message))),
             Err(_) => json!({"schema_version":1,"state":"executor_timeout","side_effects_unknown":false}),
         },
     }
@@ -220,13 +257,16 @@ const RD_REJECTED: &str =
     "The provider rejected the request; check its credentials and availability";
 const RD_FAILED: &str = "The cloud transfer failed";
 
-async fn read_key(service: Service) -> ProviderResult<String> {
+async fn read_key(service: Service, directory: Option<&Path>) -> ProviderResult<String> {
     let invalid = if service == Service::RealDebrid {
         RD_REJECTED
     } else {
         "Provider API key is not configured"
     };
-    let config = status::config_directory().ok_or(invalid)?;
+    let config = directory
+        .map(Path::to_path_buf)
+        .or_else(status::config_directory)
+        .ok_or(invalid)?;
     let value = match read_config(config.join("debrid.json")).await {
         Ok(value) => value,
         Err(error)
@@ -268,6 +308,7 @@ struct Request<'a> {
     transfer_id: Option<&'a str>,
     info_hash_v1: Option<&'a str>,
     file_id: Option<&'a str>,
+    refresh: bool,
 }
 
 impl<'a> Request<'a> {
@@ -325,6 +366,7 @@ impl<'a> Request<'a> {
             transfer_id,
             info_hash_v1,
             file_id,
+            refresh: false,
         })
     }
 
@@ -446,7 +488,8 @@ impl<'a> Request<'a> {
             return Err(RD_FAILED);
         }
         let ready = state == "downloaded";
-        let files = manifest(&info, "files")?
+        let raw_files = manifest(&info, "files")?;
+        let mut files = raw_files
             .iter()
             .map(|file| {
                 public_file(
@@ -458,6 +501,12 @@ impl<'a> Request<'a> {
             })
             .collect::<ProviderResult<Vec<_>>>()?;
         unique_ids(&files)?;
+        if self.refresh {
+            // Real-Debrid's status contract exposes the original JSON ID type.
+            for (file, raw) in files.iter_mut().zip(raw_files) {
+                file["id"] = raw["id"].clone();
+            }
+        }
         let public = || {
             public_receipt(
                 self.service,
@@ -970,5 +1019,25 @@ mod tests {
                 .iter()
                 .all(|trace| trace.starts_with("GET /seedbox/list?ids=mine "))
         );
+    }
+
+    #[tokio::test]
+    async fn real_debrid_refresh_keeps_original_id_types_and_public_shape() {
+        let fixture = json!({"id":"owned","status":"downloaded",
+            "files":[{"id":3,"path":"/one.mkv","bytes":182,"selected":1},
+                     {"id":4,"path":"/two.mkv","bytes":247,"selected":0}],
+            "links":["https://provider.invalid/private"]});
+        let (base, server) = mock(vec![(200, fixture)]).await;
+        let args = json!({"service":"realdebrid","transfer_id":"owned"});
+        let mut request = Request::parse(&args, false).unwrap();
+        request.refresh = true;
+        let result = request
+            .run(&Transport::new(Service::RealDebrid, &base, "fixture").unwrap())
+            .await
+            .unwrap();
+        assert_eq!(result["files"][0]["id"], 3);
+        assert_eq!(result["files"][1]["selected"], false);
+        assert!(!result.to_string().contains("private"));
+        assert_eq!(server.await.unwrap().len(), 1);
     }
 }
