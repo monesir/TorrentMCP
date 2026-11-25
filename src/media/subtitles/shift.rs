@@ -9,9 +9,9 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+use super::document::{INVALID_TRANSFORM, encode, extension, ordered_cues, read, retime};
 #[cfg(test)]
-use super::document::{MAX_SUBTITLE_BYTES, decode};
-use super::document::{encode, extension, ordered_cues, read};
+use super::document::{MAX_SUBTITLE_BYTES, decode, format_time};
 const OPERATION: &str = "subtitle_shift";
 
 pub(crate) async fn execute(arguments: Value, cancel: CancellationToken) -> Value {
@@ -106,29 +106,13 @@ fn shift(request: &ShiftRequest) -> Result<Value, String> {
     let (text, encoding) = read(&request.source)?;
     let extension = extension(&request.source).expect("validated extension");
     let cues = ordered_cues(&text, extension)?;
-    let mut changes = Vec::with_capacity(cues.len() * 2);
-    for cue in &cues {
-        let shifted_start = cue.start + request.offset;
-        let shifted_end = cue.end + request.offset;
-        if shifted_start < 0.0 || shifted_end <= shifted_start {
-            return Err("Offset would produce negative timestamps; choose a matching subtitle instead of dropping cues".into());
-        }
-        for (span, value) in [
-            (&cue.start_span, shifted_start),
-            (&cue.end_span, shifted_end),
-        ] {
-            changes.push((span.clone(), format_time(value, &text[span.clone()])?));
-        }
-    }
-    changes.sort_by_key(|(range, _)| range.start);
-    let mut adjusted = String::with_capacity(text.len());
-    let mut cursor = 0;
-    for (range, replacement) in changes {
-        adjusted.push_str(&text[cursor..range.start]);
-        adjusted.push_str(&replacement);
-        cursor = range.end;
-    }
-    adjusted.push_str(&text[cursor..]);
+    let offset = request.offset;
+    let adjusted = retime(&text, &cues, |value| value + offset).map_err(|error|
+        if error == INVALID_TRANSFORM {
+            "Offset would produce negative timestamps; choose a matching subtitle instead of dropping cues".into()
+        } else {
+            error
+        })?;
     let bytes = encode(&adjusted, encoding);
     let mut output = OpenOptions::new()
         .write(true)
@@ -142,38 +126,6 @@ fn shift(request: &ShiftRequest) -> Result<Value, String> {
         "output_file":request.output.to_string_lossy(),"offset_seconds":request.offset,
         "cue_count":cues.len(),"original_preserved":true,"timing_status":"adjusted_unverified",
         "tool":"torrentx_constant_offset"}))
-}
-
-fn format_time(value: f64, template: &str) -> Result<String, String> {
-    let separator = if template.contains(',') { ',' } else { '.' };
-    let digits = template.rsplit(separator).next().map(str::len).unwrap_or(0);
-    let unit = 10_f64.powi(digits as i32);
-    if !(2..=3).contains(&digits) && digits != 4 {
-        return Err("Unsupported timestamp precision".into());
-    }
-    let ticks = (value * unit).round_ties_even();
-    if !ticks.is_finite() || ticks < 0.0 || ticks > u64::MAX as f64 {
-        return Err("Shifted timestamp is outside the supported range".into());
-    }
-    let mut ticks = ticks as u64;
-    let hours = ticks / (3600 * unit as u64);
-    ticks %= 3600 * unit as u64;
-    let minutes = ticks / (60 * unit as u64);
-    ticks %= 60 * unit as u64;
-    let seconds = ticks / unit as u64;
-    let fraction = ticks % unit as u64;
-    if template.matches(':').count() == 1 {
-        Ok(format!(
-            "{:02}:{:02}{separator}{fraction:0digits$}",
-            hours * 60 + minutes,
-            seconds
-        ))
-    } else {
-        let width = template.split(':').next().map(str::len).unwrap_or(2);
-        Ok(format!(
-            "{hours:0width$}:{minutes:02}:{seconds:02}{separator}{fraction:0digits$}"
-        ))
-    }
 }
 
 #[cfg(test)]

@@ -234,3 +234,68 @@ fn push<'a>(
     });
     Ok(())
 }
+
+pub(super) const INVALID_TRANSFORM: &str = "Invalid transformed cue times";
+
+pub(super) fn retime(
+    text: &str,
+    cues: &[TextCue<'_>],
+    transform: impl Fn(f64) -> f64,
+) -> Result<String, String> {
+    let mut changes = Vec::with_capacity(cues.len() * 2);
+    for cue in cues {
+        let start = transform(cue.start);
+        let end = transform(cue.end);
+        if !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start {
+            return Err(INVALID_TRANSFORM.into());
+        }
+        for (span, value) in [(&cue.start_span, start), (&cue.end_span, end)] {
+            changes.push((span.clone(), format_time(value, &text[span.clone()])?));
+        }
+    }
+    changes.sort_by_key(|(span, _)| span.start);
+    let mut adjusted = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for (span, replacement) in changes {
+        if span.start < cursor {
+            return Err("Overlapping subtitle timestamp fields".into());
+        }
+        adjusted.push_str(&text[cursor..span.start]);
+        adjusted.push_str(&replacement);
+        cursor = span.end;
+    }
+    adjusted.push_str(&text[cursor..]);
+    Ok(adjusted)
+}
+
+pub(super) fn format_time(value: f64, template: &str) -> Result<String, String> {
+    let separator = if template.contains(',') { ',' } else { '.' };
+    let digits = template.rsplit(separator).next().map(str::len).unwrap_or(0);
+    let unit = 10_f64.powi(digits as i32);
+    if !(2..=3).contains(&digits) && digits != 4 {
+        return Err("Unsupported timestamp precision".into());
+    }
+    let ticks = (value * unit).round_ties_even();
+    if !ticks.is_finite() || ticks < 0.0 || ticks > u64::MAX as f64 {
+        return Err("Shifted timestamp is outside the supported range".into());
+    }
+    let mut ticks = ticks as u64;
+    let hours = ticks / (3600 * unit as u64);
+    ticks %= 3600 * unit as u64;
+    let minutes = ticks / (60 * unit as u64);
+    ticks %= 60 * unit as u64;
+    let seconds = ticks / unit as u64;
+    let fraction = ticks % unit as u64;
+    if template.matches(':').count() == 1 {
+        Ok(format!(
+            "{:02}:{:02}{separator}{fraction:0digits$}",
+            hours * 60 + minutes,
+            seconds
+        ))
+    } else {
+        let width = template.split(':').next().map(str::len).unwrap_or(2);
+        Ok(format!(
+            "{hours:0width$}:{minutes:02}:{seconds:02}{separator}{fraction:0digits$}"
+        ))
+    }
+}

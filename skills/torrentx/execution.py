@@ -146,7 +146,7 @@ def status(request):
     return {**result, "job_id": request["job_id"]}
 
 
-def execute(request):
+def execute(request, *, prior_sync_seconds=0):
     operation = request.get("operation") if isinstance(request, dict) else None
     record_path = None
     identifier = None
@@ -223,7 +223,7 @@ def execute(request):
         elif operation == "subtitle_sync":
             from subtitle_timing import synchronize
             options = {key:request[key] for key in ("reference_subtitle_path", "reference_stream", "tool", "timeout_seconds") if key in request}
-            result = synchronize(request.get("video_path"), request["subtitle_path"], request.get("output_path"), **options)
+            result = synchronize(request.get("video_path"), request["subtitle_path"], request.get("output_path"), prior_sync_seconds=prior_sync_seconds, **options)
             result.setdefault("state", "completed" if result.get("success") is True else "failed")
         else:
             import subtitle_manager as subtitles

@@ -1,4 +1,5 @@
 //! Bounded subtitle discovery, indexed text extraction and reference sampling.
+mod affine;
 pub(crate) mod document;
 mod local_text;
 mod extract;
@@ -10,6 +11,7 @@ mod text;
 mod tracks;
 pub use extract::{SubtitleExtractRequest, extract_schema, extract_subtitle};
 pub use tracks::{SubtitleTracksRequest, list_tracks, tracks_schema};
+pub(crate) use affine::try_sync as try_native_sync;
 pub(crate) use local_text::execute as execute_local_text;
 pub(crate) use shift::execute as execute_shift;
 

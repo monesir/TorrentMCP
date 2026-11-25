@@ -94,3 +94,22 @@ Unicode والمسافات وإزالة وسوم العرض، مع إبقاء ا
 ```powershell
 python scripts/verify-native-local-subtitles.py --before-bundle OLD --after-bundle NEW --output NEW_DIRECTORY --real-subtitle EXISTING_SUBTITLE
 ```
+
+## دفعة تصحيح اختلاف FPS
+
+صار `subtitle_sync` يستخدم Rust عند اختيار التصحيح التلقائي بمرجع ترجمة محلي
+وتطابق كل الحدود بعد كتابة التوقيت ضمن 2 ms. تُفحص كذلك احتمالات إزاحة منافسة
+في ثلاثة أجزاء من المرجع. إذا لم يقبل Rust التصحيح، يستمر المسار السابق
+بميزانيته الزمنية بعد احتساب وقت الفحص الأولي. تبقى خيارات المحركات الصريحة
+كما هي.
+
+على `ssh pc` هبط وسيط استدعاء التصحيح للحلقة ذات 296 مقطعًا من **186.598 ms**
+إلى **3.414 ms** في سبع جولات متناوبة. أكبر خطأ في أي بداية أو نهاية **1 ms**
+في النسختين. اجتازت النسب الست المطابقة، واستُخدم LAPSE للتغير بين المقاطع
+ثم alass في الحالات التي لم يحسمها LAPSE. اجتازت النسخة 199 اختبار Rust وستة
+اختبارات توافق Python ومسار P2P المحمول. نجح مسار التصحيح المثبت وقراءة
+السجل عند غياب Python.
+
+```powershell
+python scripts/verify-native-subtitle-affine.py --before-bundle OLD --after-bundle NEW --output NEW_DIRECTORY --fixtures EXISTING_EPISODE_FIXTURES
+```

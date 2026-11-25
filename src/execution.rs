@@ -57,6 +57,17 @@ impl ExecutionBridge {
         cancel: CancellationToken,
         seconds: u64,
     ) -> Value {
+        self.run_with_prior_sync_time(script, request, cancel, seconds, Duration::ZERO).await
+    }
+
+    async fn run_with_prior_sync_time(
+        &self,
+        script: &str,
+        request: Value,
+        cancel: CancellationToken,
+        seconds: u64,
+        prior_sync_time: Duration,
+    ) -> Value {
         let path = self.skill_directory.join(script);
         if !path.is_file() {
             return failure(
@@ -72,6 +83,7 @@ impl ExecutionBridge {
             .arg("import runpy,sys; from pathlib import Path; p=sys.argv[1]; sys.argv=[p]; sys.path.insert(0,str(Path(p).resolve().parent)); runpy.run_path(p,run_name='__main__')")
             .arg(&path)
             .env("PYTHONIOENCODING", "utf-8")
+            .env("TORRENTX_BRIDGE_PRIOR_SYNC_MS", prior_sync_time.as_millis().to_string())
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -246,6 +258,14 @@ impl ExecutionBridge {
             result["operation"] = json!("torrentio_streams");
             return result;
         }
+        let mut prior_sync_time = Duration::ZERO;
+        if tool == "subtitle_sync" && object.contains_key("reference_subtitle_path") {
+            let started = Instant::now();
+            if let Some(result) = Box::pin(crate::media::subtitles::try_native_sync(object, &cancel)).await {
+                return result;
+            }
+            prior_sync_time = started.elapsed();
+        }
         object.insert("schema_version".into(), json!(1));
         object.insert(
             "operation".into(),
@@ -265,13 +285,7 @@ impl ExecutionBridge {
             "media_mux" => arguments["timeout_seconds"].as_u64().unwrap_or(300).min(1800) + 20,
             _ => 120,
         };
-        self.run(
-            script,
-            arguments,
-            cancel,
-            seconds,
-        )
-        .await
+        self.run_with_prior_sync_time(script, arguments, cancel, seconds, prior_sync_time).await
     }
 
     async fn inspect(&self, arguments: Value, ffprobe: &Path, cancel: CancellationToken) -> Value {
