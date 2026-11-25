@@ -7,10 +7,10 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-struct Transfer {
-    state: Value,
-    ready: bool,
-    files: Vec<Value>,
+pub(super) struct Transfer {
+    pub(super) state: Value,
+    pub(super) ready: bool,
+    pub(super) files: Vec<Value>,
     links: Vec<Value>,
 }
 
@@ -58,14 +58,7 @@ async fn read_source(
     id: &str,
     easy_source: Option<&str>,
 ) -> ProviderResult<Value> {
-    let transfer = match request.service {
-        Service::AllDebrid => all_debrid(transport, id).await?,
-        Service::Premiumize => premiumize(transport, id).await?,
-        Service::Offcloud => offcloud(transport, id).await?,
-        Service::EasyDebrid => easy_debrid(transport, easy_source.expect("loaded source")).await?,
-        _ => unreachable!("These providers have independent read paths"),
-    };
-    unique_ids(&transfer.files)?;
+    let transfer = read_transfer(transport, id, easy_source).await?;
     let Some(file_id) = request.file_id.filter(|_| transfer.ready) else {
         let mut receipt = public_receipt(
             request.service,
@@ -81,13 +74,51 @@ async fn read_source(
         return Ok(receipt);
     };
     let file = exact_file(&transfer.files, file_id)?;
-    let index = transfer
-        .files
-        .iter()
-        .position(|item| item["id"] == file_id)
-        .expect("validated exact file");
-    let link = match request.service {
-        Service::AllDebrid => {
+    let mut links = selected_links(transport, &transfer, &[file], easy_source).await?;
+    let link = links.pop().ok_or("Provider returned no download link")?;
+    resolved(request.service, id, file, &link)
+}
+
+pub(super) async fn read_transfer(
+    transport: &Transport<'_>,
+    id: &str,
+    easy_source: Option<&str>,
+) -> ProviderResult<Transfer> {
+    let transfer = match transport.service {
+        Service::AllDebrid => all_debrid(transport, id).await?,
+        Service::Premiumize => premiumize(transport, id).await?,
+        Service::Offcloud => offcloud(transport, id).await?,
+        Service::EasyDebrid => {
+            easy_debrid(
+                transport,
+                easy_source.ok_or("Unknown EasyDebrid source identity")?,
+            )
+            .await?
+        }
+        _ => unreachable!("These providers have independent read paths"),
+    };
+    unique_ids(&transfer.files)?;
+    Ok(transfer)
+}
+
+pub(super) async fn selected_links(
+    transport: &Transport<'_>,
+    transfer: &Transfer,
+    files: &[&Value],
+    easy_source: Option<&str>,
+) -> ProviderResult<Vec<Value>> {
+    if transport.service == Service::EasyDebrid {
+        let source = easy_source.ok_or("Unknown EasyDebrid source identity")?;
+        return easy_debrid_links(transport, source, files).await;
+    }
+    let mut links = Vec::with_capacity(files.len());
+    for file in files {
+        let index = transfer
+            .files
+            .iter()
+            .position(|row| row["id"] == file["id"])
+            .ok_or("Selected provider file was not uniquely found")?;
+        let link = if transport.service == Service::AllDebrid {
             let selected = https_link(&transfer.links[index])?;
             let reply = transport
                 .request(
@@ -97,44 +128,57 @@ async fn read_source(
                 )
                 .await?;
             reply["link"].clone()
+        } else {
+            transfer.links[index].clone()
+        };
+        links.push(link);
+    }
+    Ok(links)
+}
+
+async fn easy_debrid_links(
+    transport: &Transport<'_>,
+    source: &str,
+    files: &[&Value],
+) -> ProviderResult<Vec<Value>> {
+    let reply = transport
+        .request(transport.json_post("/link/generate", json!({"url":source})))
+        .await?;
+    let mut paths = HashMap::new();
+    for row in manifest(&reply, "files")? {
+        let directories = match row.get("directory") {
+            None | Some(Value::Null) => &[][..],
+            Some(value) => value
+                .as_array()
+                .ok_or("Provider manifest unavailable")?
+                .as_slice(),
+        };
+        let mut parts = directories
+            .iter()
+            .map(|dir| dir.as_str().ok_or("Invalid folder path"))
+            .collect::<ProviderResult<Vec<_>>>()?;
+        parts.push(
+            row["filename"]
+                .as_str()
+                .ok_or("Provider returned no file name")?,
+        );
+        if paths.insert(posix_path(&parts), row).is_some() {
+            return Err("Provider returned ambiguous paths");
         }
-        Service::EasyDebrid => {
-            let source = easy_source.expect("loaded source");
-            let reply = transport
-                .request(transport.json_post("/link/generate", json!({"url":source})))
-                .await?;
-            let mut paths = HashMap::new();
-            for row in manifest(&reply, "files")? {
-                let directories = match row.get("directory") {
-                    None | Some(Value::Null) => &[][..],
-                    Some(value) => value
-                        .as_array()
-                        .ok_or("Provider manifest unavailable")?
-                        .as_slice(),
-                };
-                let mut parts = directories
-                    .iter()
-                    .map(|dir| dir.as_str().ok_or("Invalid folder path"))
-                    .collect::<ProviderResult<Vec<_>>>()?;
-                parts.push(
-                    row["filename"]
-                        .as_str()
-                        .ok_or("Provider returned no file name")?,
-                );
-                if paths.insert(posix_path(&parts), row).is_some() {
-                    return Err("Provider returned ambiguous paths");
-                }
-            }
-            let path = file["path"].as_str().expect("validated path");
+    }
+    files
+        .iter()
+        .map(|file| {
+            let path = file["path"]
+                .as_str()
+                .ok_or("Provider returned invalid file path")?;
             let row = paths.get(path).ok_or("Provider file identity changed")?;
             if !file["size_bytes"].is_null() && file["size_bytes"] != row["size"] {
                 return Err("Provider file size changed");
             }
-            row["url"].clone()
-        }
-        _ => transfer.links[index].clone(),
-    };
-    resolved(request.service, id, file, &link)
+            Ok(row["url"].clone())
+        })
+        .collect()
 }
 
 fn exact_row<'a>(rows: &'a [Value], id: &str, missing: &'static str) -> ProviderResult<&'a Value> {
@@ -358,7 +402,10 @@ async fn owned_easy_source(id: &str) -> ProviderResult<String> {
     owned_easy_source_in(&directory, id).await
 }
 
-async fn owned_easy_source_in(directory: &std::path::Path, id: &str) -> ProviderResult<String> {
+pub(super) async fn owned_easy_source_in(
+    directory: &std::path::Path,
+    id: &str,
+) -> ProviderResult<String> {
     let invalid = "Unknown EasyDebrid source identity";
     let value = read_config(
         directory

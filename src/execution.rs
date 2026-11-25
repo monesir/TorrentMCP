@@ -246,9 +246,7 @@ impl ExecutionBridge {
         }
         #[cfg(windows)]
         if tool == "download" {
-            if let Some(result) = Box::pin(direct_download::try_download(&arguments, stream_profile, cancel.clone())).await {
-                return result;
-            }
+            return Box::pin(direct_download::download(&arguments, stream_profile, cancel)).await;
         }
         if tool == "subtitle_download" {
             return Box::pin(subtitle_download::download(arguments, stream_profile, cancel)).await;

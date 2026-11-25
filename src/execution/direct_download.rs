@@ -27,14 +27,14 @@ const PROVIDERS: [&str; 7] = [
     "easydebrid",
 ];
 
-pub(super) async fn try_download(
+pub(super) async fn download(
     args: &Value,
     profile: Option<&Path>,
     cancel: CancellationToken,
-) -> Option<Value> {
+) -> Value {
     let request = match Request::parse(args) {
         Ok(request) => request,
-        Err(message) => return Some(local_job::failure(OPERATION, "ValueError", message)),
+        Err(message) => return local_job::failure(OPERATION, "ValueError", message),
     };
     let profile = profile
         .map(Path::to_path_buf)
@@ -52,11 +52,8 @@ pub(super) async fn try_download(
         }
         _ => None,
     };
-    if cloud.is_some() && !submission::supports(service) {
-        return None;
-    }
     if cancel.is_cancelled() {
-        return Some(json!({"state":"cancelled"}));
+        return json!({"state":"cancelled"});
     }
     let job_profile = profile.clone();
     let job =
@@ -64,13 +61,13 @@ pub(super) async fn try_download(
             .await
         {
             Ok(Ok(job)) => job,
-            Ok(Err(error)) => return Some(error),
+            Ok(Err(error)) => return error,
             Err(_) => {
-                return Some(local_job::failure(
+                return local_job::failure(
                     OPERATION,
                     "OSError",
                     "Could not create the local execution record",
-                ));
+                );
             }
         };
     let result = if let Some(source) = cloud {
@@ -80,17 +77,15 @@ pub(super) async fn try_download(
             .execute(profile.as_deref(), &config, service, &cancel)
             .await
     };
-    Some(
-        tokio::task::spawn_blocking(move || job.finish(result))
-            .await
-            .unwrap_or_else(|_| {
-                local_job::failure(
-                    OPERATION,
-                    "OSError",
-                    "Could not publish download acknowledgement",
-                )
-            }),
-    )
+    tokio::task::spawn_blocking(move || job.finish(result))
+        .await
+        .unwrap_or_else(|_| {
+            local_job::failure(
+                OPERATION,
+                "OSError",
+                "Could not publish download acknowledgement",
+            )
+        })
 }
 
 enum Reference<'a> {
@@ -596,15 +591,11 @@ mod tests {
         )
         .unwrap();
         let mut input = json!({"reference":{"kind":"magnet","uri":magnet()}});
-        let outcome = try_download(&input, Some(profile.path()), CancellationToken::new())
-            .await
-            .unwrap();
+        let outcome = download(&input, Some(profile.path()), CancellationToken::new()).await;
         assert_eq!(outcome["state"], "needs_selection");
         assert!(!outcome.to_string().contains("magnet:"));
         input["selection"] = json!({"paths":["S02/E01.mkv"]});
-        let outcome = try_download(&input, Some(profile.path()), CancellationToken::new())
-            .await
-            .unwrap();
+        let outcome = download(&input, Some(profile.path()), CancellationToken::new()).await;
         assert_eq!(
             outcome["reason"],
             "The desktop client adapter cannot enforce per-file selection; no download was submitted"
@@ -618,13 +609,6 @@ mod tests {
         .await
         .unwrap();
         assert!(!String::from_utf8_lossy(&saved).contains("magnet:"));
-        let cloud =
-            json!({"reference":{"kind":"magnet","uri":magnet()},"download":{"service":"offcloud"}});
-        assert!(
-            try_download(&cloud, Some(profile.path()), CancellationToken::new())
-                .await
-                .is_none()
-        );
     }
 
     #[tokio::test]
@@ -638,15 +622,11 @@ mod tests {
             "stream":{"stream_id":token,"transport":"debrid","cache_status":"claimed_cached"}});
         std::fs::write(store.join(format!("{token}.json")), entry.to_string()).unwrap();
         let input = json!({"reference":{"kind":"torrentio_stream","id":token}});
-        let result = try_download(&input, Some(profile.path()), CancellationToken::new())
-            .await
-            .unwrap();
+        let result = download(&input, Some(profile.path()), CancellationToken::new()).await;
         assert_eq!(result["state"], "needs_provider_resolution");
         assert!(!result.to_string().contains("fake-private-key"));
         let rejected = json!({"reference":{"kind":"https","uri":private}});
-        let result = try_download(&rejected, Some(profile.path()), CancellationToken::new())
-            .await
-            .unwrap();
+        let result = download(&rejected, Some(profile.path()), CancellationToken::new()).await;
         assert_eq!(result["state"], "failed");
         assert_eq!(
             result["error"]["message"],

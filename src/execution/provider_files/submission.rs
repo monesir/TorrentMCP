@@ -1,9 +1,10 @@
 //! Mutating cloud preparation is separate from the read-only catalog and inspection paths.
 //! A returned transfer ID is retained even when later preparation fails.
 use super::{
-    DebridLinkStatus, ProviderResult, Service, Transfer, Transport, debrid_link_file,
-    debrid_link_status, https_link, id_text, public_receipt, read_key, torbox_link, torbox_status,
-    transfer_id,
+    DebridLinkStatus, ProviderResult, RD_REJECTED, RealDebridStatus, Service, Transfer, Transport,
+    debrid_link_file, debrid_link_status, https_link, id_text, public_receipt, read_key,
+    real_debrid_link, real_debrid_status, remaining, torbox_link, torbox_status, transfer_id,
+    truthy,
 };
 use reqwest::{Method, multipart::Form};
 use serde_json::{Value, json};
@@ -40,10 +41,6 @@ impl PreparedDownload {
     }
 }
 
-pub(in crate::execution) fn supports(service: &str) -> bool {
-    matches!(service, "torbox" | "debridlink")
-}
-
 pub(in crate::execution) async fn prepare(
     provider: &str,
     source: Source<'_>,
@@ -51,7 +48,7 @@ pub(in crate::execution) async fn prepare(
     profile: Option<&Path>,
     cancel: &CancellationToken,
 ) -> PreparedDownload {
-    let Some(service) = Service::from_name(provider).filter(|_| supports(provider)) else {
+    let Some(service) = Service::from_name(provider) else {
         return PreparedDownload::report(super::provider_error(
             "ExecutionError",
             "Unsupported download provider",
@@ -63,12 +60,18 @@ pub(in crate::execution) async fn prepare(
     let key = match read_key(service, profile).await {
         Ok(key) => key,
         Err(message) => {
-            return PreparedDownload::report(super::provider_error("ProviderError", message));
+            return PreparedDownload::report(super::provider_error(
+                super::provider_error_code(message),
+                message,
+            ));
         }
     };
     match Transport::new(service, service.base(), &key) {
-        Ok(transport) => prepare_with(&transport, source, selection, cancel).await,
-        Err(message) => PreparedDownload::report(super::provider_error("ProviderError", message)),
+        Ok(transport) => prepare_with(&transport, source, selection, profile, cancel).await,
+        Err(message) => PreparedDownload::report(super::provider_error(
+            super::provider_error_code(message),
+            message,
+        )),
     }
 }
 
@@ -76,6 +79,7 @@ async fn prepare_with(
     transport: &Transport<'_>,
     source: Source<'_>,
     selection: Selection<'_>,
+    profile: Option<&Path>,
     cancel: &CancellationToken,
 ) -> PreparedDownload {
     let service = transport.service;
@@ -88,7 +92,7 @@ async fn prepare_with(
             }
             let result = tokio::select! {
                 biased;
-                result = tokio::time::timeout_at(deadline, add(transport, magnet)) => result,
+                result = tokio::time::timeout_at(deadline, add(transport, magnet, profile)) => result,
                 _ = cancel.cancelled() => return PreparedDownload::report(json!({
                     "state":"cancelled","service":service.name(),"side_effects_unknown":true
                 })),
@@ -98,7 +102,7 @@ async fn prepare_with(
                 Ok(Err(message)) => {
                     return PreparedDownload::report(json!({
                         "state":"failed","service":service.name(),"side_effects_unknown":true,
-                        "error":{"code":"ProviderError","message":message}
+                        "error":{"code":super::provider_error_code(message),"message":message}
                     }));
                 }
                 Err(_) => {
@@ -111,19 +115,26 @@ async fn prepare_with(
     };
     tokio::select! {
         biased;
-        result = tokio::time::timeout_at(deadline, prepare_owned(transport, &transfer, selection)) => match result {
+        result = tokio::time::timeout_at(deadline, prepare_owned(transport, &transfer, selection, profile)) => match result {
             Ok(Ok(result)) => result,
             Ok(Err(message)) => PreparedDownload::report(json!({"state":"failed","service":service.name(),
                 "transfer_id":transfer,"error":{"code":"provider_operation_failed","message":message}})),
             Err(_) => PreparedDownload::report(json!({"state":"executor_timeout","service":service.name(),
-                "transfer_id":transfer,"side_effects_unknown":false})),
+                "transfer_id":transfer,"side_effects_unknown":service == Service::RealDebrid})),
         },
         _ = cancel.cancelled() => PreparedDownload::report(json!({"state":"cancelled","service":service.name(),
-            "transfer_id":transfer,"side_effects_unknown":false})),
+            "transfer_id":transfer,"side_effects_unknown":service == Service::RealDebrid})),
     }
 }
 
-async fn add(transport: &Transport<'_>, magnet: &str) -> ProviderResult<String> {
+async fn add(
+    transport: &Transport<'_>,
+    magnet: &str,
+    profile: Option<&Path>,
+) -> ProviderResult<String> {
+    if transport.service == Service::EasyDebrid {
+        return register_easy_debrid(magnet, profile).await;
+    }
     let request = match transport.service {
         Service::Torbox => transport
             .build(Method::POST, "/torrents/createtorrent")
@@ -133,25 +144,81 @@ async fn add(transport: &Transport<'_>, magnet: &str) -> ProviderResult<String> 
                     .text("allow_zip", "false"),
             ),
         Service::DebridLink => transport.json_post("/seedbox/add", json!({"url":magnet})),
-        _ => unreachable!("validated submission service"),
+        Service::RealDebrid => transport
+            .build(Method::POST, "/torrents/addMagnet")
+            .form(&[("magnet", magnet)]),
+        Service::AllDebrid => transport
+            .build(Method::POST, "/v4/magnet/upload")
+            .form(&[("magnets[]", magnet)]),
+        Service::Premiumize => transport
+            .build(Method::POST, "/transfer/create")
+            .form(&[("src", magnet)]),
+        Service::Offcloud => transport.json_post("/cloud", json!({"url":magnet})),
+        Service::EasyDebrid => unreachable!("registered locally"),
     };
     let response = transport.request(request).await?;
-    let key = if transport.service == Service::Torbox {
-        "torrent_id"
-    } else {
-        "id"
+    let id = match transport.service {
+        Service::Torbox => &response["torrent_id"],
+        Service::Offcloud => &response["requestId"],
+        Service::AllDebrid => {
+            let magnets = super::manifest(&response, "magnets")?;
+            let [result] = magnets else {
+                return Err("Provider rejected the magnet");
+            };
+            if truthy(&result["error"]) {
+                return Err("Provider rejected the magnet");
+            }
+            &result["id"]
+        }
+        _ => &response["id"],
     };
-    id_text(&response[key])
+    if transport.service == Service::RealDebrid && id.as_str().is_none() {
+        return Err(RD_REJECTED);
+    }
+    id_text(id)
         .filter(|id| transfer_id(id))
         .ok_or("Provider returned no transfer identity")
+}
+
+async fn register_easy_debrid(magnet: &str, profile: Option<&Path>) -> ProviderResult<String> {
+    use sha2::{Digest, Sha256};
+    let profile = profile.ok_or("Unknown EasyDebrid source identity")?;
+    let id = format!("{:x}", Sha256::digest(magnet.as_bytes()));
+    let record = profile
+        .join("torrentx-provider-transfers/easydebrid")
+        .join(format!("{id}.json"));
+    if tokio::fs::try_exists(&record)
+        .await
+        .map_err(|_| "Could not read the EasyDebrid source identity")?
+    {
+        let owned = remaining::owned_easy_source_in(profile, &id).await?;
+        return (owned == magnet)
+            .then_some(id)
+            .ok_or("Unknown EasyDebrid source identity");
+    }
+    let contents = json!({"source":magnet});
+    let saved = tokio::task::spawn_blocking(move || {
+        super::super::local_job::write_record(&record, &contents)
+    })
+    .await;
+    if !matches!(saved, Ok(Ok(()))) {
+        return Err("Could not save the EasyDebrid source identity");
+    }
+    Ok(id)
 }
 
 async fn prepare_owned(
     transport: &Transport<'_>,
     id: &str,
     choice: Selection<'_>,
+    profile: Option<&Path>,
 ) -> ProviderResult<PreparedDownload> {
     let service = transport.service;
+    match service {
+        Service::RealDebrid => return prepare_real_debrid(transport, id, choice).await,
+        Service::DebridLink | Service::Torbox => {}
+        _ => return prepare_remaining(transport, id, choice, profile).await,
+    }
     let data = if service == Service::Torbox {
         torbox_status(transport, id).await?
     } else {
@@ -169,11 +236,7 @@ async fn prepare_owned(
         let transfer = DebridLinkStatus::decode(&data, id)?;
         (transfer.state, transfer.ready, transfer.files, transfer.raw)
     };
-    let mut receipt = public_receipt(service, id, &state, ready, &files, false);
-    receipt
-        .as_object_mut()
-        .expect("transfer receipt")
-        .remove("cloud_download_started");
+    let mut receipt = submission_receipt(service, id, &state, ready, &files);
     if !ready {
         return Ok(PreparedDownload::report(receipt));
     }
@@ -194,17 +257,7 @@ async fn prepare_owned(
         } else {
             debrid_link_file(raw, file_id)?
         };
-        let path = file["path"]
-            .as_str()
-            .ok_or("Provider returned invalid file path")?;
-        let name = path
-            .rsplit('/')
-            .next()
-            .ok_or("Provider returned invalid file path")?;
-        links.push(DownloadFile {
-            name: name.to_owned(),
-            url: https_link(link)?.to_owned(),
-        });
+        links.push(download_file(file, link)?);
     }
     Ok(PreparedDownload {
         receipt,
@@ -212,13 +265,158 @@ async fn prepare_owned(
     })
 }
 
+async fn prepare_real_debrid(
+    transport: &Transport<'_>,
+    id: &str,
+    choice: Selection<'_>,
+) -> ProviderResult<PreparedDownload> {
+    let info = real_debrid_status(transport, id).await?;
+    let status = RealDebridStatus::decode(&info, id)?;
+    let mut receipt = submission_receipt(
+        Service::RealDebrid,
+        id,
+        status.state,
+        status.ready,
+        &status.files,
+    );
+    // Keep the original numeric ID type used by the Real-Debrid status contract.
+    for (public, entry) in receipt["files"]
+        .as_array_mut()
+        .expect("provider files")
+        .iter_mut()
+        .zip(status.raw)
+    {
+        public["id"] = entry["id"].clone();
+    }
+    if status.state == "waiting_files_selection" {
+        let chosen = choose_media(&status.files, choice)?;
+        if chosen.is_empty() {
+            receipt["state"] = json!("needs_selection");
+            return Ok(PreparedDownload::report(receipt));
+        }
+        let ids = chosen
+            .iter()
+            .map(|file| {
+                file["id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()))
+                    .ok_or("Provider returned invalid file identity")
+            })
+            .collect::<ProviderResult<Vec<_>>>()?
+            .join(",");
+        let request = transport
+            .build(Method::POST, &format!("/torrents/selectFiles/{id}"))
+            .form(&[("files", ids)]);
+        if let Err(message) = transport.send(request, true).await {
+            return Ok(PreparedDownload::report(
+                json!({"state":"failed","service":"realdebrid","transfer_id":id,
+                "side_effects_unknown":true,"error":{"code":"provider_operation_failed","message":message}}),
+            ));
+        }
+        return Ok(PreparedDownload::report(receipt));
+    }
+    if !status.ready {
+        return Ok(PreparedDownload::report(receipt));
+    }
+    let selected = status
+        .files
+        .iter()
+        .filter(|file| file["selected"] == true)
+        .collect::<Vec<_>>();
+    let chosen = choose_media(selected.iter().copied(), choice)?;
+    if chosen.is_empty() {
+        receipt["state"] = json!("needs_selection");
+        return Ok(PreparedDownload::report(receipt));
+    }
+    let mut files = Vec::with_capacity(chosen.len());
+    for file in chosen {
+        let file_id = file["id"]
+            .as_str()
+            .ok_or("Provider returned invalid file identity")?;
+        let link = real_debrid_link(transport, &info, &selected, file_id).await?;
+        files.push(download_file(file, &link)?);
+    }
+    Ok(PreparedDownload { receipt, files })
+}
+
+async fn prepare_remaining(
+    transport: &Transport<'_>,
+    id: &str,
+    choice: Selection<'_>,
+    profile: Option<&Path>,
+) -> ProviderResult<PreparedDownload> {
+    let service = transport.service;
+    let easy_source = if service == Service::EasyDebrid {
+        let profile = profile.ok_or("Unknown EasyDebrid source identity")?;
+        Some(remaining::owned_easy_source_in(profile, id).await?)
+    } else {
+        None
+    };
+    let transfer = remaining::read_transfer(transport, id, easy_source.as_deref()).await?;
+    let mut receipt = submission_receipt(
+        service,
+        id,
+        &transfer.state,
+        transfer.ready,
+        &transfer.files,
+    );
+    if !transfer.ready {
+        if service == Service::EasyDebrid {
+            receipt["state"] = json!("cache_miss");
+        }
+        return Ok(PreparedDownload::report(receipt));
+    }
+    let chosen = choose_media(&transfer.files, choice)?;
+    if chosen.is_empty() {
+        receipt["state"] = json!("needs_selection");
+        return Ok(PreparedDownload::report(receipt));
+    }
+    let links =
+        remaining::selected_links(transport, &transfer, &chosen, easy_source.as_deref()).await?;
+    let files = chosen
+        .iter()
+        .zip(&links)
+        .map(|(file, link)| download_file(file, link))
+        .collect::<ProviderResult<Vec<_>>>()?;
+    Ok(PreparedDownload { receipt, files })
+}
+
+fn submission_receipt(
+    service: Service,
+    id: &str,
+    state: &Value,
+    ready: bool,
+    files: &[Value],
+) -> Value {
+    let mut receipt = public_receipt(service, id, state, ready, files, false);
+    receipt
+        .as_object_mut()
+        .expect("transfer receipt")
+        .remove("cloud_download_started");
+    receipt
+}
+
+fn download_file(file: &Value, link: &Value) -> ProviderResult<DownloadFile> {
+    let path = file["path"]
+        .as_str()
+        .ok_or("Provider returned invalid file path")?;
+    let name = path
+        .rsplit('/')
+        .next()
+        .ok_or("Provider returned invalid file path")?;
+    Ok(DownloadFile {
+        name: name.to_owned(),
+        url: https_link(link)?.to_owned(),
+    })
+}
+
 fn choose_media<'a>(
-    files: &'a [Value],
+    files: impl IntoIterator<Item = &'a Value>,
     selection: Selection<'_>,
 ) -> ProviderResult<Vec<&'a Value>> {
     const EXTENSIONS: [&str; 6] = [".mkv", ".mp4", ".avi", ".ts", ".m2ts", ".webm"];
     let media = files
-        .iter()
+        .into_iter()
         .filter(|file| {
             let path = file["path"]
                 .as_str()
@@ -278,6 +476,7 @@ mod tests {
                 paths: Some(&paths),
                 all_media: false,
             },
+            None,
             &CancellationToken::new(),
         )
         .await;
@@ -314,6 +513,7 @@ mod tests {
                 paths: Some(&paths),
                 all_media: false,
             },
+            None,
             &CancellationToken::new(),
         )
         .await;
@@ -341,6 +541,7 @@ mod tests {
                 paths: None,
                 all_media: true,
             },
+            None,
             &CancellationToken::new(),
         )
         .await;
@@ -357,6 +558,148 @@ mod tests {
         let requests = server.await.unwrap();
         assert!(requests[0].starts_with("POST /seedbox/add "));
         assert!(requests[1].starts_with("GET /seedbox/list?ids=owned "));
+    }
+
+    #[tokio::test]
+    async fn real_debrid_selects_one_exact_file_and_waits_for_provider() {
+        let (base, server) = mock(vec![
+            (201, json!({"id":"chosen"})),
+            (
+                200,
+                json!({"id":"chosen","status":"waiting_files_selection","files":[
+                    {"id":11,"path":"/E01.mkv","bytes":201,"selected":0},
+                    {"id":22,"path":"/E02.mkv","bytes":368,"selected":0}
+                ]}),
+            ),
+            (204, json!({})),
+        ])
+        .await;
+        let choice = [json!("E02.mkv")];
+        let transport = Transport::new(Service::RealDebrid, &base, "fixture-key").unwrap();
+        let result = prepare_with(
+            &transport,
+            Source::Magnet("magnet:?xt=urn:btih:fixture"),
+            Selection {
+                paths: Some(&choice),
+                all_media: false,
+            },
+            None,
+            &CancellationToken::new(),
+        )
+        .await;
+        assert_eq!(result.receipt["state"], "waiting_provider");
+        assert_eq!(result.receipt["transfer_id"], "chosen");
+        assert_eq!(result.receipt["files"][1]["id"], 22);
+        assert!(result.files.is_empty());
+        let requests = server.await.unwrap();
+        assert!(requests[0].starts_with("POST /torrents/addMagnet "));
+        assert!(requests[1].starts_with("GET /torrents/info/chosen "));
+        assert!(requests[2].starts_with("POST /torrents/selectFiles/chosen "));
+        assert!(requests[2].ends_with("files=22"));
+    }
+
+    #[tokio::test]
+    async fn three_cloud_add_contracts_keep_pending_transfer_without_launching() {
+        let examples = [
+            (
+                Service::AllDebrid,
+                "/v4/magnet/upload",
+                json!({"status":"success","data":{"magnets":[{"id":7}]}}),
+                json!({"status":"success","data":{"magnets":{"id":7,"statusCode":1,"status":"Downloading"}}}),
+                "7",
+            ),
+            (
+                Service::Premiumize,
+                "/transfer/create",
+                json!({"status":"success","id":"chosen"}),
+                json!({"status":"success","transfers":[{"id":"chosen","status":"downloading"}]}),
+                "chosen",
+            ),
+            (
+                Service::Offcloud,
+                "/cloud?key=fixture-key",
+                json!({"requestId":"chosen"}),
+                json!({"status":{"status":"downloading"}}),
+                "chosen",
+            ),
+        ];
+        for (service, path, add, status, id) in examples {
+            let (base, server) = mock(vec![(200, add), (200, status)]).await;
+            let transport = Transport::new(service, &base, "fixture-key").unwrap();
+            let result = prepare_with(
+                &transport,
+                Source::Magnet("magnet:?xt=urn:btih:fixture"),
+                Selection {
+                    paths: None,
+                    all_media: true,
+                },
+                None,
+                &CancellationToken::new(),
+            )
+            .await;
+            assert_eq!(
+                result.receipt["state"],
+                "waiting_provider",
+                "{}",
+                service.name()
+            );
+            assert_eq!(result.receipt["transfer_id"], id);
+            assert!(result.files.is_empty());
+            let requests = server.await.unwrap();
+            assert!(requests[0].starts_with(&format!("POST {path} ")));
+            assert!(requests[0].contains("magnet"));
+            assert_eq!(requests.len(), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn easy_debrid_registers_identity_and_generates_one_batch_of_selected_links() {
+        let (base, server) = mock(vec![
+            (200,json!({"result":[{"cached":true,"files":[
+                {"name":"E01.mkv","folder":"Season","size":10},
+                {"name":"E02.mkv","folder":"Season","size":20}
+            ]}]})),
+            (200,json!({"files":[
+                {"filename":"E01.mkv","directory":["Season"],"size":10,"url":"https://cdn.invalid/one"},
+                {"filename":"E02.mkv","directory":["Season"],"size":20,"url":"https://cdn.invalid/two"}
+            ]})),
+        ]).await;
+        let profile = tempfile::tempdir().unwrap();
+        let magnet = format!("magnet:?xt=urn:btih:{}", "a".repeat(40));
+        let paths = [json!("Season/E02.mkv"), json!("Season/E01.mkv")];
+        let transport = Transport::new(Service::EasyDebrid, &base, "fixture-key").unwrap();
+        let result = prepare_with(
+            &transport,
+            Source::Magnet(&magnet),
+            Selection {
+                paths: Some(&paths),
+                all_media: false,
+            },
+            Some(profile.path()),
+            &CancellationToken::new(),
+        )
+        .await;
+        assert_eq!(result.receipt["state"], "provider_ready");
+        let id = result.receipt["transfer_id"].as_str().unwrap();
+        assert_eq!(
+            remaining::owned_easy_source_in(profile.path(), id)
+                .await
+                .unwrap(),
+            magnet
+        );
+        assert_eq!(
+            result
+                .files
+                .iter()
+                .map(|file| file.name.as_str())
+                .collect::<Vec<_>>(),
+            ["E02.mkv", "E01.mkv"]
+        );
+        assert!(!result.receipt.to_string().contains("https://cdn.invalid"));
+        let requests = server.await.unwrap();
+        assert!(requests[0].starts_with("POST /link/lookupdetails "));
+        assert!(requests[1].starts_with("POST /link/generate "));
+        assert_eq!(requests.len(), 2);
     }
 
     #[test]

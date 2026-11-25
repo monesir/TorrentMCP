@@ -208,6 +208,10 @@ impl<'a> Transport<'a> {
     }
 
     async fn request(&self, request: RequestBuilder) -> ProviderResult<Value> {
+        self.send(request, false).await
+    }
+
+    async fn send(&self, request: RequestBuilder, allow_empty: bool) -> ProviderResult<Value> {
         let network_error = if self.service == Service::RealDebrid {
             RD_REJECTED
         } else {
@@ -229,6 +233,9 @@ impl<'a> Transport<'a> {
                 return Err("Provider response exceeded size limit");
             }
             body.extend_from_slice(&chunk);
+        }
+        if allow_empty && body.is_empty() {
+            return Ok(json!({}));
         }
         let value: Value = serde_json::from_slice(&body).map_err(|_| network_error)?;
         if self.service == Service::RealDebrid {
@@ -463,36 +470,16 @@ impl<'a> Request<'a> {
     }
 
     async fn real_debrid(&self, transport: &Transport<'_>, id: &str) -> ProviderResult<Value> {
-        let info = transport
-            .request(transport.get(&format!("/torrents/info/{id}")))
-            .await?;
-        if id_text(&info["id"]).as_deref() != Some(id) {
-            return Err("Provider transfer identity changed");
-        }
-        let state = &info["status"];
-        if matches!(
-            state.as_str(),
-            Some("error" | "magnet_error" | "virus" | "dead")
-        ) {
-            return Err(RD_FAILED);
-        }
-        let ready = state == "downloaded";
-        let raw_files = manifest(&info, "files")?;
-        let mut files = raw_files
-            .iter()
-            .map(|file| {
-                public_file(
-                    &file["id"],
-                    &file["path"],
-                    &file["bytes"],
-                    truthy(&file["selected"]),
-                )
-            })
-            .collect::<ProviderResult<Vec<_>>>()?;
-        unique_ids(&files)?;
+        let info = real_debrid_status(transport, id).await?;
+        let RealDebridStatus {
+            state,
+            ready,
+            raw,
+            mut files,
+        } = RealDebridStatus::decode(&info, id)?;
         if self.refresh {
             // Real-Debrid's status contract exposes the original JSON ID type.
-            for (file, raw) in files.iter_mut().zip(raw_files) {
+            for (file, raw) in files.iter_mut().zip(raw) {
                 file["id"] = raw["id"].clone();
             }
         }
@@ -510,29 +497,12 @@ impl<'a> Request<'a> {
             return Ok(public());
         };
         let file = exact_file(&files, file_id)?;
-        let selected: Vec<_> = files
+        let selected = files
             .iter()
             .filter(|file| file["selected"] == true)
-            .collect();
-        let links = manifest(&info, "links")?;
-        if links.len() != selected.len() {
-            return Err("Provider selected link manifest is inconsistent");
-        }
-        let position = selected
-            .iter()
-            .position(|file| file["id"] == file_id)
-            .ok_or("File is not ready without changing cloud selection")?;
-        let link = links[position]
-            .as_str()
-            .ok_or("Provider selected link manifest is inconsistent")?;
-        let reply = transport
-            .request(
-                transport
-                    .build(reqwest::Method::POST, "/unrestrict/link")
-                    .form(&[("link", link)]),
-            )
-            .await?;
-        resolved(self.service, id, file, &reply["download"])
+            .collect::<Vec<_>>();
+        let link = real_debrid_link(transport, &info, &selected, file_id).await?;
+        resolved(self.service, id, file, &link)
     }
 
     async fn debrid_link(&self, transport: &Transport<'_>, id: &str) -> ProviderResult<Value> {
@@ -579,6 +549,80 @@ async fn torbox_link(transport: &Transport<'_>, id: &str, file_id: &str) -> Prov
             ("redirect", "false"),
         ]))
         .await
+}
+
+async fn real_debrid_status(transport: &Transport<'_>, id: &str) -> ProviderResult<Value> {
+    transport
+        .request(transport.get(&format!("/torrents/info/{id}")))
+        .await
+}
+
+struct RealDebridStatus<'a> {
+    state: &'a Value,
+    ready: bool,
+    raw: &'a [Value],
+    files: Vec<Value>,
+}
+
+impl<'a> RealDebridStatus<'a> {
+    fn decode(info: &'a Value, id: &str) -> ProviderResult<Self> {
+        if id_text(&info["id"]).as_deref() != Some(id) {
+            return Err("Provider transfer identity changed");
+        }
+        let state = &info["status"];
+        if matches!(
+            state.as_str(),
+            Some("error" | "magnet_error" | "virus" | "dead")
+        ) {
+            return Err(RD_FAILED);
+        }
+        let raw = manifest(info, "files")?;
+        let files = raw
+            .iter()
+            .map(|value| {
+                public_file(
+                    &value["id"],
+                    &value["path"],
+                    &value["bytes"],
+                    truthy(&value["selected"]),
+                )
+            })
+            .collect::<ProviderResult<Vec<_>>>()?;
+        unique_ids(&files)?;
+        Ok(Self {
+            state,
+            ready: state == "downloaded",
+            raw,
+            files,
+        })
+    }
+}
+
+async fn real_debrid_link(
+    transport: &Transport<'_>,
+    info: &Value,
+    selected: &[&Value],
+    file_id: &str,
+) -> ProviderResult<Value> {
+    let links = manifest(info, "links")?;
+    if links.len() != selected.len() {
+        return Err("Provider selected link manifest is inconsistent");
+    }
+    let position = selected
+        .iter()
+        .position(|file| file["id"] == file_id)
+        .ok_or("File is not ready without changing cloud selection")?;
+    let link = links[position]
+        .as_str()
+        .ok_or("Provider selected link manifest is inconsistent")?;
+    let reply = transport
+        .request(
+            transport
+                .build(reqwest::Method::POST, "/unrestrict/link")
+                .form(&[("link", link)]),
+        )
+        .await?;
+    Ok(reply["download"].clone())
 }
 
 async fn debrid_link_status(transport: &Transport<'_>, id: &str) -> ProviderResult<Value> {
