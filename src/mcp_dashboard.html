@@ -9,21 +9,17 @@
 h1{margin:0;font-size:clamp(1rem,3.2vw,1.2rem);line-height:1.35;overflow-wrap:anywhere}p{margin:.4em 0}
 body>:is(header,input,main,footer){position:relative;z-index:1}
 .ascii-backdrop{
-  position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0;direction:ltr;
-  display:flex;align-items:flex-start;gap:8px;padding-inline-start:7px;
-  mask-image:linear-gradient(90deg,#000 0%,#000 8%,#0009 24%,transparent 54%);
+  position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:0;direction:ltr;
 }
-.ascii-backdrop span{
-  flex:none;white-space:pre;text-align:center;font:10px/1.38 Consolas,monospace;
-  color:#888;text-shadow:0 0 7px #fffc;opacity:.27;
-  animation:ascii-drift var(--duration) var(--delay) ease-in-out infinite alternate;
+.ascii-backdrop pre{
+  position:absolute;inset:0;margin:0;white-space:pre;
+  font:10px/14px Consolas,monospace;letter-spacing:2px;color:#303030;
 }
-.ascii-backdrop span::first-line{color:#ddd}
-@keyframes ascii-drift{
-  from{transform:translateY(-2.5em);opacity:.22}
-  to{transform:translateY(5em);opacity:.52}
+.ascii-backdrop .ascii-glow{
+  color:#8c8c8c;text-shadow:0 0 5px #fffa;
+  opacity:0;mask-image:radial-gradient(circle 125px at var(--mouse-x,0px) var(--mouse-y,0px),#000,transparent);
 }
-@media(prefers-reduced-motion:reduce){.ascii-backdrop span{animation:none}}
+:root:hover .ascii-backdrop[data-hover] .ascii-glow{opacity:1}
 #status,footer,.muted{color:#b8b8b8}#status:empty,footer:empty{display:none}
 #filter{width:100%;margin:12px 0 0;border:1px solid #666;border-radius:7px;background:#141414;padding:9px;color:inherit;font:inherit}
 #filter:focus-visible,summary:focus-visible{outline:2px solid #f5f5f5;outline-offset:2px}
@@ -33,7 +29,10 @@ summary{cursor:pointer}bdi{overflow-wrap:anywhere}ul,ol{margin:5px 0;padding-inl
 .grid .missing{background:#000;border-style:dashed;text-decoration:line-through}.grid .unresolved{background:#000;border-style:dotted}
 .evidence{border-inline-start:2px solid #a3a3a3;padding-inline-start:8px;margin-block:7px}
 </style>
-<div id="ascii" class="ascii-backdrop" aria-hidden="true"></div>
+<div id="ascii" class="ascii-backdrop" aria-hidden="true">
+  <pre id="ascii-grid"></pre>
+  <pre id="ascii-glow" class="ascii-glow"></pre>
+</div>
 <header>
   <h1 id="title">لوحة TorrentX</h1>
   <p id="status" role="status" aria-live="polite"></p>
@@ -49,16 +48,37 @@ for (const {weight, bytes} of fonts) {
   font.load().then(face => document.fonts.add(face)).catch(() => {});
 }
 const $ = id => document.getElementById(id);
-const ascii = "01#@*+=:;.-[]{}<>/%";
-for (let column = 0; column < 18; column++) {
-  const stream = document.createElement("span");
-  const offset = (column * 13) % 17;
-  const glyphs = Array.from({length:32}, (_, row) => ascii[(row * row + row * (column + 3) + offset) % ascii.length]);
-  stream.textContent = "\n".repeat((column * 3) % 8) + glyphs.join("\n");
-  stream.style.setProperty("--duration", (6 + column % 7) + "s");
-  stream.style.setProperty("--delay", -(column * 1.7) + "s");
-  $("ascii").append(stream);
-}
+const wallpaper = $("ascii");
+const glyphs = "0123456789abcdef#@*+=:;.-[]{}<>/%";
+let gridSize;
+new ResizeObserver(([entry]) => {
+  const {width, height} = entry.contentRect;
+  const columns = Math.ceil(width / 6);
+  const rows = Math.ceil(height / 14);
+  const size = columns + "x" + rows;
+  if (size === gridSize) return;
+  gridSize = size;
+  const tile = Array.from({length:rows}, (_, row) =>
+    Array.from({length:columns}, (_, col) => {
+      const code = Math.imul(row + 1, 0x5bd1e995) ^ Math.imul(col + 11, 0x27d4eb2d);
+      return glyphs[((code ^ code >>> 15) >>> 0) % glyphs.length];
+    }).join("")
+  ).join("\n");
+  $("ascii-grid").textContent = $("ascii-glow").textContent = tile;
+}).observe(wallpaper);
+document.addEventListener("pointermove", event => {
+  if (event.pointerType === "touch") return;
+  const {left, top} = wallpaper.getBoundingClientRect();
+  wallpaper.style.setProperty("--mouse-x", event.clientX - left + "px");
+  wallpaper.style.setProperty("--mouse-y", event.clientY - top + "px");
+  wallpaper.setAttribute("data-hover", "");
+}, {passive:true});
+const clearSpotlight = () => wallpaper.removeAttribute("data-hover");
+document.addEventListener("pointerout", event => {
+  if (!event.relatedTarget) clearSpotlight();
+});
+document.addEventListener("pointercancel", clearSpotlight);
+window.addEventListener("blur", clearSpotlight);
 const views = {search:"نتائج البحث",releases:"مقارنة الإصدارات",files:"ملفات الحزمة",subtitles:"أدلة الترجمة",download:"حالة التنزيل",season:"تغطية الموسم"};
 const states = {
   running:"جارٍ العمل", completed:"مكتمل", failed:"تعذّر الإكمال", partial:"نتيجة جزئية", cancelled:"ملغى",
