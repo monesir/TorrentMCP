@@ -5,6 +5,9 @@ mod torrentio_registry;
 mod torrentio_discovery;
 mod subtitle_search;
 mod subtitle_download;
+mod local_paths;
+#[cfg(windows)]
+mod direct_download;
 mod provider_files;
 #[cfg(windows)]
 mod storage;
@@ -196,7 +199,7 @@ impl ExecutionBridge {
         &self, tool:&str, mut arguments:Value, ffprobe:&Path, cancel:CancellationToken,
         stream_profile:Option<&Path>,
     ) -> Value {
-        let Some(object) = arguments.as_object_mut() else {
+        let Some(object) = arguments.as_object() else {
             return failure("invalid_request", "Arguments must be an object");
         };
         if object.contains_key("operation") || object.contains_key("schema_version") {
@@ -241,12 +244,19 @@ impl ExecutionBridge {
                 .compare_stream_subtitles(arguments, ffprobe, cancel,stream_profile)
                 .await;
         }
+        #[cfg(windows)]
+        if tool == "download" {
+            if let Some(result) = Box::pin(direct_download::try_download(&arguments, stream_profile, cancel.clone())).await {
+                return result;
+            }
+        }
         if tool == "subtitle_download" {
             return Box::pin(subtitle_download::download(arguments, stream_profile, cancel)).await;
         }
         if tool == "subtitle_search" {
             return Box::pin(subtitle_search::search(arguments, stream_profile, cancel)).await;
         }
+        let object = arguments.as_object_mut().expect("validated arguments object");
         if tool == "torrentio_streams" {
             let filters = match object.remove("filters").map(crate::torrentio::TorrentioFilters::parse).transpose() {
                 Ok(value) => value,
