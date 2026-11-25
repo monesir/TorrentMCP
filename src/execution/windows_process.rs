@@ -14,7 +14,8 @@ use windows_sys::Win32::{
     Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::{
         CREATE_NEW_PROCESS_GROUP, CreateProcessW, DETACHED_PROCESS, GetExitCodeProcess,
-        PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTUPINFOW, WaitForSingleObject,
+        PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTUPINFOW, TerminateProcess,
+        WaitForSingleObject,
     },
 };
 
@@ -91,6 +92,25 @@ impl InteractiveChild {
             }
             _ => Err(io::Error::last_os_error()),
         }
+    }
+
+    pub(super) fn stop(&self) -> io::Result<()> {
+        if self.wait(Duration::ZERO)?.is_some() {
+            return Ok(());
+        }
+        // Terminate only the process created by this launch, using its owned
+        // handle even if another process later receives the same numeric PID.
+        if unsafe { TerminateProcess(self.handle.as_raw_handle(), 1) } == 0 {
+            let error = io::Error::last_os_error();
+            return if self.wait(Duration::ZERO)?.is_some() {
+                Ok(())
+            } else {
+                Err(error)
+            };
+        }
+        self.wait(Duration::from_secs(5))?
+            .map(|_| ())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "Player stop was not confirmed"))
     }
 }
 

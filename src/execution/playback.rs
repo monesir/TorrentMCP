@@ -1,4 +1,5 @@
 //! Launch only the selected media and external subtitle files.
+mod mpc;
 use super::{
     local_job::{self, Job},
     status,
@@ -11,7 +12,7 @@ use std::{
     collections::HashSet,
     ffi::OsString,
     fs::{self, OpenOptions},
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -25,35 +26,21 @@ const SUBTITLE_EXTENSIONS: [&str; 9] = [
 type Error = (&'static str, &'static str);
 type Result<T> = std::result::Result<T, Error>;
 
-pub(super) async fn try_play(
-    args: &Value,
-    profile: Option<&Path>,
-    cancel: CancellationToken,
-) -> Option<Value> {
+pub(super) async fn play(args: &Value, profile: Option<&Path>, cancel: CancellationToken) -> Value {
     let input = args.clone();
     let request = match tokio::task::spawn_blocking(move || Request::parse(&input)).await {
         Ok(Ok(request)) => request,
-        Ok(Err(error)) => return Some(failure(error)),
+        Ok(Err(error)) => return failure(error),
         Err(_) => {
-            return Some(failure((
-                "OSError",
-                "Could not validate the selected media",
-            )));
+            return failure(("OSError", "Could not validate the selected media"));
         }
     };
     let profile = profile
         .map(Path::to_path_buf)
         .or_else(status::config_directory);
     let choice = select_player(profile.as_deref(), request.player, request.subtitles.len()).await;
-    // MPC's explicit subtitle confirmation still needs the old API path. Decide
-    // before resolving a provider stream or creating any operation record.
-    if matches!(&choice, Ok(Some(choice)) if choice.player == Player::Mpc)
-        && request.default_subtitle.is_some()
-    {
-        return None;
-    }
     if cancel.is_cancelled() {
-        return Some(json!({"state":"cancelled"}));
+        return json!({"state":"cancelled"});
     }
     let job_profile = profile.clone();
     let job =
@@ -61,16 +48,13 @@ pub(super) async fn try_play(
             .await
         {
             Ok(Ok(job)) => job,
-            Ok(Err(error)) => return Some(error),
+            Ok(Err(error)) => return error,
             Err(_) => {
-                return Some(failure((
-                    "OSError",
-                    "Could not create the local execution record",
-                )));
+                return failure(("OSError", "Could not create the local execution record"));
             }
         };
     let resolved = request.resolve(profile.as_deref(), &cancel).await;
-    Some(tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let outcome = match (resolved, choice, profile) {
             (Err(value), _, _) => value,
             (_, Err(error), _) => failure(error),
@@ -78,12 +62,12 @@ pub(super) async fn try_play(
                 "Install or configure a player that supports all selected subtitles; no player was launched"),
             (Ok(media), Ok(Some(choice)), Some(profile)) => {
                 if cancel.is_cancelled() { json!({"state":"cancelled"}) }
-                else { launch(&request, &choice, &profile, &media) }
+                else { launch(&request, &choice, &profile, &media, &cancel) }
             },
             _ => failure(("OSError","Could not resolve the local configuration directory")),
         };
         job.finish(outcome)
-    }).await.unwrap_or_else(|_| failure(("OSError","Could not publish the player acknowledgement"))))
+    }).await.unwrap_or_else(|_| failure(("OSError","Could not publish the player acknowledgement")))
 }
 
 fn failure((code, message): Error) -> Value {
@@ -519,10 +503,30 @@ fn player_failure(code: &str, message: &str) -> Value {
     json!({"state":"failed","player":null,"completion_confirmed":false,"error":{"code":code,"message":message}})
 }
 
-fn launch(request: &Request, choice: &Choice, profile: &Path, media: &Media) -> Value {
-    let Ok((args, playlist)) = arguments(request, choice.player, profile, media) else {
+fn launch(
+    request: &Request,
+    choice: &Choice,
+    profile: &Path,
+    media: &Media,
+    cancel: &CancellationToken,
+) -> Value {
+    let Ok((mut args, playlist)) = arguments(request, choice.player, profile, media) else {
         return failure(("OSError", "OSError"));
     };
+    let control = if choice.player == Player::Mpc && request.default_subtitle.is_some() {
+        match mpc::Control::new() {
+            Ok(control) => {
+                args = vec!["/new".into()];
+                Some(control)
+            }
+            Err(_) => return failure(("OSError", "OSError")),
+        }
+    } else {
+        None
+    };
+    if cancel.is_cancelled() {
+        return json!({"state":"cancelled"});
+    }
     let child = match InteractiveChild::launch(&choice.executable, &args) {
         Ok(child) => child,
         Err(_) => {
@@ -547,11 +551,55 @@ fn launch(request: &Request, choice: &Choice, profile: &Path, media: &Media) -> 
             );
         }
     }
+    let mut default_confirmed = false;
+    if let (Some(control), Some(playlist), Some(target)) = (
+        control,
+        playlist.as_ref(),
+        request.default_subtitle.as_deref(),
+    ) {
+        control.arm(child.pid);
+        if !control.select(
+            &playlist.to_string_lossy(),
+            target,
+            &request.subtitles,
+            cancel,
+            Duration::from_secs(8),
+        ) {
+            let tracks = control.state();
+            drop(control);
+            if child.stop().is_err() {
+                return player_failure(
+                    "default_subtitle_unconfirmed",
+                    "MPC-HC could not confirm the requested subtitle or that the new player stopped",
+                );
+            }
+            if cancel.is_cancelled() {
+                return json!({"state":"cancelled"});
+            }
+            if let Some(fallback) = mpv_fallback(profile, request.subtitles.len()) {
+                let mut result = launch(request, &fallback, profile, media, cancel);
+                result["requested_player"] =
+                    json!(request.player.map(Player::key).unwrap_or("auto"));
+                result["player_fallback_from"] = json!("mpc");
+                result["player_fallback_reason"] = json!("default_subtitle_unconfirmed");
+                return result;
+            }
+            let mut result = player_failure(
+                "default_subtitle_unconfirmed",
+                "MPC-HC could not confirm the requested subtitle; the new player was stopped",
+            );
+            result["error"]["available_track_names"] = json!(tracks.names);
+            result["error"]["native_api_connected"] = json!(tracks.connected);
+            result["error"]["native_track_state"] = json!(tracks.current);
+            return result;
+        }
+        default_confirmed = true;
+    }
     let mut result = json!({"state":"submitted","player":choice.player.label(),"completion_confirmed":false,
         "requested_player":request.player.map(Player::key).unwrap_or("auto"),"process_id":child.pid,
         "evidence_source":"player_process_started","playback_confirmed":false,"submitted_subtitle_paths":request.subtitles,
         "subtitle_count":request.subtitles.len(),"default_subtitle_path":request.default_subtitle,
-        "default_subtitle_confirmed":false,"media_kind":if media.network {"https"} else {"local_file"}});
+        "default_subtitle_confirmed":default_confirmed,"media_kind":if media.network {"https"} else {"local_file"}});
     if let Some(file) = playlist {
         result["playlist_file"] = json!(file);
     }
@@ -566,6 +614,26 @@ fn launch(request: &Request, choice: &Choice, profile: &Path, media: &Media) -> 
         });
     }
     result
+}
+
+fn mpv_fallback(profile: &Path, subtitles: usize) -> Option<Choice> {
+    let path = profile.join("playback.json");
+    let settings = match fs::File::open(path) {
+        Ok(file) => {
+            let mut bytes = Vec::new();
+            file.take(1024 * 1024 + 1).read_to_end(&mut bytes).ok()?;
+            if bytes.len() > 1024 * 1024 {
+                return None;
+            }
+            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()?
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(_) => return None,
+    };
+    select_configured(&settings, Some(Player::Mpv), subtitles)
+        .ok()
+        .flatten()
+        .filter(|choice| choice.player == Player::Mpv)
 }
 
 fn arguments(
@@ -596,11 +664,15 @@ fn arguments(
             args
         }
         Player::Mpc => {
-            let target = if let Some(title) = &request.title {
-                let content = format!(
-                    "\u{feff}MPCPLAYLIST\r\n1,type,0\r\n1,label,{title}\r\n1,filename,{}\r\n",
-                    media.target
-                );
+            let target = if request.title.is_some() || !request.subtitles.is_empty() {
+                let mut content = String::from("\u{feff}MPCPLAYLIST\r\n1,type,0\r\n");
+                if let Some(title) = &request.title {
+                    content.push_str(&format!("1,label,{title}\r\n"));
+                }
+                content.push_str(&format!("1,filename,{}\r\n", media.target));
+                for subtitle in &request.subtitles {
+                    content.push_str(&format!("1,subtitle,{subtitle}\r\n"));
+                }
                 let path = auxiliary_file(profile, "selected.mpcpl", content.as_bytes())?;
                 let target = path.to_string_lossy().into_owned();
                 playlist = Some(path);

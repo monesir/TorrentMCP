@@ -68,6 +68,7 @@ fn failure(code: &str, message: &str) -> Value {
 }
 
 impl ExecutionBridge {
+    #[cfg(test)]
     async fn run(
         &self,
         script: &str,
@@ -254,9 +255,7 @@ impl ExecutionBridge {
         }
         #[cfg(windows)]
         if tool == "play" {
-            if let Some(result) = Box::pin(playback::try_play(&arguments, stream_profile, cancel.clone())).await {
-                return result;
-            }
+            return Box::pin(playback::play(&arguments, stream_profile, cancel)).await;
         }
         if tool == "subtitle_download" {
             return Box::pin(subtitle_download::download(arguments, stream_profile, cancel)).await;
