@@ -41,7 +41,7 @@ def main():
                 for line in self.p.stdout:self.q.put(json.loads(line))
             threading.Thread(target=reader,daemon=True).start()
             self.request('initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'media-operations-verifier','version':'1'}})
-            tools=self.request('tools/list',{})['tools'];assert len(tools)==31
+            tools=self.request('tools/list',{})['tools'];assert len(tools)==32
             assert {'storage','subtitle_deduplicate','media_mux','download_watch'}<={t['name'] for t in tools}
         def request(self,method,params):
             self.counter+=1;self.p.stdin.write(json.dumps({'jsonrpc':'2.0','id':self.counter,'method':method,'params':params})+'\n');self.p.stdin.flush()

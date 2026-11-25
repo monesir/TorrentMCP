@@ -22,3 +22,4 @@ mod torrentio;
 mod progressive_search;
 mod request_state;
 mod subtitle_diagnostics;
+mod subtitle_text_comparison;

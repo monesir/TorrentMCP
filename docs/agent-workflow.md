@@ -89,3 +89,34 @@ Review overlaps and signs or song styles in context. Both can be intentional
 in styled subtitles. The report does not verify dialogue completeness,
 translation quality, language or synchronization. Use a chosen dialogue
 reference with compare_subtitles to check timing.
+
+## Translation quality review
+
+Use compare_subtitle_text on a selected reference and one to four local
+SRT, VTT, ASS or SSA candidates in the same target language. Reference roles
+are peer for that same language, original for original-language dialogue,
+and pivot for a translation used as an indirect reference. Language and
+reference role describe the caller's selection.
+
+Use files for the same cut with compatible timing. If a constant offset has
+already been measured, supply time_offset_ms. It is added to the candidate
+timestamps for alignment, and the excerpts retain original file timestamps.
+The tool groups overlapping cues, including one-to-many or many-to-one
+segmentation. Dense simultaneous tracks and many-to-many groups report
+ambiguous_overlap. Unpaired cues can result from edits, timing or signs.
+They require context before they can support a claim of missing dialogue.
+
+By default, six anchors span the reference cue order. Ask for up to twelve,
+or use range_seconds with start and end to inspect a passage. Each candidate
+reports whole-file alignment counts and excerpts for the shared anchors.
+Excerpts show cue IDs, timestamps and bounded text. Original files are
+read-only and identified by SHA256. Tool errors identify unreadable files
+while other candidates can still return evidence.
+
+The agent reviews fluency, consistency of names and terms, tone and idiom.
+With an original reference it also checks meaning, negation, omissions and
+additions in the shown dialogue. A pivot supports indirect findings and a
+peer supports fluency and consistency comparisons. Cite timestamps and
+specific examples, widen the sample when evidence is mixed, and disclose
+uncertain alignments and coverage before giving a preference. Check
+synchronization separately with compare_subtitles.

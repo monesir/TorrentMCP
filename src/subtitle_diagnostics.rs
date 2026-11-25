@@ -2,7 +2,12 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs::File, io::Read, path::PathBuf, sync::OnceLock};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 use tokio_util::sync::CancellationToken;
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
@@ -21,11 +26,20 @@ struct Request {
 fn default_reading_speed() -> f64 {
     25.0
 }
-struct Cue {
-    start: f64,
-    end: f64,
-    text: String,
-    style: String,
+pub(crate) struct Cue {
+    pub(crate) start: f64,
+    pub(crate) end: f64,
+    pub(crate) text: String,
+    pub(crate) style: String,
+}
+
+pub(crate) struct SubtitleDocument {
+    pub(crate) cues: Vec<Cue>,
+    pub(crate) invalid: usize,
+    pub(crate) sha256: String,
+    bytes: usize,
+    format: String,
+    encoding: &'static str,
 }
 
 pub(crate) async fn call(args: Value, cancel: CancellationToken) -> Value {
@@ -38,10 +52,6 @@ pub(crate) async fn call(args: Value, cancel: CancellationToken) -> Value {
 fn inspect(args: Value, cancel: &CancellationToken) -> Result<Value, String> {
     let request: Request = serde_json::from_value(args).map_err(|e| e.to_string())?;
     let path = &request.subtitle_path;
-    let path_text = path.to_string_lossy();
-    if !path.is_absolute() || path_text.contains("://") || path_text.starts_with("\\\\") {
-        return Err("Choose an absolute local subtitle path; no network reads".into());
-    }
     if request
         .media_duration_seconds
         .is_some_and(|n| !n.is_finite() || n <= 0.0 || n > 86400.0)
@@ -63,29 +73,14 @@ fn inspect(args: Value, cancel: &CancellationToken) -> Result<Value, String> {
     if cancel.is_cancelled() {
         return Err("Subtitle diagnostics cancelled".into());
     }
-    if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
-        return Err("Not a regular subtitle file".into());
-    }
-    let file = File::open(path).map_err(|_| "Subtitle unreadable")?;
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err("Subtitle exceeds 8 MiB limit".into());
-    }
-    let (text, encoding) = decode(&bytes)?;
-    let extension = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let (mut cues, invalid) = match extension.as_str() {
-        "ass" | "ssa" => parse_ass(&text)?,
-        "srt" => parse_srt(&text)?,
-        "vtt" => parse_vtt(&text)?,
-        _ => return Err("Unsupported subtitle format; use SRT, VTT, ASS or SSA".into()),
-    };
+    let SubtitleDocument {
+        mut cues,
+        invalid,
+        sha256,
+        bytes,
+        format,
+        encoding,
+    } = read_subtitle(path)?;
     if cancel.is_cancelled() {
         return Err("Subtitle diagnostics cancelled".into());
     }
@@ -189,7 +184,7 @@ fn inspect(args: Value, cancel: &CancellationToken) -> Result<Value, String> {
         issues.push("expected_script_not_observed");
     }
     Ok(
-        json!({"schema_version":1,"state":"completed","subtitle_path":path,"sha256":format!("{:x}",Sha256::digest(&bytes)),"bytes":bytes.len(),"format":extension,"encoding":encoding,
+        json!({"schema_version":1,"state":"completed","subtitle_path":path,"sha256":sha256,"bytes":bytes,"format":format,"encoding":encoding,
         "assessment":if issues.is_empty(){"no_structural_issues_detected"}else{"needs_review"},"issues":issues,
         "cues":{"valid":cues.len(),"invalid":invalid,"out_of_order":out_of_order,"overlapping":overlap,"empty_text":empty,"high_estimated_reading_speed":fast,"signs_or_song_style_hints":signs_style},
         "timing":{"first_seconds":first,"last_seconds":last,"active_seconds":active,"supplied_media_duration_seconds":request.media_duration_seconds,"duration_source":request.media_duration_seconds.map(|_|"caller_unverified"),"active_fraction":request.media_duration_seconds.map(|d|active/d),"last_cue_fraction":request.media_duration_seconds.and_then(|d|last.map(|end|end/d))},
@@ -197,6 +192,49 @@ fn inspect(args: Value, cancel: &CancellationToken) -> Result<Value, String> {
         "synchronization_verified":false,"language_verified":false,"translation_quality_verified":false,"completeness_verified":false,"file_modified":false,
         "limitations":["Structural and script hints only; no dialogue, semantic translation or synchronization check.","Overlap is common in styled anime subtitles. Signs/song styles and early end can be intentional; the agent reviews them.","A whole-work timing span or active-time ratio does not prove complete dialogue coverage. Reading speed is an approximate visible-character metric."]}),
     )
+}
+
+pub(crate) fn read_subtitle(path: &Path) -> Result<SubtitleDocument, String> {
+    let path_text = path.to_string_lossy();
+    // Windows recognizes both slash styles in UNC paths.
+    let has_network_prefix = path_text
+        .as_bytes()
+        .get(..2)
+        .is_some_and(|prefix| prefix.iter().all(|&byte| matches!(byte, b'/' | b'\\')));
+    if !path.is_absolute() || path_text.contains("://") || has_network_prefix {
+        return Err("Choose an absolute local subtitle path; no network reads".into());
+    }
+    if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        return Err("Not a regular subtitle file".into());
+    }
+    let file = File::open(path).map_err(|_| "Subtitle unreadable")?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("Subtitle exceeds 8 MiB limit".into());
+    }
+    let (text, encoding) = decode(&bytes)?;
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let (cues, invalid) = match extension.as_str() {
+        "ass" | "ssa" => parse_ass(&text)?,
+        "srt" => parse_srt(&text)?,
+        "vtt" => parse_vtt(&text)?,
+        _ => return Err("Unsupported subtitle format; use SRT, VTT, ASS or SSA".into()),
+    };
+    Ok(SubtitleDocument {
+        cues,
+        invalid,
+        sha256: format!("{:x}", Sha256::digest(&bytes)),
+        bytes: bytes.len(),
+        format: extension,
+        encoding,
+    })
 }
 
 fn decode(bytes: &[u8]) -> Result<(String, &'static str), String> {
@@ -429,7 +467,7 @@ fn ass_values(value: &str, count: usize, text_position: usize) -> Option<Vec<&st
     values.extend(right.into_iter().rev());
     Some(values)
 }
-fn visible_text(text: &str) -> String {
+pub(crate) fn visible_text(text: &str) -> String {
     static TAGS: OnceLock<regex::Regex> = OnceLock::new();
     let tags = TAGS.get_or_init(|| regex::Regex::new(r"\{[^}]*\}|<[^>]*>").unwrap());
     html_escape::decode_html_entities(
@@ -448,6 +486,20 @@ pub(crate) fn schema() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejects_unc_subtitle_paths_before_opening_them() {
+        for path in [
+            "//example.invalid/share/dialogue.srt",
+            r"\\example.invalid\share\dialogue.srt",
+        ] {
+            assert!(
+                read_subtitle(Path::new(path))
+                    .err()
+                    .unwrap()
+                    .contains("no network reads")
+            );
+        }
+    }
     fn inspect_bytes(bytes: &[u8], extension: &str, duration: f64) -> (Value, tempfile::TempDir) {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(format!("subtitle.{extension}"));

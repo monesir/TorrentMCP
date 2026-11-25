@@ -23,6 +23,7 @@ def main():
     parser.add_argument('--expected-tools', type=int, required=True)
     parser.add_argument('--anime-fixture', type=Path)
     parser.add_argument('--live-search', action='store_true')
+    parser.add_argument('--subtitle-text-comparison', action='store_true')
     args = parser.parse_args()
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -46,6 +47,8 @@ def main():
         assert {'search_start', 'search_status', 'search_cancel', 'request_state'} <= names
         if args.anime_fixture:
             assert 'subtitle_validate' in names
+        if args.subtitle_text_comparison:
+            assert 'compare_subtitle_text' in names
         return client, names
 
     def call(client, name, arguments, fail=False):
@@ -132,6 +135,61 @@ def main():
             assert result['cues']['valid'] == 37 and 'ends_early_against_supplied_duration' in result['issues']
             assert before == {str(path): digest(path) for path in inputs}
             check('real_anime_srt_ass_and_short_candidate', cue_count=296, short_cue_count=37, original_sha256=before)
+
+        if args.subtitle_text_comparison:
+            assert args.anime_fixture, 'Use the real anime fixture for the same-language comparison'
+            peer = call(client, 'compare_subtitle_text', {
+                'reference': {'path': str(inputs[0]), 'role': 'peer', 'language': 'ar'},
+                'candidates': [{'id': 'real-ass', 'path': str(inputs[1]), 'language': 'ar'},
+                               {'id': 'short-srt', 'path': str(short), 'language': 'ar'}],
+            })
+            assert peer['state'] == 'completed' and peer['reference']['role'] == 'peer'
+            assert peer['reference']['sha256'] == before[str(inputs[0])]
+            real, truncated = peer['candidates']
+            assert real['input']['sha256'] == before[str(inputs[1])]
+            assert real['evidence']['full_file_summary']['time_aligned_groups'] > 200
+            assert truncated['evidence']['full_file_summary']['reference_only_cues'] > 200
+            assert len(peer['anchor_cues']) == 6
+            for candidate in (real, truncated):
+                assert sorted(cue for group in candidate['evidence']['samples'] for cue in group['reference_anchor_cues']) == sorted(peer['anchor_cues'])
+            assert before == {str(path): digest(path) for path in inputs}
+            check('real_same_language_text_review', reference_anchors=peer['anchor_cues'], candidates=[
+                {'id': row['id'], 'summary': row['evidence']['full_file_summary']} for row in peer['candidates']])
+
+            def srt(path, entries):
+                path.write_text('\n\n'.join(
+                    f'{i}\n{module.timestamp(start)} --> {module.timestamp(end)}\n{text}'
+                    for i, (start, end, text) in enumerate(entries, 1)) + '\n', encoding='utf-8')
+
+            original_track = root / 'comparison-original-ja.srt'
+            pivot_track = root / 'comparison-pivot-en.srt'
+            faithful = root / 'comparison-ar-a.srt'
+            changed = root / 'comparison-ar-b.srt'
+            srt(original_track, [(2, 6, '今は行かない。'), (10, 13, '鍵を置いてきた。')])
+            srt(pivot_track, [(2, 6, 'I will not go now.'), (10, 13, 'I left the key behind.')])
+            srt(faithful, [(2, 4, 'لن أذهب'), (4, 6, 'الآن.'), (10, 13, 'تركت المفتاح.')])
+            srt(changed, [(2, 6, 'سأذهب الآن.'), (10, 13, 'تركت المفتاح.')])
+            track_hashes = {str(path): digest(path) for path in (original_track, pivot_track, faithful, changed)}
+            choices = [{'id': 'a', 'path': str(faithful), 'language': 'ar'},
+                       {'id': 'b', 'path': str(changed), 'language': 'ar'}]
+            for role, path, language, expected in (
+                ('original', original_track, 'ja', '今は行かない。'),
+                ('pivot', pivot_track, 'en', 'I will not go now.'),
+            ):
+                compared = call(client, 'compare_subtitle_text', {
+                    'reference': {'path': str(path), 'role': role, 'language': language},
+                    'candidates': choices, 'range_seconds': {'start': 1, 'end': 7},
+                })
+                assert compared['state'] == 'completed' and compared['reference']['role'] == role
+                assert compared['translation_quality_assessed'] is False and compared['synchronization_verified'] is False
+                first, second = [candidate['evidence']['samples'][0] for candidate in compared['candidates']]
+                assert first['reference'][0]['text'] == second['reference'][0]['text'] == expected
+                assert [cue['text'] for cue in first['candidate']] == ['لن أذهب', 'الآن.']
+                assert [cue['text'] for cue in second['candidate']] == ['سأذهب الآن.']
+                assert first['alignment'] == second['alignment'] == 'time_aligned'
+                assert first['text_relation'] is None
+                check('controlled_cross_language_review', reference_role=role, candidates=['a', 'b'])
+            assert track_hashes == {path: digest(path) for path in track_hashes}
 
         if args.live_search:
             criteria = {'search': {'query': 'Mushoku Tensei S02', 'category': 'anime', 'sources': ['nyaasi', 'animetosho_community_006']}, 'analysis': {'target': {'title': 'Mushoku Tensei', 'season': 2}}, 'limits': {'timeout_seconds': 6, 'parallel_sources': 2, 'results_per_source': 10}, 'max_results': 5}
