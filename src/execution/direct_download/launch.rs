@@ -1,12 +1,12 @@
 use super::Config;
-use crate::execution::windows_process::quote_windows;
+use crate::execution::windows_process::{DownloadProcess, quote_windows};
 use data_encoding::BASE64;
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
     process::Stdio,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
@@ -158,6 +158,7 @@ async fn aria2(
         return failed(requested, filename);
     };
     let (argv, actual_name) = aria2_arguments(url, directory, filename);
+    let issued_at = SystemTime::now();
     let claim = send_wmi(&executable, &argv, cancel).await;
     let (pid, method) = match claim {
         Wmi::Accepted(pid) => (pid, "wmi"),
@@ -184,6 +185,12 @@ async fn aria2(
     let mut reply = json!({"filename":filename,"client":"Aria2","state":"submitted",
         "process_id":pid,"launch_method":method});
     if !magnet && let Some(name) = actual_name {
+        if let Some(created) = DownloadProcess::open(pid)
+            .ok()
+            .and_then(|process| process.matches_launch(&executable, issued_at))
+        {
+            reply["process_creation_filetime"] = json!(created.to_string());
+        }
         let raw = directory.join(name);
         if let Ok(path) = std::path::absolute(&raw) {
             let resolved = path

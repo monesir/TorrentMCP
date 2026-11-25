@@ -1,6 +1,6 @@
 //! Detached verification of a single acknowledged local aria2 submission.
 mod postprocessing;
-use super::{ExecutionBridge, local_job, status, storage};
+use super::{ExecutionBridge, local_job, status, storage, windows_process::DownloadProcess};
 use postprocessing::Postprocessing;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -100,7 +100,7 @@ impl Watch {
         })
     }
 
-    fn check_submission(&self, config: &Path) -> Result<(), String> {
+    fn check_submission(&self, config: &Path) -> Result<Option<(u32, u64)>, String> {
         let record = local_job::read_record(&receipt_path(config, &self.download_job_id))?
             .unwrap_or_default();
         let result = record.get("result").cloned().unwrap_or(Value::Null);
@@ -111,7 +111,7 @@ impl Watch {
                 "Watcher requires an acknowledged local download, not cloud preparation".into(),
             );
         }
-        let count = result["submissions"]
+        let mut matching = result["submissions"]
             .as_array()
             .into_iter()
             .flatten()
@@ -125,12 +125,16 @@ impl Watch {
                         .and_then(|path| resolve(Path::new(path)).ok())
                         .as_ref()
                         == Some(&self.resolved_target)
-            })
-            .count();
-        if count != 1 {
+            });
+        let submission = matching.next();
+        if submission.is_none() || matching.next().is_some() {
             return Err("target_path must match exactly one recorded aria2 submission; legacy receipts need a new download submission".into());
         }
-        Ok(())
+        Ok(submission.and_then(|item| {
+            let pid = u32::try_from(item["process_id"].as_u64()?).ok()?;
+            let created = item["process_creation_filetime"].as_str()?.parse().ok()?;
+            Some((pid, created))
+        }))
     }
 
     fn claim(&self, folder: &Path) -> PathBuf {
@@ -293,14 +297,21 @@ pub async fn run_worker(id: &str) -> Result<(), String> {
         Duration::from_secs_f64((plan.deadline_at - now()).clamp(0.0, plan.timeout_seconds as f64));
     let deadline = Instant::now() + wait;
     let outcome = (|| {
-        plan.check_submission(&config)?;
+        let process_identity = plan.check_submission(&config)?;
         update(&config, id, &mut result, "waiting_download")?;
-        let verified = verify(&plan, deadline)?;
+        let process = process_identity.and_then(|(pid, created)| {
+            let process = DownloadProcess::open(pid).ok()?;
+            (process.creation_time().ok()? == created).then_some(process)
+        });
+        let verified = verify(&plan, deadline, process.as_ref())?;
         result["completion_confirmed"] = json!(true);
         result["integrity_verified"] = json!(plan.expected_sha256.is_some());
         result["completion_basis"] = json!(
             "Exact selected size, absent aria2 control file and stable file; optional SHA256"
         );
+        if process.is_some() && plan.expected_sha256.is_none() {
+            result["completion_evidence"] = json!("aria2_successful_exit");
+        }
         result["sync_results"] = json!([]);
         Ok::<_, String>(verified)
     })();
@@ -332,7 +343,11 @@ pub async fn run_worker(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn verify(plan: &Watch, deadline: Instant) -> Result<Option<File>, String> {
+fn verify(
+    plan: &Watch,
+    deadline: Instant,
+    process: Option<&DownloadProcess>,
+) -> Result<File, String> {
     let filename = plan
         .resolved_target
         .file_name()
@@ -340,18 +355,32 @@ fn verify(plan: &Watch, deadline: Instant) -> Result<Option<File>, String> {
     let mut sidecar = filename.to_os_string();
     sidecar.push(".aria2");
     let control = plan.resolved_target.with_file_name(sidecar);
-    // Keep the conservative two-second window when no digest was selected.
-    // An exact digest and a read handle that excludes writers allow shorter polling.
-    let interval = if plan.expected_sha256.is_some() {
+    // Legacy receipts can still prove stability with the original window.
+    let process = process.filter(|_| plan.expected_sha256.is_none());
+    let interval = if plan.expected_sha256.is_some() || process.is_some() {
         Duration::from_millis(100)
     } else {
         Duration::from_secs(1)
     };
     let mut previous = None;
     let mut stable = 0;
+    let mut exited = false;
     let (confirmed, mut verified) = loop {
         if Instant::now() >= deadline {
             return Err("Download watcher deadline expired; no postprocessing".into());
+        }
+        if let Some(process) = process.filter(|_| !exited) {
+            match process
+                .exit_code()
+                .map_err(|_| "Could not confirm the aria2 exit code")?
+            {
+                None => {
+                    thread::sleep(interval.min(deadline.saturating_duration_since(Instant::now())));
+                    continue;
+                }
+                Some(0) => exited = true,
+                Some(_) => return Err("aria2 exited unsuccessfully; no postprocessing".into()),
+            }
         }
         if control_missing(&control)
             && let Ok(info) = fs::metadata(&plan.resolved_target)
@@ -371,10 +400,7 @@ fn verify(plan: &Watch, deadline: Instant) -> Result<Option<File>, String> {
                 0
             };
             previous = Some(snapshot);
-            if snapshot.0 == plan.expected_size_bytes && stable >= 2 {
-                if plan.expected_sha256.is_none() {
-                    break (snapshot, None);
-                }
+            if snapshot.0 == plan.expected_size_bytes && (exited || stable >= 2) {
                 // Windows refuses this open while an existing handle can write
                 // or delete. Keep the handle through any postprocessing.
                 match OpenOptions::new()
@@ -382,7 +408,7 @@ fn verify(plan: &Watch, deadline: Instant) -> Result<Option<File>, String> {
                     .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
                     .open(&plan.resolved_target)
                 {
-                    Ok(file) if control_missing(&control) => break (snapshot, Some(file)),
+                    Ok(file) if control_missing(&control) => break (snapshot, file),
                     Ok(_) => (),
                     Err(error) if matches!(error.raw_os_error(), Some(32 | 33 | 2 | 3)) => (),
                     Err(_) => return Err("Could not lock downloaded file for verification".into()),
@@ -396,7 +422,7 @@ fn verify(plan: &Watch, deadline: Instant) -> Result<Option<File>, String> {
         }
         thread::sleep(interval.min(deadline.saturating_duration_since(Instant::now())));
     };
-    if let (Some(expected), Some(file)) = (&plan.expected_sha256, verified.as_mut()) {
+    if let Some(expected) = &plan.expected_sha256 {
         let mut digest = Sha256::new();
         let mut remaining = plan.expected_size_bytes;
         let mut chunk = vec![0; 1024 * 1024];
@@ -405,7 +431,8 @@ fn verify(plan: &Watch, deadline: Instant) -> Result<Option<File>, String> {
                 return Err("Watcher deadline expired during integrity check".into());
             }
             let count = remaining.min(chunk.len() as u64) as usize;
-            file.read_exact(&mut chunk[..count])
+            verified
+                .read_exact(&mut chunk[..count])
                 .map_err(|_| "Downloaded file changed during integrity check")?;
             digest.update(&chunk[..count]);
             remaining -= count as u64;
@@ -525,16 +552,52 @@ mod tests {
         let marker = path.with_file_name("video.mkv.aria2");
         fs::write(&marker, b"in progress").unwrap();
         let deadline = || Instant::now() + Duration::from_millis(400);
-        assert!(verify(&plan, deadline()).is_err());
+        assert!(verify(&plan, deadline(), None).is_err());
         fs::remove_file(&marker).unwrap();
         let writer = OpenOptions::new().write(true).open(&path).unwrap();
-        assert!(verify(&plan, deadline()).is_err());
+        assert!(verify(&plan, deadline(), None).is_err());
         drop(writer);
-        let locked = verify(&plan, Instant::now() + Duration::from_secs(2))
-            .unwrap()
-            .unwrap();
+        let locked = verify(&plan, Instant::now() + Duration::from_secs(2), None).unwrap();
         assert!(OpenOptions::new().write(true).open(&path).is_err());
         drop(locked);
         assert!(OpenOptions::new().write(true).open(&path).is_ok());
+    }
+
+    #[test]
+    fn no_digest_waits_for_the_observed_downloader_and_rejects_its_failure() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("video.mkv");
+        fs::write(&path, b"full size").unwrap();
+        let plan = Watch {
+            download_job_id: "b".repeat(32),
+            resolved_target: resolve(&path).unwrap(),
+            target_path: path,
+            expected_size_bytes: 9,
+            expected_sha256: None,
+            timeout_seconds: 5,
+            deadline_at: now() + 5.0,
+            postprocessing: Postprocessing::default(),
+        };
+        let mut child = Command::new("cmd.exe")
+            .args(["/D", "/Q", "/C", "set /p line= & exit /b 7"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let process = DownloadProcess::open(child.id()).unwrap();
+        let blocked = verify(
+            &plan,
+            Instant::now() + Duration::from_millis(250),
+            Some(&process),
+        );
+        drop(child.stdin.take());
+        assert_eq!(child.wait().unwrap().code(), Some(7));
+        assert!(blocked.unwrap_err().contains("deadline"));
+        let failed = verify(
+            &plan,
+            Instant::now() + Duration::from_secs(1),
+            Some(&process),
+        );
+        assert!(failed.unwrap_err().contains("exited unsuccessfully"));
     }
 }

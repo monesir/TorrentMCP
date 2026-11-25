@@ -3,19 +3,20 @@ use std::{
     ffi::OsString,
     io,
     os::windows::{
-        ffi::OsStrExt,
+        ffi::{OsStrExt, OsStringExt},
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::Path,
     ptr,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use windows_sys::Win32::{
-    Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::{
         CREATE_NEW_PROCESS_GROUP, CreateProcessW, DETACHED_PROCESS, GetExitCodeProcess,
-        PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTUPINFOW, TerminateProcess,
-        WaitForSingleObject,
+        GetProcessTimes, OpenProcess, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, STARTF_USESHOWWINDOW, STARTUPINFOW,
+        TerminateProcess, WaitForSingleObject,
     },
 };
 
@@ -77,21 +78,7 @@ impl InteractiveChild {
     }
 
     pub(super) fn wait(&self, timeout: Duration) -> io::Result<Option<u32>> {
-        let millis = timeout.as_millis().min((u32::MAX - 1) as u128) as u32;
-        // The owned process handle remains valid throughout both Win32 calls.
-        let event = unsafe { WaitForSingleObject(self.handle.as_raw_handle(), millis) };
-        match event {
-            WAIT_TIMEOUT => Ok(None),
-            WAIT_OBJECT_0 => {
-                let mut exit_code = 0;
-                if unsafe { GetExitCodeProcess(self.handle.as_raw_handle(), &mut exit_code) } == 0 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(Some(exit_code))
-                }
-            }
-            _ => Err(io::Error::last_os_error()),
-        }
+        wait_for_exit(&self.handle, timeout)
     }
 
     pub(super) fn stop(&self) -> io::Result<()> {
@@ -111,6 +98,85 @@ impl InteractiveChild {
         self.wait(Duration::from_secs(5))?
             .map(|_| ())
             .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "Player stop was not confirmed"))
+    }
+}
+
+pub(super) struct DownloadProcess(OwnedHandle);
+
+impl DownloadProcess {
+    pub(super) fn open(pid: u32) -> io::Result<Self> {
+        let raw = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        };
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(unsafe { OwnedHandle::from_raw_handle(raw) }))
+    }
+
+    pub(super) fn creation_time(&self) -> io::Result<u64> {
+        let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+        let success = unsafe {
+            GetProcessTimes(
+                self.0.as_raw_handle(),
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        if success == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
+    }
+
+    pub(super) fn matches_launch(&self, program: &Path, issued_at: SystemTime) -> Option<u64> {
+        const FILETIME_UNIX_EPOCH: u64 = 116_444_736_000_000_000;
+        let issued = issued_at.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+        let earliest =
+            FILETIME_UNIX_EPOCH.checked_add(u64::try_from(issued.as_nanos() / 100).ok()?)?;
+        let created = self.creation_time().ok()?;
+        // The Windows process timestamp and SystemTime can differ by a clock tick.
+        if created < earliest.saturating_sub(200_000) {
+            return None;
+        }
+        let mut path = vec![0u16; 32_768];
+        let mut length = path.len() as u32;
+        if unsafe {
+            QueryFullProcessImageNameW(self.0.as_raw_handle(), 0, path.as_mut_ptr(), &mut length)
+        } == 0
+        {
+            return None;
+        }
+        let image = std::path::PathBuf::from(OsString::from_wide(&path[..length as usize]));
+        (image.canonicalize().ok()? == program.canonicalize().ok()?).then_some(created)
+    }
+
+    pub(super) fn exit_code(&self) -> io::Result<Option<u32>> {
+        wait_for_exit(&self.0, Duration::ZERO)
+    }
+}
+
+fn wait_for_exit(handle: &OwnedHandle, timeout: Duration) -> io::Result<Option<u32>> {
+    let millis = timeout.as_millis().min((u32::MAX - 1) as u128) as u32;
+    // The owned process handle remains valid throughout both Win32 calls.
+    let event = unsafe { WaitForSingleObject(handle.as_raw_handle(), millis) };
+    match event {
+        WAIT_TIMEOUT => Ok(None),
+        WAIT_OBJECT_0 => {
+            let mut exit_code = 0;
+            if unsafe { GetExitCodeProcess(handle.as_raw_handle(), &mut exit_code) } == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(Some(exit_code))
+            }
+        }
+        _ => Err(io::Error::last_os_error()),
     }
 }
 
