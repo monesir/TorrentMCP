@@ -21,6 +21,8 @@ mod storage;
 mod watch;
 #[cfg(windows)]
 pub use watch::run_worker as run_watch_worker;
+#[cfg(windows)]
+pub mod episode_monitor;
 use crate::{
     SearchError,
     media::{

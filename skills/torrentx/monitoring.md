@@ -1,6 +1,6 @@
 # Episode follow-up for an agent
 
-`series_monitor.py` stores tracking progress and prepares the next episode request.
+`torrentx monitor` stores tracking progress and prepares the next episode request on Windows.
 The agent researches the identity, searches chosen sources, selects the exact
 release/files and calls the independent download tools. `check` does not search
 the recent Real-Debrid library, pick a release, download subtitles or start a
@@ -14,8 +14,8 @@ exclude debrid routing. Registration uses the supplied title/season; no title
 resolution is performed as a hidden side effect.
 
 ```powershell
-python series_monitor.py add "Chosen show" 2 0
-python series_monitor.py check
+torrentx monitor add "Chosen show" --season 2 --current-episode 0
+torrentx monitor check
 ```
 
 The reply contains `needs_agent_decision`, the episode range, the quality request
@@ -23,8 +23,8 @@ and source policy. After explicit download submission, schedule `download_watch`
 for its exact selected file. Record both returned job IDs:
 
 ```powershell
-python series_monitor.py record "Chosen show" 2 1 DOWNLOAD_JOB_ID WATCH_JOB_ID
-python series_monitor.py check
+torrentx monitor record "Chosen show" 2 1 DOWNLOAD_JOB_ID WATCH_JOB_ID
+torrentx monitor check
 ```
 
 Only a matching watcher with `state:completed` and `completion_confirmed:true`
@@ -40,3 +40,8 @@ recovering the operation, add `--replace-failed` to `record` to replace that
 pending watcher; active watchers cannot be replaced. A matching duplicate record
 returns `already_recorded`. Desktop clients without a supported completion
 watcher remain unconfirmed; this module does not invent their completion.
+
+`torrentx monitor list` shows private tracker names and routing policy while
+keeping RSS URLs and passkeys in the local settings. Existing setup tools and the
+standalone `series_monitor.py` remain available for tracker registration. Both use
+the same records and cross-process lock.
