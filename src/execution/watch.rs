@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    os::windows::process::CommandExt,
+    os::windows::{fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -295,17 +295,17 @@ pub async fn run_worker(id: &str) -> Result<(), String> {
     let outcome = (|| {
         plan.check_submission(&config)?;
         update(&config, id, &mut result, "waiting_download")?;
-        verify(&plan, deadline)?;
+        let verified = verify(&plan, deadline)?;
         result["completion_confirmed"] = json!(true);
         result["integrity_verified"] = json!(plan.expected_sha256.is_some());
         result["completion_basis"] = json!(
             "Exact selected size, absent aria2 control file and stable file; optional SHA256"
         );
         result["sync_results"] = json!([]);
-        Ok::<_, String>(())
+        Ok::<_, String>(verified)
     })();
     let outcome = match outcome {
-        Ok(()) if plan.postprocessing.requested() => {
+        Ok(_verified_file) if plan.postprocessing.requested() => {
             async {
                 update(&config, id, &mut result, "download_completed")?;
                 plan.postprocessing.validate(&plan.resolved_target)?;
@@ -315,7 +315,7 @@ pub async fn run_worker(id: &str) -> Result<(), String> {
             }
             .await
         }
-        Ok(()) => Ok("completed".to_owned()),
+        Ok(_) => Ok("completed".to_owned()),
         Err(message) => Err(message),
     };
     let state = match outcome {
@@ -332,7 +332,7 @@ pub async fn run_worker(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn verify(plan: &Watch, deadline: Instant) -> Result<(), String> {
+fn verify(plan: &Watch, deadline: Instant) -> Result<Option<File>, String> {
     let filename = plan
         .resolved_target
         .file_name()
@@ -340,13 +340,20 @@ fn verify(plan: &Watch, deadline: Instant) -> Result<(), String> {
     let mut sidecar = filename.to_os_string();
     sidecar.push(".aria2");
     let control = plan.resolved_target.with_file_name(sidecar);
+    // Keep the conservative two-second window when no digest was selected.
+    // An exact digest and a read handle that excludes writers allow shorter polling.
+    let interval = if plan.expected_sha256.is_some() {
+        Duration::from_millis(100)
+    } else {
+        Duration::from_secs(1)
+    };
     let mut previous = None;
     let mut stable = 0;
-    let confirmed = loop {
+    let (confirmed, mut verified) = loop {
         if Instant::now() >= deadline {
             return Err("Download watcher deadline expired; no postprocessing".into());
         }
-        if !control.exists()
+        if control_missing(&control)
             && let Ok(info) = fs::metadata(&plan.resolved_target)
             && info.is_file()
         {
@@ -365,19 +372,31 @@ fn verify(plan: &Watch, deadline: Instant) -> Result<(), String> {
             };
             previous = Some(snapshot);
             if snapshot.0 == plan.expected_size_bytes && stable >= 2 {
-                break snapshot;
+                if plan.expected_sha256.is_none() {
+                    break (snapshot, None);
+                }
+                // Windows refuses this open while an existing handle can write
+                // or delete. Keep the handle through any postprocessing.
+                match OpenOptions::new()
+                    .read(true)
+                    .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
+                    .open(&plan.resolved_target)
+                {
+                    Ok(file) if control_missing(&control) => break (snapshot, Some(file)),
+                    Ok(_) => (),
+                    Err(error) if matches!(error.raw_os_error(), Some(32 | 33 | 2 | 3)) => (),
+                    Err(_) => return Err("Could not lock downloaded file for verification".into()),
+                }
+                stable = 0;
+                previous = None;
             }
         } else {
             stable = 0;
             previous = None;
         }
-        thread::sleep(
-            Duration::from_secs(1).min(deadline.saturating_duration_since(Instant::now())),
-        );
+        thread::sleep(interval.min(deadline.saturating_duration_since(Instant::now())));
     };
-    if let Some(expected) = &plan.expected_sha256 {
-        let mut file =
-            File::open(&plan.resolved_target).map_err(|_| "Could not read downloaded file")?;
+    if let (Some(expected), Some(file)) = (&plan.expected_sha256, verified.as_mut()) {
         let mut digest = Sha256::new();
         let mut remaining = plan.expected_size_bytes;
         let mut chunk = vec![0; 1024 * 1024];
@@ -398,14 +417,18 @@ fn verify(plan: &Watch, deadline: Instant) -> Result<(), String> {
     let current =
         fs::metadata(&plan.resolved_target).map_err(|_| "Could not recheck downloaded file")?;
     if Instant::now() >= deadline
-        || control.exists()
+        || !control_missing(&control)
         || resolve(&plan.target_path)? != plan.resolved_target
         || current.len() != confirmed.0
         || current.modified().ok() != Some(confirmed.1)
     {
         return Err("Downloaded file no longer matches the completion check".into());
     }
-    Ok(())
+    Ok(verified)
+}
+
+fn control_missing(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
 }
 
 fn receipt_path(config: &Path, id: &str) -> PathBuf {
@@ -477,4 +500,41 @@ fn job_id(value: &str) -> bool {
 
 fn sha256_text(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digest_does_not_bypass_aria2_marker_or_a_writer() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("video.mkv");
+        let bytes = b"exact selected bytes";
+        fs::write(&path, bytes).unwrap();
+        let plan = Watch {
+            download_job_id: "a".repeat(32),
+            target_path: path.clone(),
+            resolved_target: resolve(&path).unwrap(),
+            expected_size_bytes: bytes.len() as u64,
+            expected_sha256: Some(format!("{:x}", Sha256::digest(bytes))),
+            timeout_seconds: 5,
+            deadline_at: now() + 5.0,
+            postprocessing: Postprocessing::default(),
+        };
+        let marker = path.with_file_name("video.mkv.aria2");
+        fs::write(&marker, b"in progress").unwrap();
+        let deadline = || Instant::now() + Duration::from_millis(400);
+        assert!(verify(&plan, deadline()).is_err());
+        fs::remove_file(&marker).unwrap();
+        let writer = OpenOptions::new().write(true).open(&path).unwrap();
+        assert!(verify(&plan, deadline()).is_err());
+        drop(writer);
+        let locked = verify(&plan, Instant::now() + Duration::from_secs(2))
+            .unwrap()
+            .unwrap();
+        assert!(OpenOptions::new().write(true).open(&path).is_err());
+        drop(locked);
+        assert!(OpenOptions::new().write(true).open(&path).is_ok());
+    }
 }
