@@ -26,3 +26,4 @@ mod subtitle_text_comparison;
 mod season_audit;
 mod media_identity;
 mod episode_monitor_query;
+mod provider_library;

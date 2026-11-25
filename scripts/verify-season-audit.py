@@ -15,7 +15,7 @@ def main():
     parser.add_argument('--ffmpeg', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--anime-audit', type=Path)
-    parser.add_argument('--expected-tools', type=int, default=36)
+    parser.add_argument('--expected-tools', type=int, default=37)
     args = parser.parse_args()
     bundle = args.bundle.resolve()
     root = args.output.resolve()

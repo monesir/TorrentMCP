@@ -309,6 +309,9 @@ impl Shared {
     }
 
     async fn call(&self, tool: &str, arguments: Value, cancel: CancellationToken) -> Value {
+        if tool == "provider_library" {
+            return native_result(crate::provider_library::call(arguments, cancel).await);
+        }
         if matches!(tool, "monitor_list" | "monitor_check") {
             return native_result(crate::episode_monitor_query::call(arguments, tool == "monitor_check", cancel).await);
         }
@@ -448,7 +451,7 @@ fn native_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
 }
 
-const TOOL_NAMES: [&str; 20] = [
+const TOOL_NAMES: [&str; 21] = [
     "find",
     "search",
     "torrent_files",
@@ -469,6 +472,7 @@ const TOOL_NAMES: [&str; 20] = [
     "media_identity",
     "monitor_list",
     "monitor_check",
+    "provider_library",
 ];
 
 fn tools() -> Value {
@@ -750,6 +754,12 @@ fn tools() -> Value {
             "inputSchema":crate::episode_monitor_query::schema(true),
             "annotations":{"readOnlyHint":true,"openWorldHint":true}}),
     ]);
+    result.as_array_mut().unwrap().push(json!({
+        "name":"provider_library",
+        "description":"List and filter existing TorBox account transfers by case-insensitive name substring, exact v1 hash or ready status. Continue with next_offset. Results report account evidence and transfer IDs, without generating signed links or adding anything. Use provider_files with the exact chosen transfer ID to list its files.",
+        "inputSchema":crate::provider_library::schema(),
+        "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}
+    }));
     result.as_array_mut().unwrap().extend(crate::execution::tools());
     result
 }

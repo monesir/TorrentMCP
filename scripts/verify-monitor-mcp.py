@@ -13,6 +13,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--expected-tools', type=int, default=37)
     args = parser.parse_args()
     root = args.output.resolve()
     bundle = args.bundle.resolve()
@@ -72,7 +73,7 @@ def main():
         client.request('initialize', {'protocolVersion':'2025-06-18','capabilities':{},
                                       'clientInfo':{'name':'monitor-mcp-verifier','version':'1'}})
         names = {item['name'] for item in client.request('tools/list', {})['tools']}
-        assert len(names) == 36 and {'monitor_list','monitor_check','media_identity'} <= names
+        assert len(names) == args.expected_tools and {'monitor_list','monitor_check','media_identity'} <= names
         first = call('monitor_list', {'limit':1})
         assert first['total_shows'] == 2 and first['next_offset'] == 1
         assert first['shows'][0]['last_downloaded_episode'] == 7

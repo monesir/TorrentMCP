@@ -31,6 +31,8 @@ When the anime or TV identity is ambiguous, use `media_identity` with action sea
 
 Use `monitor_list` for saved episode follow-ups and `monitor_check` for the current next episodes and watcher issues. Supply an exact chosen TVmaze ID plus tracked title and season if you need catalog air times. A listed air time is separate from release availability. You choose the sources and the release before any independent download action.
 
+Use `provider_library` with service torbox to look for an existing account transfer before adding anything new. Filter by name, exact info hash or readiness, then follow next_offset if useful. Select an exact transfer_id for provider_files. Account listings do not establish public cache or playback availability.
+
 Without MCP, use the command line and pipe the request on stdin. Do not write request files.
 
 ```powershell

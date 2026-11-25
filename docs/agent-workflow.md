@@ -185,3 +185,19 @@ past listed air times, upcoming times, unknown dates and absent entries.
 This checks the catalog schedule rather than release availability. Anime
 follow-ups use the local snapshot in this version. The agent selects sources
 and releases before requesting any separate execution action.
+
+## Existing TorBox transfers
+
+Use provider_library with service torbox. It reads the existing account's
+torrent list through TorBox mylist using the same locally configured key as
+provider_files. Optional query, info_hash_v1 and ready_only filters combine.
+Use next_offset to continue; each call is bounded by limit (returned
+transfers) and max_pages (provider requests). The offset counts raw scanned
+rows, so a filtered page can be empty and still have more results. Refresh
+is off by default and can request a fresh provider view.
+
+Results carry transfer_id, title, hash when known, size, readiness and any
+manifest file count. Readiness uses the provider's completion flags. A
+library entry does not prove public cache availability or playback success.
+Choose a transfer and call provider_files to see its exact files. The list
+does not return signed URLs or add, start or modify transfers.
