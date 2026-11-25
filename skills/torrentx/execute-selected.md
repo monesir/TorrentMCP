@@ -1,0 +1,57 @@
+# Execute an agent-selected action
+
+The agent owns research, sources, identity, constraints, release comparison and the final explanation. Use the native tools above and the domain guide first. The Python executor never searches titles, selects quality, or interprets natural-language requests.
+
+After selecting the exact release/files, call only the MCP operation the user needs: `download`, `play`, `subtitle_search`, `subtitle_download`, `subtitle_repair_encoding`, `subtitle_shift`, `subtitle_sync`, or `execution_status` (`status` in the JSON CLI). Each is independent; downloading does not implicitly play a video, fetch a subtitle, or synchronize one.
+
+Read [the JSON execution contract](execution.md) before calling it. Prefer the independent MCP tool. Without MCP, use a UTF-8 request file and invoke the Python entry point **relative to this SKILL.md**, regardless of whether the skill is installed in Codex, Claude Code, or Antigravity:
+
+```powershell
+# Set this to the absolute path of the skill directory you actually loaded.
+$skillDir = 'C:\path\to\the\loaded\torrentx\skill'
+python (Join-Path $skillDir 'ai_assistant.py') download --request 'C:\path\to\download-request.json'
+```
+
+A saved JSON request is data. Do not interpolate the user's words into PowerShell commands. The original native `torrentx agent` interface can still use stdin as described above.
+
+Read `state`, `error`, and the result before explaining the outcome. `submitted` is a downloader acknowledgement, not a completed or verified download. `needs_selection` means return to the agent's file-selection step; `waiting_provider` means the provider is still preparing the chosen torrent. Do not retry `download` blindly: use the returned `job_id` with `status`, then the returned `transfer_id` to resume the same cloud transfer. `status` does not submit another download.
+
+Report measured facts from native inspection separately from title claims and execution state. Never relay an executor result as a claim that a release is a Studio Master, a verified Remux, the best quality, or that a file finished downloading.
+
+When locating, matching or adjusting subtitles, read [subtitles.md](subtitles.md).
+It distinguishes embedded tracks, torrent sidecars and external candidates;
+documents `torrent_subtitle_download`, release-aware `subtitle_search` and
+`subtitle_sync` against selected audio/embedded tracks or a known-synced subtitle.
+Matching evidence and `adjusted_unverified` timing are not a guarantee of synchronization.
+
+For speed, prefer `compare_subtitles` (local/P2P/HTTPS) or
+`compare_stream_subtitles` (Torrentio) to compare chosen candidates against a
+full-dialogue embedded reference. All candidates share short samples and a
+bounded read; repeated comparisons reuse the process cache. Choose the candidate
+from the evidence. A supported constant offset can use independent `subtitle_shift`
+without an external synchronization engine. Drift, contradictory or sparse samples
+need further agent judgment; do not silently trigger a whole-video/audio fallback.
+
+After choosing external subtitle records, optional MCP `prepare_subtitles`
+downloads them and compares the ready files in one call, retaining your IDs and
+per-stage failures. Use an existing absolute `output_dir` and fresh output names;
+create a new directory first if needed. Encoding repair requires explicit `repair_encoding:true`;
+there is no implicit timing shift or winner selection. See `subtitles.md`.
+Use the connected MCP tools directly; do not repeat installation/path audits
+during a media request. An absent tool indicates an older client build.
+
+For one episode in a pack, list files once when exact selection is needed and
+reuse its catalog/file ID; inspect only for a concrete verification need.
+`find` samples typical episodes and is not an exact episode selector. Subtitle
+search can run while inspection is running once work/episode identity is known.
+Choose the reference from language/title/disposition evidence; never silently
+take a signs-only track. Report total wall time from first search to ready
+results, including startup and failures; warm/cache timings are separate metrics.
+
+For indexed Matroska the timing reader skips media payloads and reports
+`reference.evidence_source:matroska_subtitle_cue_index`. Other formats retain the
+bounded packet path and may remain uncertain. Subtitle download encoding warnings
+must be surfaced; `subtitle_repair_encoding` explicitly fixes a reversible mix-up
+on a separate copy without changing timings. See the subtitle guide.
+
+Cloud downloads accept all seven configured services: realdebrid, alldebrid, offcloud, torbox, premiumize, debridlink, easydebrid. Provider transfer IDs must carry their service. Respect waiting_provider, needs_selection and cache_miss; status never launches a download. See execution.md and the provider capability flags.
