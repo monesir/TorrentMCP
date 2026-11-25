@@ -161,7 +161,10 @@ pub(super) async fn resolve(
     }
 }
 
-async fn resolve_in(profile: &Path, token: &str, allowed: bool) -> RegistryResult<Value> {
+pub(super) async fn load_stream(
+    profile: &Path,
+    token: &str,
+) -> RegistryResult<(Value, Map<String, Value>)> {
     if token.len() != 32
         || !token
             .bytes()
@@ -204,6 +207,11 @@ async fn resolve_in(profile: &Path, token: &str, allowed: bool) -> RegistryResul
         return Err(invalid(UNAVAILABLE));
     }
     stream.remove("url");
+    Ok((record, stream))
+}
+
+async fn resolve_in(profile: &Path, token: &str, allowed: bool) -> RegistryResult<Value> {
+    let (record, stream) = load_stream(profile, token).await?;
     if stream.get("transport").and_then(Value::as_str) != Some("debrid") {
         return Ok(json!({"state":"p2p_required","stream":stream}));
     }

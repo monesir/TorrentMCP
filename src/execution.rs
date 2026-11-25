@@ -3,6 +3,7 @@ pub(crate) mod local_job;
 mod status;
 mod torrentio_registry;
 mod torrentio_discovery;
+mod subtitle_search;
 mod provider_files;
 #[cfg(windows)]
 mod storage;
@@ -238,6 +239,9 @@ impl ExecutionBridge {
             return self
                 .compare_stream_subtitles(arguments, ffprobe, cancel,stream_profile)
                 .await;
+        }
+        if tool == "subtitle_search" {
+            return Box::pin(subtitle_search::search(arguments, stream_profile, cancel)).await;
         }
         if tool == "torrentio_streams" {
             let filters = match object.remove("filters").map(crate::torrentio::TorrentioFilters::parse).transpose() {
