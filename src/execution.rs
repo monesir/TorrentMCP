@@ -1,6 +1,7 @@
 //! Bounded local Python bridge. Research and selection remain native/agent work.
 pub(crate) mod local_job;
 mod status;
+mod torbox;
 #[cfg(windows)]
 mod storage;
 #[cfg(windows)]
@@ -223,6 +224,9 @@ impl ExecutionBridge {
         } {
             return crate::media::subtitles::execute_local_text(operation, arguments, cancel).await;
         }
+        if tool == "provider_files" && object.get("service").and_then(Value::as_str) == Some("torbox") {
+            return Box::pin(torbox::catalog(arguments, cancel)).await;
+        }
         if tool == "inspect_stream" {
             return self.inspect(arguments, ffprobe, cancel).await;
         }
@@ -349,7 +353,11 @@ impl ExecutionBridge {
             None => ("torrentio.py", json!({"schema_version":1,"operation":"resolve_stream", "stream_id":request.stream_id,
                 "allow_provider_download":request.allow_provider_download})),
         };
-        let mut resolved = self.run(script, payload, cancel.clone(), 45).await;
+        let mut resolved = if provider_file && torbox::matches(&payload["provider_file"]) {
+            Box::pin(torbox::resolve(payload["provider_file"].clone(), cancel.clone())).await
+        } else {
+            self.run(script, payload, cancel.clone(), 45).await
+        };
         // Remove the private URL before creating any tool output, including failures.
         let url = resolved
             .as_object_mut()
@@ -736,17 +744,17 @@ mod tests {
     #[tokio::test]
     async fn provider_file_inspection_redacts_urls_and_waits_without_probing() {
         let (_directory, bridge) = fixture("provider_stream.py", "import json,sys\nr=json.load(sys.stdin)\nassert r['operation']=='resolve_provider_file'\nprint(json.dumps({'state':'waiting_provider','url':'https://private.invalid/token=secret','cloud_download_started':False}))\n");
-        let result=bridge.call("inspect_stream",json!({"provider_file":{"service":"torbox","transfer_id":"7","file_id":"1"}}),Path::new("must-not-run"),CancellationToken::new()).await;
+        let result=bridge.call("inspect_stream",json!({"provider_file":{"service":"alldebrid","transfer_id":"7","file_id":"1"}}),Path::new("must-not-run"),CancellationToken::new()).await;
         assert_eq!(result["state"],"waiting_provider");
         assert!(!result.to_string().contains("secret"));
-        let result=bridge.call("inspect_stream",json!({"stream_id":"a".repeat(32),"provider_file":{"service":"torbox"}}),Path::new("must-not-run"),CancellationToken::new()).await;
+        let result=bridge.call("inspect_stream",json!({"stream_id":"a".repeat(32),"provider_file":{"service":"alldebrid"}}),Path::new("must-not-run"),CancellationToken::new()).await;
         assert_eq!(result["error"]["code"],"invalid_request");
     }
 
     #[tokio::test]
     async fn direct_provider_file_uses_the_same_public_https_reader_boundary() {
         let (_directory, bridge) = fixture("provider_stream.py", "import json\nprint(json.dumps({'state':'ready','url':'https://127.0.0.1/private?token=secret','stream':{'size_bytes':100}}))\n");
-        let result=bridge.call("inspect_stream",json!({"provider_file":{"service":"torbox","transfer_id":"7","file_id":"1"}}),Path::new("must-not-run"),CancellationToken::new()).await;
+        let result=bridge.call("inspect_stream",json!({"provider_file":{"service":"alldebrid","transfer_id":"7","file_id":"1"}}),Path::new("must-not-run"),CancellationToken::new()).await;
         assert_eq!(result["error"]["code"],"invalid_media_source");
         assert!(!result.to_string().contains("secret"));
         assert!(!result.to_string().contains("127.0.0.1"));
