@@ -151,6 +151,7 @@ pub(super) async fn catalog(
         serde_json::json!({"tracks":tracks.iter().map(|track| serde_json::json!({
         "index":track.index,"track_number":track.number,"kind":"subtitle","codec":track.codec,"codec_id":track.codec_id,
         "language":track.language.as_deref().and_then(crate::media::normalize_language),"language_basis":track.language_basis,
+        "language_tag":track.language.as_deref().filter(|_| track.language_basis == "container_tag"),
         "title":track.title,"dispositions":track.dispositions,"sample_comparison_supported":track.text_supported && track.timing_supported,
     })).collect::<Vec<_>>(),"evidence_source":"matroska_track_headers","scope":"subtitle_track_metadata_only"}),
     ))

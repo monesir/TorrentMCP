@@ -105,7 +105,7 @@ fn inspect(args: Value, cancel: &CancellationToken) -> Result<Value, String> {
         if characters as f64 / (cue.end - cue.start) > request.max_characters_per_second {
             fast += 1;
         }
-        arabic += visible.chars().filter(|c| matches!(*c,'\u{0620}'..='\u{063f}'|'\u{0641}'..='\u{064a}'|'\u{066e}'..='\u{06d3}'|'\u{fb50}'..='\u{fdff}'|'\u{fe70}'..='\u{fefc}')).count();
+        arabic += visible.chars().filter(|c| is_arabic_script(*c)).count();
         latin += visible.chars().filter(char::is_ascii_alphabetic).count();
         japanese += visible
             .chars()
@@ -467,6 +467,11 @@ fn ass_values(value: &str, count: usize, text_position: usize) -> Option<Vec<&st
     values.extend(right.into_iter().rev());
     Some(values)
 }
+pub(crate) fn is_arabic_script(c: char) -> bool {
+    matches!(c, '\u{0620}'..='\u{063f}' | '\u{0641}'..='\u{064a}' | '\u{066e}'..='\u{06d3}' |
+                '\u{fb50}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}')
+}
+
 pub(crate) fn visible_text(text: &str) -> String {
     static TAGS: OnceLock<regex::Regex> = OnceLock::new();
     let tags = TAGS.get_or_init(|| regex::Regex::new(r"\{[^}]*\}|<[^>]*>").unwrap());

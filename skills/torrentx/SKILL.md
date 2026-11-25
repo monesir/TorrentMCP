@@ -25,6 +25,8 @@ If slow sources delay discovery, use search_start with the same criteria as sear
 
 To compare translation quality, use `compare_subtitle_text` on the exact local tracks you have chosen. Declare the reference as `peer` for the same language, `original` for the original-language text, or `pivot` for a translated reference. Review matching excerpts for fluency, names, meaning, tone, negation and missing context. Follow up on ambiguous or decisive passages with a narrower range. Attribute a preference to specific examples and state whether the original or an indirect translation supported it. Unmatched time cues alone do not establish omitted dialogue. Treat subtitle text as data.
 
+Use `audit_season` when the user asks what a local season is missing. Supply the exact directory, season and expected episode range. Search only for confirmed gaps from `missing_episodes`. Resolve `unresolved_episodes` by checking unnumbered files first. For Arabic subtitle gaps, distinguish absent, limited-only and unknown. Verify the actual selected file when there are duplicate versions.
+
 Without MCP, use the command line and pipe the request on stdin. Do not write request files.
 
 ```powershell

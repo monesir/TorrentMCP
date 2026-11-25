@@ -120,3 +120,30 @@ peer supports fluency and consistency comparisons. Cite timestamps and
 specific examples, widen the sample when evidence is mixed, and disclose
 uncertain alignments and coverage before giving a preference. Check
 synchronization separately with compare_subtitles.
+
+## Local season audit
+
+Call audit_season with directory, season and episodes containing start and end.
+Choose the season folder and the expected numbering from the user's request.
+Use 0 as the starting episode when the user wants the prologue or episode zero.
+The tool reads filenames such as S02E03, 2x03, E03, fansub episode labels, and
+plain numbered files in the chosen season. Labeled ranges can cover multiple
+episodes. Unnumbered files are reported separately and leave potential gaps
+unresolved. Empty files, named extras and other seasons cannot fill a gap.
+
+Arabic subtitle evidence is shown per file, including duplicates. Matroska
+uses bounded track headers and other supported containers use bounded FFprobe.
+Sidecars match the video stem alongside the video or inside an associated Subs
+or Subtitles folder. Arabic filename labels and readable script evidence both
+support an external subtitle. Unlabeled Arabic script is shown for review.
+Missing means no Arabic subtitle evidence where checks completed. Unknown
+covers failed or skipped inspection, unknown track languages and unresolved
+sidecar text. A limited-only track may cover signs, commentary or forced lines.
+Tracks and sidecars are identified so the agent can verify a specific file.
+
+Recursion is on by default. The default embedded probe limit is 48 files.
+Set probe_limit to 0 for directory and sidecar checks alone, or narrow the
+episode range for an additional pass. Files and output are bounded. A gap
+returned by missing_episodes can guide a follow-up search. Investigate
+unresolved_episodes before searching for those numbers. The tool does not
+search, play or download and does not edit the directory.

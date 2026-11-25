@@ -76,37 +76,67 @@ fn number(text: &str) -> Option<u16> {
 }
 
 fn parse(path: &str) -> Numbered {
+    parse_numbered_path(path, false)
+}
+
+fn parse_numbered_path(path: &str, allow_zero: bool) -> Numbered {
+    let episode = |text: &str| text.parse::<u16>().ok().filter(|n| allow_zero || *n > 0);
     let name = stem(path);
     let mut season = None;
     let mut episodes = None;
     if let Some(found) = SEASON_EPISODE.captures(name) {
         // S00 holds specials.
         season = found[1].parse().ok();
-        if let Some(first) = number(&found[2]) {
+        if let Some(first) = episode(&found[2]) {
             let last = found
                 .get(3)
-                .and_then(|m| number(m.as_str()))
+                .and_then(|m| episode(m.as_str()))
                 .unwrap_or(first);
             episodes = Some((first, last.max(first)));
         }
     } else if let Some(found) = X_EPISODE.captures(name) {
         season = number(&found[1]);
-        episodes = number(&found[2]).map(|n| (n, n));
+        episodes = episode(&found[2]).map(|n| (n, n));
     } else if let Some(found) = EPISODE_LABEL
         .captures(name)
         .or_else(|| DASH_NUMBER.captures(name))
         .or_else(|| CJK_EPISODE.captures(name))
     {
-        episodes = number(&found[1]).map(|n| (n, n));
+        episodes = episode(&found[1]).map(|n| (n, n));
     }
     if season.is_none() {
         // A season folder: "Show/Season 2/05.mkv".
         season = SEASON_IN_PATH
             .captures_iter(path)
             .last()
-            .and_then(|found| number(&found[1]));
+            .and_then(|found| episode(&found[1]));
     }
     Numbered { season, episodes }
+}
+
+/// Read only explicit naming evidence in a user-selected local season folder.
+pub(crate) fn local_episode_numbers(path: &str) -> (Option<u16>, Option<(u16, u16)>) {
+    let normalized = path.replace('_', " ");
+    let parsed = parse_numbered_path(&normalized, true);
+    let numeric_stem = || {
+        let stem = stem(&normalized);
+        let digits = stem.split_once('v').map_or(stem, |(prefix, version)| {
+            if !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()) {
+                prefix
+            } else {
+                stem
+            }
+        });
+        if digits.is_empty()
+            || digits.len() > 4
+            || !digits.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return None;
+        }
+        let episode = digits.parse::<u16>().ok()?;
+        Some((episode, episode))
+    };
+    (parsed.season, parsed.episodes.or_else(numeric_stem))
 }
 
 /// For names with no recognizable label ("Show.05.mkv", "[Group] Show 05"),
