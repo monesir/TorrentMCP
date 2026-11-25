@@ -110,6 +110,17 @@ fn repair(source: &Path, output: &Path) -> Result<Value, String> {
     )
 }
 
+pub(crate) fn diagnose(content: &[u8]) -> Value {
+    let can_recover = super::document::decode(content)
+        .is_ok_and(|(text, _)| recover(&text).is_ok());
+    if can_recover {
+        json!({"encoding_status":"suspected_mojibake","encoding_repair_available":true,
+            "encoding_warning":"Upstream text appears misdecoded; original bytes preserved. Use subtitle_repair_encoding explicitly to create a corrected copy."})
+    } else {
+        json!({"encoding_status":"not_verified"})
+    }
+}
+
 fn recover(text: &str) -> Result<String, String> {
     const MARKERS: &str = "ÃÂØÙÐÑâ";
     const NON_LATIN_BYTES: [char; 32] = [

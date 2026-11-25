@@ -26,41 +26,60 @@ pub(crate) fn run(
     if cancel.is_cancelled() {
         return json!({"schema_version":1,"state":"cancelled"});
     }
-    let Some(config) = super::status::config_directory() else {
-        return failure(
-            operation,
-            "OSError",
-            "Could not resolve the local configuration directory",
-        );
+    let job = match Job::start(operation, super::status::config_directory().as_deref()) {
+        Ok(job) => job,
+        Err(error) => return error,
     };
-    let job_id = next_job_id();
-    let record_path = config
-        .join("torrentx-execution")
-        .join(format!("{job_id}.json"));
-    let pending = json!({"operation":operation,"result":{"state":"executing"}});
-    if write_record(&record_path, &pending).is_err() {
-        return failure(
-            operation,
-            "OSError",
-            "Could not create the local execution record",
-        );
+    let result = action().unwrap_or_else(|message| failure(operation, "ValueError", &message));
+    job.finish(result)
+}
+
+pub(super) struct Job {
+    operation: String,
+    id: String,
+    path: std::path::PathBuf,
+}
+
+impl Job {
+    pub(super) fn start(operation: &str, config: Option<&Path>) -> Result<Self, Value> {
+        let Some(config) = config else {
+            return Err(failure(
+                operation,
+                "OSError",
+                "Could not resolve the local configuration directory",
+            ));
+        };
+        let id = next_job_id();
+        let path = config.join("torrentx-execution").join(format!("{id}.json"));
+        let pending = json!({"operation":operation,"result":{"state":"executing"}});
+        write_record(&path, &pending).map_err(|_| {
+            failure(
+                operation,
+                "OSError",
+                "Could not create the local execution record",
+            )
+        })?;
+        Ok(Self {
+            operation: operation.into(),
+            id,
+            path,
+        })
     }
-    let mut result = match action() {
-        Ok(result) => result,
-        Err(message) => failure(operation, "ValueError", &message),
-    };
-    result["job_id"] = json!(job_id);
-    if write_record(
-        &record_path,
-        &json!({"operation":operation,"result":result}),
-    )
-    .is_err()
-    {
-        result["status_persistence_failed"] = json!(true);
+
+    pub(super) fn finish(self, mut result: Value) -> Value {
+        result["job_id"] = json!(self.id);
+        if write_record(
+            &self.path,
+            &json!({"operation":self.operation,"result":result}),
+        )
+        .is_err()
+        {
+            result["status_persistence_failed"] = json!(true);
+        }
+        result["schema_version"] = json!(1);
+        result["operation"] = json!(self.operation);
+        result
     }
-    result["schema_version"] = json!(1);
-    result["operation"] = json!(operation);
-    result
 }
 
 pub(crate) fn failure(operation: &str, code: &str, message: &str) -> Value {

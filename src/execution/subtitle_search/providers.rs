@@ -38,7 +38,7 @@ static CLIENT: LazyLock<Option<Client>> = LazyLock::new(|| {
         .ok()
 });
 
-pub(super) async fn configuration(profile: Option<&Path>) -> Value {
+pub(in crate::execution) async fn configuration(profile: Option<&Path>) -> Value {
     let config = async {
         let path = profile?.join("subtitles.json");
         let file = tokio::fs::File::open(path).await.ok()?;

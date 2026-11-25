@@ -4,6 +4,7 @@ mod status;
 mod torrentio_registry;
 mod torrentio_discovery;
 mod subtitle_search;
+mod subtitle_download;
 mod provider_files;
 #[cfg(windows)]
 mod storage;
@@ -239,6 +240,9 @@ impl ExecutionBridge {
             return self
                 .compare_stream_subtitles(arguments, ffprobe, cancel,stream_profile)
                 .await;
+        }
+        if tool == "subtitle_download" {
+            return Box::pin(subtitle_download::download(arguments, stream_profile, cancel)).await;
         }
         if tool == "subtitle_search" {
             return Box::pin(subtitle_search::search(arguments, stream_profile, cancel)).await;

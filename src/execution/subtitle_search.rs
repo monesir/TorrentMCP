@@ -1,5 +1,5 @@
 //! Search external subtitle catalogs with an explicit work and optional file identity.
-mod providers;
+pub(super) mod providers;
 
 use super::{status, torrentio_registry};
 use regex::Regex;

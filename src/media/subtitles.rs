@@ -13,6 +13,7 @@ pub use extract::{SubtitleExtractRequest, extract_schema, extract_subtitle};
 pub use tracks::{SubtitleTracksRequest, list_tracks, tracks_schema};
 pub(crate) use affine::try_sync as try_native_sync;
 pub(crate) use local_text::execute as execute_local_text;
+pub(crate) use local_text::diagnose as diagnose_encoding;
 pub(crate) use shift::execute as execute_shift;
 
 use super::{MediaInput, MediaInspectionLimits, MediaInspectionRequest, gateway::ReadGateway};
