@@ -34,14 +34,14 @@ pub(crate) fn run(
     job.finish(result)
 }
 
-pub(super) struct Job {
+pub(crate) struct Job {
     operation: String,
     id: String,
     path: std::path::PathBuf,
 }
 
 impl Job {
-    pub(super) fn start(operation: &str, config: Option<&Path>) -> Result<Self, Value> {
+    pub(crate) fn start(operation: &str, config: Option<&Path>) -> Result<Self, Value> {
         let Some(config) = config else {
             return Err(failure(
                 operation,
@@ -66,7 +66,7 @@ impl Job {
         })
     }
 
-    pub(super) fn finish(self, mut result: Value) -> Value {
+    pub(crate) fn finish(self, mut result: Value) -> Value {
         result["job_id"] = json!(self.id);
         if write_record(
             &self.path,

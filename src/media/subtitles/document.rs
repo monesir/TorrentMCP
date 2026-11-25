@@ -242,10 +242,36 @@ pub(super) fn retime(
     cues: &[TextCue<'_>],
     transform: impl Fn(f64) -> f64,
 ) -> Result<String, String> {
-    let mut changes = Vec::with_capacity(cues.len() * 2);
-    for cue in cues {
-        let start = transform(cue.start);
-        let end = transform(cue.end);
+    replace_times(
+        text,
+        cues.iter()
+            .map(|cue| (cue, transform(cue.start), transform(cue.end))),
+    )
+}
+
+pub(super) fn retime_with_cues(
+    text: &str,
+    source: &[TextCue<'_>],
+    adjusted: &[TextCue<'_>],
+) -> Result<String, String> {
+    if source.len() != adjusted.len() {
+        return Err("Not all subtitle cues could be retimed".into());
+    }
+    replace_times(
+        text,
+        source
+            .iter()
+            .zip(adjusted)
+            .map(|(cue, new)| (cue, new.start, new.end)),
+    )
+}
+
+fn replace_times<'a, 'text: 'a>(
+    text: &str,
+    edits: impl ExactSizeIterator<Item = (&'a TextCue<'text>, f64, f64)>,
+) -> Result<String, String> {
+    let mut changes = Vec::with_capacity(edits.len() * 2);
+    for (cue, start, end) in edits {
         if !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start {
             return Err(INVALID_TRANSFORM.into());
         }

@@ -283,13 +283,17 @@ impl ExecutionBridge {
             let data = Box::pin(torrentio_discovery::discover(arguments, filters.is_some(), stream_profile, &cancel)).await;
             return self.finish_torrentio_discovery(data, filters, limit, cancel, stream_profile).await;
         }
-        let mut prior_sync_time = Duration::ZERO;
-        if tool == "subtitle_sync" && object.contains_key("reference_subtitle_path") {
+        if tool == "subtitle_sync" {
             let started = Instant::now();
-            if let Some(result) = Box::pin(crate::media::subtitles::try_native_sync(object, &cancel)).await {
+            if object.contains_key("reference_subtitle_path")
+                && let Some(result) = Box::pin(crate::media::subtitles::try_native_sync(object, &cancel)).await
+            {
                 return result;
             }
-            prior_sync_time = started.elapsed();
+            let profile = stream_profile.map(Path::to_path_buf).or_else(status::config_directory);
+            return Box::pin(crate::media::subtitles::execute_sync(
+                arguments, &self.skill_directory, &self.python, profile, cancel, started.elapsed(),
+            )).await;
         }
         object.insert("schema_version".into(), json!(1));
         object.insert(
@@ -301,11 +305,10 @@ impl ExecutionBridge {
             }),
         );
         let seconds = match tool {
-            "subtitle_sync" => 600,
             "media_mux" => arguments["timeout_seconds"].as_u64().unwrap_or(300).min(1800) + 20,
             _ => 120,
         };
-        self.run_with_prior_sync_time("ai_assistant.py", arguments, cancel, seconds, prior_sync_time).await
+        self.run_with_prior_sync_time("ai_assistant.py", arguments, cancel, seconds, Duration::ZERO).await
     }
 
     async fn finish_torrentio_discovery(
