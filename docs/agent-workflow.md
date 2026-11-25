@@ -147,3 +147,23 @@ episode range for an additional pass. Files and output are bounded. A gap
 returned by missing_episodes can guide a follow-up search. Investigate
 unresolved_episodes before searching for those numbers. The tool does not
 search, play or download and does not edit the directory.
+
+## Media identity
+
+Use media_identity with action search, kind anime or tv, and the title query.
+Anime uses the public [Kitsu API](https://hummingbird-me.github.io/api-docs/).
+TV uses the public [TVmaze API](https://www.tvmaze.com/api). Candidates carry
+provider IDs, year and source links. TVmaze supplies IMDb when available.
+The agent chooses a candidate. Repeated titles and separate anime parts
+keep their own identities.
+
+Call action details with the selected provider and numeric id. Kitsu returns
+entry titles, format and the episode count of that entry. TVmaze also returns
+aliases and season records. An optional season number asks for the episodes
+in that specific TVmaze season. Unnumbered special episodes remain unnumbered.
+The episode order of a catalog need not match a disk or a release group's
+numbering. A failed detail section is reported separately from the identity.
+
+Both public lookups work without credentials. TVmaze data is available under
+CC BY-SA and identities retain provider attribution links. The current tool
+covers anime and TV. TMDB film lookup is left for an optional key-backed adapter.

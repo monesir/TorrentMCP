@@ -27,6 +27,8 @@ To compare translation quality, use `compare_subtitle_text` on the exact local t
 
 Use `audit_season` when the user asks what a local season is missing. Supply the exact directory, season and expected episode range. Search only for confirmed gaps from `missing_episodes`. Resolve `unresolved_episodes` by checking unnumbered files first. For Arabic subtitle gaps, distinguish absent, limited-only and unknown. Verify the actual selected file when there are duplicate versions.
 
+When the anime or TV identity is ambiguous, use `media_identity` with action search and choose the exact provider candidate. Then request details for aliases and numbering. Kitsu episode counts describe one catalog entry. Use TVmaze episode numbering only as sourced evidence, and confirm any numbering difference before selecting a release file.
+
 Without MCP, use the command line and pipe the request on stdin. Do not write request files.
 
 ```powershell

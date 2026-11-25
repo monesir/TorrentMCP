@@ -15,6 +15,7 @@ def main():
     parser.add_argument('--ffmpeg', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--anime-audit', type=Path)
+    parser.add_argument('--expected-tools', type=int, default=34)
     args = parser.parse_args()
     bundle = args.bundle.resolve()
     root = args.output.resolve()
@@ -72,7 +73,7 @@ def main():
         client.request('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
                                       'clientInfo': {'name': 'local-season-verifier', 'version': '1'}})
         tools = {tool['name'] for tool in client.request('tools/list', {})['tools']}
-        assert len(tools) == 33 and 'audit_season' in tools
+        assert len(tools) == args.expected_tools and 'audit_season' in tools
         request = {'directory': str(season_dir), 'season': 2, 'episodes': {'start': 0, 'end': 7}}
         result = call(request)
         coverage = result['coverage']

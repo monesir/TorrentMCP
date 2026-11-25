@@ -309,6 +309,9 @@ impl Shared {
     }
 
     async fn call(&self, tool: &str, arguments: Value, cancel: CancellationToken) -> Value {
+        if tool == "media_identity" {
+            return native_result(crate::media_identity::call(arguments, cancel).await);
+        }
         if tool == "audit_season" {
             return native_result(crate::season_audit::call(arguments, &self.ffprobe, &self.runtime, cancel).await);
         }
@@ -442,7 +445,7 @@ fn native_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
 }
 
-const TOOL_NAMES: [&str; 17] = [
+const TOOL_NAMES: [&str; 18] = [
     "find",
     "search",
     "torrent_files",
@@ -460,6 +463,7 @@ const TOOL_NAMES: [&str; 17] = [
     "subtitle_validate",
     "compare_subtitle_text",
     "audit_season",
+    "media_identity",
 ];
 
 fn tools() -> Value {
@@ -724,6 +728,12 @@ fn tools() -> Value {
         "description":"Audit a selected local season folder against the caller's explicit episode range. Lists present, missing, unresolved and duplicate episodes by filename, plus per-file Arabic subtitle evidence from embedded track metadata and matching sidecars. Reports uncertainty for unnumbered videos, unreadable or unprobed tracks and limited subtitles. No search, selection, download or file changes. Use the coverage lists to decide follow-up.",
         "inputSchema":crate::season_audit::schema(),
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}
+    }));
+    result.as_array_mut().unwrap().push(json!({
+        "name":"media_identity",
+        "description":"Look up public catalog identities before choosing a work. Search by title and kind (anime uses Kitsu, tv uses TVmaze), then call details with the agent-selected provider and ID. Details include aliases and TVmaze seasons, plus optional TVmaze episode listing for the requested season. Kitsu counts describe one catalog entry. No tracker search, automatic selection or download.",
+        "inputSchema":crate::media_identity::schema(),
+        "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}
     }));
     result.as_array_mut().unwrap().extend(crate::execution::tools());
     result
