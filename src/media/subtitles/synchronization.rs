@@ -91,6 +91,10 @@ pub(crate) async fn execute(
 
 impl Request {
     fn parse(value: &Value) -> Result<Self, String> {
+        Self::parse_with_pending_video(value, false)
+    }
+
+    fn parse_with_pending_video(value: &Value, pending_video: bool) -> Result<Self, String> {
         let keys = [
             "subtitle_path",
             "video_path",
@@ -114,7 +118,13 @@ impl Request {
                 .as_str()
                 .filter(|s| !s.contains('\0'))
                 .map(PathBuf::from)
-                .filter(|path| path.is_file())
+                .filter(|path| {
+                    path.is_file()
+                        || pending_video
+                            && field == "video_path"
+                            && path.is_absolute()
+                            && path.parent().is_some_and(Path::is_dir)
+                })
                 .ok_or_else(|| format!("{field} must name an existing local file"))
         };
         let subtitle = path("subtitle_path")?;
@@ -123,11 +133,15 @@ impl Request {
         } else {
             "reference_subtitle_path"
         })?;
-        let reference = reference
-            .canonicalize()
-            .map(|path| display_path(&path))
-            .map(PathBuf::from)
-            .map_err(|_| "Could not resolve synchronization reference")?;
+        let reference = if pending_video && video {
+            reference
+        } else {
+            reference
+                .canonicalize()
+                .map(|path| display_path(&path))
+                .map(PathBuf::from)
+                .map_err(|_| "Could not resolve synchronization reference")?
+        };
         let selected = value.get("tool").map_or(Some("auto"), Value::as_str);
         let engine = match selected {
             Some("auto") => None,
@@ -190,6 +204,11 @@ impl Request {
             seconds,
         })
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn validate_watch_sync(value: &Value) -> Result<(), String> {
+    Request::parse_with_pending_video(value, true).map(|_| ())
 }
 
 fn display_path(path: &Path) -> String {

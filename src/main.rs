@@ -208,7 +208,7 @@ async fn main() -> ExitCode {
 async fn execute(cli: Cli) -> Result<u8, SearchError> {
     #[cfg(windows)]
     if let Action::WatchWorker { job_id } = &cli.command {
-        torrent_search::execution::run_watch_worker(job_id).map_err(SearchError::Runtime)?;
+        Box::pin(torrent_search::execution::run_watch_worker(job_id)).await.map_err(SearchError::Runtime)?;
         return Ok(0);
     }
     if let Action::ExportMarkdown { input, output } = &cli.command {

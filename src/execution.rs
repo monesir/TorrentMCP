@@ -227,8 +227,9 @@ impl ExecutionBridge {
             return Box::pin(storage::execute(arguments, cancel)).await;
         }
         #[cfg(windows)]
-        if tool == "download_watch" && watch::supports(object) {
-            return Box::pin(watch::start(arguments, cancel)).await;
+        if tool == "download_watch" {
+            return Box::pin(watch::start(arguments, self.clone(), ffprobe.to_path_buf(),
+                stream_profile.map(Path::to_path_buf), cancel)).await;
         }
         if tool == "subtitle_shift" {
             return crate::media::subtitles::execute_shift(arguments, cancel).await;

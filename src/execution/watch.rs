@@ -1,5 +1,7 @@
 //! Detached verification of a single acknowledged local aria2 submission.
-use super::{local_job, status, storage};
+mod postprocessing;
+use super::{ExecutionBridge, local_job, status, storage};
+use postprocessing::Postprocessing;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -17,13 +19,6 @@ use tokio_util::sync::CancellationToken;
 const OPERATION: &str = "download_watch";
 const MAX_DOWNLOAD_BYTES: u64 = 16 * 1024_u64.pow(4);
 
-pub(super) fn supports(args: &Map<String, Value>) -> bool {
-    args.get("mux_request").is_none_or(Value::is_null)
-        && args
-            .get("sync_jobs")
-            .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty))
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Watch {
@@ -34,10 +29,16 @@ struct Watch {
     expected_sha256: Option<String>,
     timeout_seconds: u64,
     deadline_at: f64,
+    #[serde(default)]
+    postprocessing: Postprocessing,
 }
 
 impl Watch {
-    fn from_args(args: &Map<String, Value>) -> Result<Self, String> {
+    fn from_args(
+        args: &Map<String, Value>,
+        bridge: &ExecutionBridge,
+        ffprobe: &Path,
+    ) -> Result<Self, String> {
         if args.keys().any(|key| {
             !matches!(
                 key.as_str(),
@@ -52,12 +53,6 @@ impl Watch {
             )
         }) {
             return Err("Missing or unknown operation fields".into());
-        }
-        if args
-            .get("allow_unverified_mux")
-            .is_some_and(|value| !value.is_boolean())
-        {
-            return Err("allow_unverified_mux must be boolean".into());
         }
         let download_job_id = args
             .get("download_job_id")
@@ -92,6 +87,7 @@ impl Watch {
             .filter(|seconds| (1..=86400).contains(seconds))
             .ok_or("timeout_seconds must be 1..86400 for the entire watcher job")?;
         let resolved_target = resolve(&target_path)?;
+        let postprocessing = Postprocessing::parse(args, &resolved_target, bridge, ffprobe)?;
         Ok(Self {
             download_job_id,
             target_path,
@@ -100,6 +96,7 @@ impl Watch {
             expected_sha256,
             timeout_seconds,
             deadline_at: now() + timeout_seconds as f64,
+            postprocessing,
         })
     }
 
@@ -148,12 +145,18 @@ impl Watch {
     }
 }
 
-pub(super) async fn start(arguments: Value, cancel: CancellationToken) -> Value {
+pub(super) async fn start(
+    arguments: Value,
+    bridge: ExecutionBridge,
+    ffprobe: PathBuf,
+    profile: Option<PathBuf>,
+    cancel: CancellationToken,
+) -> Value {
     tokio::task::spawn_blocking(move || {
         if cancel.is_cancelled() {
             return json!({"state":"cancelled"});
         }
-        let config = match status::config_directory() {
+        let config = match profile.or_else(status::config_directory) {
             Some(config) => config,
             None => {
                 return local_job::failure(
@@ -166,7 +169,7 @@ pub(super) async fn start(arguments: Value, cancel: CancellationToken) -> Value 
         let plan = arguments
             .as_object()
             .ok_or("Arguments must be an object".to_owned())
-            .and_then(Watch::from_args)
+            .and_then(|args| Watch::from_args(args, &bridge, &ffprobe))
             .and_then(|plan| {
                 plan.check_submission(&config)?;
                 Ok(plan)
@@ -212,7 +215,7 @@ fn schedule(config: &Path, plan: &Watch, cancel: &CancellationToken) -> Result<V
     drop(handle);
     let scheduled = json!({"state":"scheduled","job_id":id,"download_job_id":plan.download_job_id,
         "target_path":plan.target_path,"deadline_at":plan.deadline_at,"completion_confirmed":false,
-        "postprocessing_requested":false});
+        "postprocessing_requested":plan.postprocessing.requested()});
     let launch = (|| {
         let payload =
             serde_json::to_value(plan).map_err(|_| "Could not encode local watcher manifest")?;
@@ -246,7 +249,7 @@ fn schedule(config: &Path, plan: &Watch, cancel: &CancellationToken) -> Result<V
     Ok(reply)
 }
 
-pub fn run_worker(id: &str) -> Result<(), String> {
+pub async fn run_worker(id: &str) -> Result<(), String> {
     if !job_id(id) {
         return Err("Invalid watcher job ID".into());
     }
@@ -301,16 +304,30 @@ pub fn run_worker(id: &str) -> Result<(), String> {
         result["sync_results"] = json!([]);
         Ok::<_, String>(())
     })();
+    let outcome = match outcome {
+        Ok(()) if plan.postprocessing.requested() => {
+            async {
+                update(&config, id, &mut result, "download_completed")?;
+                plan.postprocessing.validate(&plan.resolved_target)?;
+                plan.postprocessing
+                    .run(&config, id, &plan.resolved_target, deadline, &mut result)
+                    .await
+            }
+            .await
+        }
+        Ok(()) => Ok("completed".to_owned()),
+        Err(message) => Err(message),
+    };
     let state = match outcome {
-        Ok(()) => "completed",
+        Ok(state) => state,
         Err(message) => {
             result["error"] = json!({"code":"watch_failed","message":message});
-            "failed"
+            "failed".to_owned()
         }
     };
     // Keep the claim if the final result could not be saved. A fresh job must
     // not hide an unknown terminal state.
-    update(&config, id, &mut result, state)?;
+    update(&config, id, &mut result, &state)?;
     cleanup(&claim, &manifest, id);
     Ok(())
 }
