@@ -16,6 +16,12 @@ pub(crate) use local_text::execute as execute_local_text;
 pub(crate) use local_text::diagnose as diagnose_encoding;
 pub(crate) use shift::execute as execute_shift;
 
+pub(crate) fn validate_mux_file(path: &std::path::Path) -> Result<(), String> {
+    let format = document::extension(path).ok_or("Choose a supported text subtitle")?;
+    let (text, _) = document::read(path)?;
+    document::ordered_cues(&text, format).map(|_| ())
+}
+
 use super::{MediaInput, MediaInspectionLimits, MediaInspectionRequest, gateway::ReadGateway};
 use crate::{
     SearchError,

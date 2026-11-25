@@ -11,6 +11,8 @@ mod direct_download;
 #[cfg(windows)]
 mod playback;
 #[cfg(windows)]
+mod media_mux;
+#[cfg(windows)]
 mod windows_process;
 mod provider_files;
 #[cfg(windows)]
@@ -256,6 +258,10 @@ impl ExecutionBridge {
         #[cfg(windows)]
         if tool == "play" {
             return Box::pin(playback::play(&arguments, stream_profile, cancel)).await;
+        }
+        #[cfg(windows)]
+        if tool == "media_mux" {
+            return Box::pin(media_mux::execute(arguments, ffprobe, &self.skill_directory, stream_profile, cancel)).await;
         }
         if tool == "subtitle_download" {
             return Box::pin(subtitle_download::download(arguments, stream_profile, cancel)).await;

@@ -150,6 +150,32 @@ impl Request {
 fn apply(request: Request, cancel: &CancellationToken) -> Result<Value, String> {
     let config =
         status::config_directory().ok_or("Could not resolve the local configuration directory")?;
+    apply_in(request, &config, cancel)
+}
+
+pub(super) fn reserve_mux(
+    config: &Path,
+    folder: PathBuf,
+    needed: u64,
+    cancel: &CancellationToken,
+) -> Result<Value, String> {
+    apply_in(
+        Request::Plan {
+            folders: vec![folder],
+            relative_parts: vec![".torrentx-work".into()],
+            needed,
+            reserve: true,
+        },
+        config,
+        cancel,
+    )
+}
+
+pub(super) fn release_mux(config: &Path, id: String) -> Result<Value, String> {
+    apply_in(Request::Release { id }, config, &CancellationToken::new())
+}
+
+fn apply_in(request: Request, config: &Path, cancel: &CancellationToken) -> Result<Value, String> {
     let ledger = config.join("torrentx-storage/reservations.json");
     let Some(_lock) = acquire(&ledger.with_extension("lock"), cancel)? else {
         return Ok(json!({"state":"cancelled"}));
@@ -365,7 +391,7 @@ fn fixed_directories() -> Vec<PathBuf> {
         .collect()
 }
 
-fn volume_and_free(path: &Path) -> io::Result<(String, u64)> {
+pub(super) fn volume_and_free(path: &Path) -> io::Result<(String, u64)> {
     let input = wide(Path::new(&display_path(path)));
     let mut volume = vec![0u16; 32768];
     let mut available = 0;
