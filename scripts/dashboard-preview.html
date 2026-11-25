@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>معاينة TorrentX</title>
+<style>
+:root{background:#0c0c0c;color:#f5f5f5;color-scheme:dark;font:15px/1.55 Tahoma,sans-serif}
+*{box-sizing:border-box}body{margin:0}button,select{font:inherit}
+header{max-width:1040px;margin:auto;padding:32px 24px 20px}
+h1{font-size:clamp(1.4rem,4vw,2rem);margin:0 0 6px}
+p{margin:0;color:#b4b4b4}main{max-width:1040px;margin:auto;padding:0 24px 28px}
+nav{display:flex;flex-wrap:wrap;gap:8px;padding:0 0 18px;border-bottom:1px solid #303030}
+button,select{color:inherit;background:#181818;border:1px solid #5b5b5b;border-radius:6px;padding:7px 12px;cursor:pointer}
+button[aria-pressed="true"]{background:#f1f1f1;color:#101010;border-color:#f1f1f1}
+button:focus-visible,select:focus-visible,iframe:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin:17px 0}
+.bar label{display:flex;align-items:center;gap:8px;color:#ddd}.actions{display:flex;flex-wrap:wrap;gap:8px}
+#canvas{width:min(100%,var(--preview-width,620px));margin:0 auto;overflow:hidden;border:1px solid #3e3e3e;border-radius:10px;background:#000}
+iframe{display:block;border:0;width:100%;height:150px;background:#000}
+@media(max-width:540px){header{padding:20px 12px 14px}main{padding:0 12px 24px}}
+</style>
+<header>
+  <h1>معاينة بطاقات TorrentX</h1>
+  <p>البيانات تجريبية. تعديلات ملف البطاقة تظهر هنا تلقائيًا.</p>
+</header>
+<main>
+  <nav id="views" aria-label="نوع البطاقة"></nav>
+  <div class="bar">
+    <label for="width">عرض الشات
+      <select id="width">
+        <option value="380">ضيق · 380 بكسل</option>
+        <option value="620" selected>متوسط · 620 بكسل</option>
+        <option value="820">واسع · 820 بكسل</option>
+      </select>
+    </label>
+    <div class="actions">
+      <button id="replay" type="button" hidden>أعد المحاكاة</button>
+      <button id="refresh" type="button">حدّث المعاينة</button>
+    </div>
+  </div>
+  <section id="canvas" aria-label="البطاقة داخل الشات">
+    <iframe id="card" title="بطاقة TorrentX" sandbox="allow-scripts"></iframe>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const card = $("card");
+const gib = n => Math.round(n * 1073741824);
+const catalog = {
+  search:{label:"البحث",title:"نتائج البحث عن الحلقة 01",job:"search-preview"},
+  releases:{label:"مقارنة الإصدارات",title:"مقارنة إصدارات الحلقة",
+    report:{result:{candidates:[
+      {title:"Blu-ray Remux · 1080p",position:1,eligibility:"match",file:{path:"Example - 01.mkv"},verified:{streams:[
+        {kind:"video",height:1080,codec:"h264",bitrate_bps:28400000},
+        {kind:"audio",codec:"flac",language:"ja",title:"Japanese 2.0"},
+        {kind:"subtitle",codec:"ass",language:"ar",title:"الحوار الكامل"}
+      ]}},
+      {title:"Blu-ray Encode · 1080p",position:2,eligibility:"match",verified:{streams:[
+        {kind:"video",height:1080,codec:"hevc",bitrate_bps:8800000},
+        {kind:"audio",codec:"flac",language:"ja"}
+      ]}},
+      {title:"WEB-DL · 1080p",inspection_status:"failed",eligibility:"uncertain"}
+    ]}}},
+  files:{label:"ملفات الحزمة",title:"حزمة الموسم الثاني",
+    report:{result:{torrent:{files:Array.from({length:7},(_,index)=>({
+      id:index,path:"Season 02/Example - "+String(index+1).padStart(2,"0")+".mkv",media_kind:"video",size_bytes:gib(4.1)
+    })),sidecar_subtitles:[{id:8,path:"Season 02/Example - 01.ar.ass",media_kind:"subtitle",size_bytes:82000}]}}}},
+  subtitles:{label:"الترجمات والمزامنة",title:"مقارنة الترجمة العربية",
+    report:{state:"completed",scope:"sampled_timing_only",reference:{language:"ar",role:"peer"},
+      candidates:[
+        {id:"الترجمة الأولى",state:"completed",verdict:"compatible_samples",evidence:{samples:[
+          {alignment:"time_aligned",reference:[{text:"هل عدتَ في الوقت المناسب؟"}],candidate:[{text:"هل عدتَ في الوقت المناسب؟"}]},
+          {alignment:"time_aligned",reference:[{text:"سأنتظرك عند الباب."}],candidate:[{text:"سأبقى بانتظارك عند المدخل."}]}
+        ]}},
+        {id:"الترجمة الثانية",state:"completed",verdict:"constant_offset",suggested_offset_seconds:-1.1},
+        {id:"الترجمة الثالثة",state:"partial",verdict:"drift_detected",time_scale:0.959,requires_full_reference:true}
+      ]}},
+  download:{label:"التنزيل",title:"حالة تنزيل الحلقة",job:"download-preview"},
+  season:{label:"تغطية الموسم",title:"مراجعة الموسم الثاني",
+    report:{state:"completed",coverage:{
+      missing_episodes:[4,7],unresolved_episodes:[9],duplicate_episodes:[2],arabic_missing_episodes:[3],
+      arabic_limited_only_episodes:[5],arabic_unknown_episodes:[9],
+      episodes:Array.from({length:12},(_,i)=>({episode:i+1,arabic_subtitle:({3:"missing",5:"limited_only",9:"unknown"})[i+1]||"present"}))
+    },files:[{file_id:0,path:"Season 02/Example - 01.mkv",episodes:[1]},
+      {file_id:1,path:"Season 02/Example - 02.mkv",episodes:[2]}]}}
+};
+const mockSearchRows = [
+  {title:"[Demo Group] Example S02E01 · 1080p Blu-ray Remux",index:0,seeders:42,size_bytes:gib(11.8),sources:["nyaasi"],
+   claimed:{resolution:"1080p",source:"Blu-ray",release_type:"Remux",video_codec:"AVC"}},
+  {title:"[Demo Encode] Example S02E01 · 1080p HEVC",index:1,seeders:57,size_bytes:gib(3.6),sources:["animetosho_community_006"],
+   claimed:{resolution:"1080p",source:"Blu-ray",video_codec:"HEVC"}},
+  {title:"[Demo Stream] Example S02E01 · 1080p WEB-DL",index:2,seeders:23,size_bytes:gib(1.4),sources:["nyaasi"],
+   claimed:{resolution:"1080p",source:"WEB-DL"}}
+];
+let selected, tick=0, nonce=0, revision;
+const send = message => card.contentWindow.postMessage({jsonrpc:"2.0",...message}, "*");
+function replay() {
+  tick=0;
+  card.style.height="150px";
+  card.src="/card?preview="+ ++nonce;
+}
+function selectView(key) {
+  selected=Object.hasOwn(catalog,key)?key:"search";
+  for (const button of $("views").querySelectorAll("button"))
+    button.setAttribute("aria-pressed",String(button.dataset.view===selected));
+  $("replay").hidden=!catalog[selected].job;
+  replay();
+}
+for (const [view,{label}] of Object.entries(catalog)) {
+  const button=document.createElement("button");
+  button.type="button";
+  button.textContent=label;
+  button.dataset.view=view;
+  button.setAttribute("aria-controls","card");
+  button.addEventListener("click",()=>{window.location.hash=view;});
+  $("views").append(button);
+}
+window.addEventListener("hashchange",()=>selectView(window.location.hash.slice(1)));
+$("width").addEventListener("change",event=>$("canvas").style.setProperty("--preview-width",event.target.value+"px"));
+$("replay").addEventListener("click",replay);
+$("refresh").addEventListener("click",replay);
+
+function mockStatus(name, args) {
+  if (name==="search_status" && selected==="search" && args?.job_id===catalog.search.job) {
+    const done=++tick>=3;
+    const results=mockSearchRows.slice(0, tick);
+    return {state:done?"completed":"running",done,pending_sources:done?[]:["animetosho_community_006"],
+      result:{results,results_total:results.length,partial:!done}};
+  }
+  if (name==="execution_status" && selected==="download" && args?.job_id===catalog.download.job) {
+    const states=["submitted","running","completed"];
+    return {state:states[Math.min(tick++,states.length-1)],provider:"aria2"};
+  }
+}
+window.addEventListener("message",event=>{
+  if (event.source!==card.contentWindow || event.data?.jsonrpc!=="2.0") return;
+  const {id,method,params}=event.data;
+  if (method==="ui/initialize") {
+    send({id,result:{protocolVersion:"2026-01-26",hostInfo:{name:"TorrentX Preview",version:"1.0.0"},
+      hostCapabilities:{serverTools:{}},hostContext:{displayMode:"inline",availableDisplayModes:["inline"]}}});
+  } else if (method==="ui/notifications/initialized") {
+    const {title,job,report}=catalog[selected];
+    send({method:"ui/notifications/tool-result",params:{structuredContent:{view:selected,title,job_id:job,report}}});
+  } else if (method==="ui/notifications/size-changed" && Number.isFinite(params?.height)) {
+    card.style.height=Math.min(800,Math.max(150,Math.ceil(params.height)))+"px";
+  } else if (method==="tools/call") {
+    const data=mockStatus(params?.name,params?.arguments);
+    if (data) send({id,result:{structuredContent:data}});
+    else send({id,error:{code:-32601,message:"Preview only provides sample status."}});
+  }
+});
+async function watch() {
+  try {
+    const response=await fetch("/revision",{cache:"no-store"});
+    if (response.ok) {
+      const stamp=await response.text();
+      if (revision && revision!==stamp) replay();
+      revision=stamp;
+    }
+  } catch {
+    // The manual refresh button remains available after restarting the local server.
+  }
+  setTimeout(watch,1000);
+}
+selectView(window.location.hash.slice(1));
+void watch();
+</script>
+</html>

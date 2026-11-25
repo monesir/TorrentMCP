@@ -16,6 +16,10 @@
 لتحديد موقع آخر، اضبط `TORRENTX_DASHBOARD_FONT_DIR` على جذر مجلد العائلة
 قبل بدء خادم MCP. تستخدم اللوحة خط النظام عند غياب الملفات.
 
+لمعاينة التصميم محليًا، شغّل `python scripts/preview-dashboard.py` وافتح
+`http://127.0.0.1:8766/`. الموقع يعرض الحالات الست ببيانات تجريبية ومقاسات
+شات مختلفة. تظهر تعديلات `src/mcp_dashboard.html` تلقائيًا أثناء المعاينة.
+
 حدد `search.category` وقائمة `search.sources` المناسبة للعمل. مثال أنمي مركز:
 `{"search":{"query":"Sousou no Frieren BD","category":"anime","sources":["nyaasi","animetosho_community_006"]}}`.
 وسع المعرفات صراحة عند الحاجة؛ حذفها يستخدم مجموعة الفئة الأوسع، لا هذه القائمة
