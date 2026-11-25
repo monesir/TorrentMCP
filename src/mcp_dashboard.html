@@ -4,21 +4,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <style>
-:root{font:15px/1.55 Thmanyah,Tahoma,sans-serif;color:#f0ecdf;background:#121915;color-scheme:dark}
-*{box-sizing:border-box}body{margin:0;padding:16px}header,footer{padding:12px 0}header{border-bottom:1px solid #485249;display:grid;gap:8px}
-.brand{font-weight:700;letter-spacing:.1em;color:#e6c886;direction:ltr;text-align:right}
+:root{font:15px/1.55 Thmanyah,Tahoma,sans-serif;color:#f5f5f5;background:#000;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;padding:16px}header,footer{padding:12px 0}header{border-bottom:1px solid #363636}
 h1{margin:0;font-size:clamp(1.35rem,4.5vw,2rem);line-height:1.25;overflow-wrap:anywhere}p{margin:.4em 0}
-#status,footer,.muted{color:#b5c0b5}#status:empty,footer:empty{display:none}
-#filter{width:100%;margin:12px 0 0;border:1px solid #68796e;border-radius:7px;background:#1d2721;padding:9px;color:inherit;font:inherit}
-#filter:focus-visible,summary:focus-visible{outline:2px solid #e6c886;outline-offset:2px}
-#body{padding-block:10px}article,details{border-bottom:1px solid #354339;padding:9px 0;overflow-wrap:anywhere}
-summary{cursor:pointer}bdi{overflow-wrap:anywhere}ul,ol{margin:5px 0;padding-inline-start:1.5em}small{display:block;color:#b5c0b5}
-.grid{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}.grid span{display:inline-grid;place-items:center;min-width:32px;min-height:31px;padding:3px 6px;border:1px solid #668678;border-radius:4px;background:#25382f}
-.grid .missing{background:#442a28;border-color:#b16d67}.grid .unresolved{background:#413521;border-color:#b3975d}
-.evidence{border-inline-start:2px solid #c6ab74;padding-inline-start:8px;margin-block:7px}
+#status,footer,.muted{color:#b8b8b8}#status:empty,footer:empty{display:none}
+#filter{width:100%;margin:12px 0 0;border:1px solid #666;border-radius:7px;background:#141414;padding:9px;color:inherit;font:inherit}
+#filter:focus-visible,summary:focus-visible{outline:2px solid #f5f5f5;outline-offset:2px}
+#body{padding-block:10px}article,details{border-bottom:1px solid #303030;padding:9px 0;overflow-wrap:anywhere}
+summary{cursor:pointer}bdi{overflow-wrap:anywhere}ul,ol{margin:5px 0;padding-inline-start:1.5em}small{display:block;color:#b8b8b8}
+.grid{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}.grid span{display:inline-grid;place-items:center;min-width:32px;min-height:31px;padding:3px 6px;border:1px solid #717171;border-radius:4px;background:#202020}
+.grid .missing{background:#000;border-style:dashed;text-decoration:line-through}.grid .unresolved{background:#000;border-style:dotted}
+.evidence{border-inline-start:2px solid #a3a3a3;padding-inline-start:8px;margin-block:7px}
 </style>
 <header>
-  <span class="brand">TORRENTX</span>
   <h1 id="title">لوحة TorrentX</h1>
   <p id="status" role="status" aria-live="polite"></p>
 </header>

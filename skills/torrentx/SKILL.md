@@ -27,9 +27,9 @@ To compare translation quality, use `compare_subtitle_text` on the exact local t
 
 Use `audit_season` when the user asks what a local season is missing. Supply the exact directory, season and expected episode range. Search only for confirmed gaps from `missing_episodes`. Resolve `unresolved_episodes` by checking unnumbered files first. For Arabic subtitle gaps, distinguish absent, limited-only and unknown. Verify the actual selected file when there are duplicate versions.
 
-### Interactive panel
+### Interactive chat card
 
-When `torrentx_dashboard` is available in a visual MCP host, call it automatically for substantial work where progress or a list is useful. Use the same tool for the entire request. Continue to read tool results and choose sources, releases and files yourself.
+When `torrentx_dashboard` is available in a visual MCP host, call it automatically for substantial work where progress or a list is useful. Each call creates a card in the chat. For live jobs, let the existing card refresh and call the tool again only to show a different useful view. Continue to read tool results and choose sources, releases and files yourself.
 
 | When | `view` | What to pass |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ When `torrentx_dashboard` is available in a visual MCP host, call it automatical
 | Monitoring a user-requested download | `download` | Existing execution `job_id`, or its latest execution report |
 | Reviewing local season coverage | `season` | `audit_season` report |
 
-Pass the object as `report`, using the compact structured result. Optionally include a short `title`. A simple question can stay in chat. If the visual host does not support apps or the panel fails, finish the task using the normal tool results. Opening the panel never starts a download.
+Pass the object as `report`, using the compact structured result. Optionally include a short `title`. Answer simple questions directly. If the host cannot render a card, finish using the normal tool results. Opening a card never starts a download.
 
 When the anime or TV identity is ambiguous, use `media_identity` with action search and choose the exact provider candidate. Then request details for aliases and numbering. Kitsu episode counts describe one catalog entry. Use TVmaze episode numbering only as sourced evidence, and confirm any numbering difference before selecting a release file.
 

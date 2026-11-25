@@ -1,11 +1,12 @@
 # MCP server
 
-## TorrentX side panel
+## TorrentX chat card
 
 The Windows bundle includes an MCP Apps plugin for search progress, release
 comparisons, pack files, subtitle evidence, season coverage and status for
-user-requested downloads. The agent calls `torrentx_dashboard` to open or update
-the same panel. Pass an existing search or execution `job_id` for status updates.
+user-requested downloads. Each `torrentx_dashboard` call opens an interactive
+card in the chat at that tool step. Pass an existing search or execution
+`job_id` for live updates in the card.
 
 Use a version of the [Antigravity App that supports MCP Apps](https://antigravity.google/docs/mcp-apps).
 The Windows bundle root is the plugin directory. Check its configuration with

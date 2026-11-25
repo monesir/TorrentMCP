@@ -533,6 +533,11 @@ async fn dashboard_serves_one_resource_and_validates_display_inputs() {
     assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
     assert!(init["result"]["capabilities"]["resources"].is_object());
     let uri = "ui://torrentx/dashboard.html";
+    let tools = client.request(8, "tools/list", json!({})).await;
+    let dashboard = tools["result"]["tools"].as_array().unwrap().iter()
+        .find(|tool| tool["name"] == "torrentx_dashboard").unwrap();
+    // Antigravity renders a linked resource inline unless an entrypoint is declared.
+    assert_eq!(dashboard["_meta"], json!({"ui":{"resourceUri":uri}}));
     let listed = client.request(2, "resources/list", json!({})).await;
     assert_eq!(listed["result"]["resources"][0]["uri"], uri);
     let html = client.request(3, "resources/read", json!({"uri":uri})).await;

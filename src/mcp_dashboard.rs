@@ -19,7 +19,7 @@ const MAX_FONT_BYTES: usize = 256 * 1024;
 pub(crate) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Show or update the TorrentX panel. Open it early for a substantial search or an active download using its existing job ID. For comparisons, file lists, subtitle evidence or season coverage, supply the corresponding compact tool report. The panel reads status and displays evidence; the agent selects releases and files.",
+        "description": "Show a TorrentX card in the chat. Open it early for a substantial search or an active download using its existing job ID. For comparisons, file lists, subtitle evidence or season coverage, supply the corresponding compact tool report. The card reads status and displays evidence; the agent selects releases and files.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -31,10 +31,7 @@ pub(crate) fn tool() -> Value {
             "additionalProperties": false
         },
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false},
-        "_meta":{
-            "ui":{"resourceUri": URI},
-            "com.google.antigravity/ui":{"entrypoints":[{"type":"aux_pane","title":"TorrentX"}]}
-        }
+        "_meta":{"ui":{"resourceUri": URI}}
     })
 }
 
