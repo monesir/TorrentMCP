@@ -2,6 +2,7 @@
 pub(crate) mod local_job;
 mod status;
 mod torrentio_registry;
+mod torrentio_discovery;
 mod provider_files;
 #[cfg(windows)]
 mod storage;
@@ -112,12 +113,7 @@ impl ExecutionBridge {
         };
         let mut stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
-        let response_limit =
-            if script == "torrentio.py" && request["operation"] == "torrentio_candidates" {
-                32 * 1024 * 1024
-            } else {
-                8 * 1024 * 1024
-            };
+        let response_limit = 8 * 1024 * 1024;
         let work = async {
             let payload = serde_json::to_vec(&request).map_err(std::io::Error::other)?;
             stdin.write_all(&payload).await?;
@@ -243,44 +239,18 @@ impl ExecutionBridge {
                 .compare_stream_subtitles(arguments, ffprobe, cancel,stream_profile)
                 .await;
         }
-        if tool == "torrentio_streams" && object.contains_key("filters") {
-            let filters = match crate::torrentio::TorrentioFilters::parse(
-                object.remove("filters").unwrap(),
-            ) {
+        if tool == "torrentio_streams" {
+            let filters = match object.remove("filters").map(crate::torrentio::TorrentioFilters::parse).transpose() {
                 Ok(value) => value,
                 Err(error) => return failure("invalid_request", &error.to_string()),
             };
-            let limit = match object.get("limit") {
-                None => 30,
-                Some(value) => match value.as_u64().filter(|n| (1..=200).contains(n)) {
-                    Some(n) => n as usize,
-                    None => return failure("invalid_request", "limit must be 1..200"),
-                },
+            let limit = match torrentio_discovery::limit(&arguments) {
+                Ok(limit) => limit,
+                Err((_, message)) if filters.is_some() => return failure("invalid_request", message),
+                Err(error) => return torrentio_registry::response(tool, Err(error)),
             };
-            object.insert("schema_version".into(), json!(1));
-            object.insert("operation".into(), json!("torrentio_candidates"));
-            let data = self
-                .run("torrentio.py", arguments, cancel.clone(), 120)
-                .await;
-            if data["state"] != "completed" {
-                return data;
-            }
-            let signal = cancel.clone();
-            let registration = match tokio::task::spawn_blocking(move || {
-                crate::torrentio::filter_candidates(data, filters, limit, signal)
-            })
-            .await
-            {
-                Ok(Ok(value)) => value,
-                _ if cancel.is_cancelled() => return json!({"state":"cancelled"}),
-                _ => {
-                    return failure(
-                        "filtering_failed",
-                        "Torrentio metadata could not be filtered; no stream was resolved",
-                    );
-                }
-            };
-            return Box::pin(torrentio_registry::register(registration,cancel,stream_profile.map(Path::to_path_buf))).await;
+            let data = Box::pin(torrentio_discovery::discover(arguments, filters.is_some(), stream_profile, &cancel)).await;
+            return self.finish_torrentio_discovery(data, filters, limit, cancel, stream_profile).await;
         }
         let mut prior_sync_time = Duration::ZERO;
         if tool == "subtitle_sync" && object.contains_key("reference_subtitle_path") {
@@ -299,17 +269,41 @@ impl ExecutionBridge {
                 tool
             }),
         );
-        let script = if tool == "torrentio_streams" {
-            "torrentio.py"
-        } else {
-            "ai_assistant.py"
-        };
         let seconds = match tool {
             "subtitle_sync" => 600,
             "media_mux" => arguments["timeout_seconds"].as_u64().unwrap_or(300).min(1800) + 20,
             _ => 120,
         };
-        self.run_with_prior_sync_time(script, arguments, cancel, seconds, prior_sync_time).await
+        self.run_with_prior_sync_time("ai_assistant.py", arguments, cancel, seconds, prior_sync_time).await
+    }
+
+    async fn finish_torrentio_discovery(
+        &self,
+        data: Value,
+        filters: Option<crate::torrentio::TorrentioFilters>,
+        limit: usize,
+        cancel: CancellationToken,
+        profile: Option<&Path>,
+    ) -> Value {
+        if data["state"] != "completed" {
+            return data;
+        }
+        let registration = if let Some(filters) = filters {
+            let signal = cancel.clone();
+            match tokio::task::spawn_blocking(move || crate::torrentio::filter_candidates(data, filters, limit, signal)).await {
+                Ok(Ok(value)) => value,
+                _ if cancel.is_cancelled() => return json!({"state":"cancelled"}),
+                _ => return failure("filtering_failed", "Torrentio metadata could not be filtered; no stream was resolved"),
+            }
+        } else {
+            let mut data = data;
+            let streams = data["streams"].take();
+            json!({"streams":streams, "metadata":{
+                "media_type":data["media_type"],"id":data["id"],"total":data["total"],
+                "skipped":data["skipped"],"limited":data["limited"]
+            }})
+        };
+        Box::pin(torrentio_registry::register(registration, cancel, profile.map(Path::to_path_buf))).await
     }
 
     async fn inspect(&self, arguments: Value, ffprobe: &Path, cancel: CancellationToken, stream_profile:Option<&Path>) -> Value {
@@ -716,26 +710,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn filtered_discovery_uses_the_real_python_bridge_and_registers_only_selected_streams() {
-        let (directory, bridge) = fixture(
-            "torrentio.py",
-            include_str!("../skills/torrentx/torrentio.py"),
-        );
+    async fn filtered_discovery_registers_only_selected_streams() {
+        let (directory, bridge) = fixture("torrentio.py", "raise AssertionError('discovery must not use Python')");
         let config = directory.path().join("profile");
-        let runtime = format!(
-            "import os\nos.environ['TORRENTX_CONFIG_DIR']={}\n{}",
-            json!(config),
-            include_str!("../skills/torrentx/runtime_config.py")
-        );
-        std::fs::write(directory.path().join("runtime_config.py"), runtime).unwrap();
         let raw = |cached: bool, index: u64, size: u64| json!({"name":if cached{"[TB+] Torrentio 4k"}else{"[TB download] Torrentio 4k"},"title":"Film 2160p BluRay REMUX","behaviorHints":{"videoSize":size,"filename":"film.mkv"},"url":format!("https://torrentio.strem.fun/resolve/torbox/private-key/{}/null/{index}/film.mkv","a".repeat(40))});
-        let body=json!({"streams":[raw(false,1,90_000_000_000),raw(true,2,10_000_000_000),raw(true,3,25_000_000_000),raw(true,4,30_000_000_000)]}).to_string();
-        let mock = format!(
-            "class Response:\n status_code=200\n def __enter__(self): return self\n def __exit__(self,*args): pass\n def iter_content(self,n): yield {}.encode('utf-8')\nclass Session:\n def get(self,*args,**kwargs): return Response()\n",
-            json!(body)
-        );
-        std::fs::write(directory.path().join("requests.py"), mock).unwrap();
-        let value=bridge.call_with_stream_profile("torrentio_streams",json!({"media_type":"movie","id":"tt123","limit":1,"filters":{"cached_only":true,"services":["torbox"],"formats":["remux"],"release_sources":["bluray"],"size":{"gt":"20GB"}}}),Path::new("missing-ffprobe"),CancellationToken::new(),Some(&config)).await;
+        let body = json!({"streams":[raw(false,1,90_000_000_000),raw(true,2,10_000_000_000),raw(true,3,25_000_000_000),raw(true,4,30_000_000_000)]});
+        let request = json!({"media_type":"movie","id":"tt123","limit":1});
+        let cancel = CancellationToken::new();
+        let data = torrentio_discovery::Discovery::prepare(&request, &config).unwrap().parse(body, true, &cancel).unwrap();
+        let filters = crate::torrentio::TorrentioFilters::parse(json!({"cached_only":true,"services":["torbox"],"formats":["remux"],"release_sources":["bluray"],"size":{"gt":"20GB"}})).unwrap();
+        let value = bridge.finish_torrentio_discovery(data, Some(filters), 1, cancel, Some(&config)).await;
         assert_eq!(value["state"], "completed", "{value}");
         assert_eq!(value["operation"], "torrentio_streams");
         assert_eq!(value["streams"][0]["file_index"], 3);

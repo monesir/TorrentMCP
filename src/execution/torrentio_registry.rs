@@ -11,27 +11,27 @@ use std::{
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
-const HOST: &str = "torrentio.strem.fun";
+pub(super) const HOST: &str = "torrentio.strem.fun";
 const MAX_RECORD_BYTES: u64 = 1024 * 1024;
 const CONFIG_ERROR: &str = "Local stream configuration or dependency failed";
 const UNAVAILABLE: &str = "Stream expired or unknown; call torrentio_streams again";
 const VALID_ID: &str = "Use one stream_id returned by torrentio_streams";
 
-type RegistryResult<T> = Result<T, (&'static str, &'static str)>;
+pub(super) type RegistryResult<T> = Result<T, (&'static str, &'static str)>;
 
-fn invalid(message: &'static str) -> (&'static str, &'static str) {
+pub(super) fn invalid(message: &'static str) -> (&'static str, &'static str) {
     ("ValueError", message)
 }
 
-fn io_error() -> (&'static str, &'static str) {
+pub(super) fn io_error() -> (&'static str, &'static str) {
     ("OSError", CONFIG_ERROR)
 }
 
-fn network(message: &'static str) -> (&'static str, &'static str) {
+pub(super) fn network(message: &'static str) -> (&'static str, &'static str) {
     ("TorrentioError", message)
 }
 
-fn response(operation: &str, result: RegistryResult<Value>) -> Value {
+pub(super) fn response(operation: &str, result: RegistryResult<Value>) -> Value {
     let mut value = match result {
         Ok(value) => value,
         Err((code, message)) => json!({"state":"failed","error":{"code":code,"message":message}}),
@@ -223,7 +223,7 @@ async fn resolve_in(profile: &Path, token: &str, allowed: bool) -> RegistryResul
     classify_redirect(&origin, &redirect, Value::Object(stream))
 }
 
-fn addon_url(value: &str) -> RegistryResult<Url> {
+pub(super) fn addon_url(value: &str) -> RegistryResult<Url> {
     if value.len() > 16384 || value.bytes().any(|byte| byte < 32) {
         return Err(invalid("Invalid Torrentio URL"));
     }
@@ -244,21 +244,29 @@ fn addon_url(value: &str) -> RegistryResult<Url> {
     Ok(url)
 }
 
-async fn request_redirect(origin: Url) -> RegistryResult<String> {
-    const FAIL: &str = "Torrentio request failed; check connectivity and local configuration";
+const REQUEST_FAILED: &str = "Torrentio request failed; check connectivity and local configuration";
+
+pub(super) fn client() -> RegistryResult<&'static Client> {
     static CLIENT: OnceLock<RegistryResult<Client>> = OnceLock::new();
-    let client = CLIENT
+    CLIENT
         .get_or_init(|| {
             Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(40))
                 .build()
-                .map_err(|_| network(FAIL))
+                .map_err(|_| network(REQUEST_FAILED))
         })
         .as_ref()
-        .map_err(|&error| error)?;
-    let reply = client.get(origin).send().await.map_err(|_| network(FAIL))?;
+        .map_err(|&error| error)
+}
+
+async fn request_redirect(origin: Url) -> RegistryResult<String> {
+    let reply = client()?
+        .get(origin)
+        .send()
+        .await
+        .map_err(|_| network(REQUEST_FAILED))?;
     if !matches!(reply.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
         return Err(network("Torrentio returned no direct stream redirect"));
     }
