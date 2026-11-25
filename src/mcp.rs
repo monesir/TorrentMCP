@@ -27,7 +27,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 /// Protocol versions this server speaks; the newest is offered by default.
-const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const REAP_INTERVAL: Duration = Duration::from_secs(30);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_MAX_RESULTS: usize = 20;
@@ -256,12 +256,16 @@ impl Shared {
                 let requested = params.get("protocolVersion").and_then(Value::as_str);
                 let version = requested
                     .filter(|v| PROTOCOL_VERSIONS.contains(v))
-                    .unwrap_or(PROTOCOL_VERSIONS[0]);
+                    .unwrap_or("2025-06-18");
                 self.send(result_reply(
                     id,
                     json!({
                         "protocolVersion": version,
-                        "capabilities": {"tools": {"listChanged": false}},
+                        "capabilities": {
+                            "tools": {"listChanged": false},
+                            "resources": {"listChanged": false},
+                            "extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": [crate::mcp_dashboard::MIME]}},
+                        },
                         "serverInfo": {"name": "torrentx", "version": env!("CARGO_PKG_VERSION")},
                         "instructions": INSTRUCTIONS,
                     }),
@@ -270,6 +274,23 @@ impl Shared {
             }
             "ping" => {
                 self.send(result_reply(id, json!({})));
+                None
+            }
+            "resources/list" => {
+                self.send(result_reply(id, json!({"resources":[crate::mcp_dashboard::resource()]})));
+                None
+            }
+            "resources/templates/list" => {
+                self.send(result_reply(id, json!({"resourceTemplates":[]})));
+                None
+            }
+            "resources/read" => {
+                let reply = if params["uri"] == crate::mcp_dashboard::URI {
+                    result_reply(id, crate::mcp_dashboard::read())
+                } else {
+                    error_reply(id, -32002, "Unknown resource URI")
+                };
+                self.send(reply);
                 None
             }
             "tools/list" => {
@@ -309,6 +330,9 @@ impl Shared {
     }
 
     async fn call(&self, tool: &str, arguments: Value, cancel: CancellationToken) -> Value {
+        if tool == crate::mcp_dashboard::NAME {
+            return crate::mcp_dashboard::call(arguments).unwrap_or_else(tool_error);
+        }
         if tool == "provider_library" {
             return native_result(crate::provider_library::call(arguments, cancel).await);
         }
@@ -451,7 +475,7 @@ fn native_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
 }
 
-const TOOL_NAMES: [&str; 21] = [
+const TOOL_NAMES: [&str; 22] = [
     "find",
     "search",
     "torrent_files",
@@ -473,6 +497,7 @@ const TOOL_NAMES: [&str; 21] = [
     "monitor_list",
     "monitor_check",
     "provider_library",
+    crate::mcp_dashboard::NAME,
 ];
 
 fn tools() -> Value {
@@ -760,6 +785,7 @@ fn tools() -> Value {
         "inputSchema":crate::provider_library::schema(),
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}
     }));
+    result.as_array_mut().unwrap().push(crate::mcp_dashboard::tool());
     result.as_array_mut().unwrap().extend(crate::execution::tools());
     result
 }

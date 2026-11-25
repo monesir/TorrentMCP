@@ -242,6 +242,7 @@ async fn initializes_lists_tools_and_answers_protocol_errors() {
             "monitor_list",
             "monitor_check",
             "provider_library",
+            "torrentx_dashboard",
             "provider_files",
             "storage",
             "subtitle_deduplicate",
@@ -306,7 +307,7 @@ async fn initializes_lists_tools_and_answers_protocol_errors() {
         json!({})
     );
     assert_eq!(
-        client.request(5, "resources/list", json!({})).await["error"]["code"],
+        client.request(5, "unsupported/method", json!({})).await["error"]["code"],
         -32601
     );
     assert_eq!(
@@ -519,10 +520,42 @@ fn the_binary_speaks_mcp_on_stdio() {
                    "clientInfo": {"name": "t", "version": "1"}}}));
     assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
     let listed = exchange(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 37);
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 38);
     drop(input);
     let status = server.wait().unwrap();
     assert!(status.success(), "closing stdin stops the server cleanly");
+}
+
+#[tokio::test]
+async fn dashboard_serves_one_resource_and_validates_display_inputs() {
+    let mut client = Client::start();
+    let init = client.request(1, "initialize", json!({"protocolVersion":"2025-11-25"})).await;
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    assert!(init["result"]["capabilities"]["resources"].is_object());
+    let uri = "ui://torrentx/dashboard.html";
+    let listed = client.request(2, "resources/list", json!({})).await;
+    assert_eq!(listed["result"]["resources"][0]["uri"], uri);
+    let html = client.request(3, "resources/read", json!({"uri":uri})).await;
+    assert_eq!(html["result"]["contents"][0]["mimeType"], "text/html;profile=mcp-app");
+    assert!(html["result"]["contents"][0]["text"].as_str().unwrap().contains("ui/initialize"));
+    let denied = client.request(4, "resources/read", json!({"uri":"file:///C:/config.json"})).await;
+    assert_eq!(denied["error"]["code"], -32002);
+    let initial = client.request(5, "tools/call", json!({"name":"torrentx_dashboard","arguments":{}})).await;
+    assert_eq!(initial["result"]["isError"], false);
+    assert_eq!(initial["result"]["structuredContent"]["view"], Value::Null);
+    let live = client.request(6, "tools/call", json!({"name":"torrentx_dashboard",
+        "arguments":{"view":"search","job_id":"test"}})).await;
+    assert_eq!(live["result"]["isError"], false);
+    assert_eq!(live["result"]["structuredContent"]["job_id"], "test");
+    for args in [
+        json!({"view":"files","job_id":"test"}),
+        json!({"view":"files","report":{"padding":"x".repeat(200_000)}}),
+        json!({"view":"files","report":[]}),
+        json!({"view":"download","job_id":"test","action":"download"}),
+    ] {
+        assert!(client.call(7, "torrentx_dashboard", args).await.0);
+    }
+    client.close().await;
 }
 
 #[tokio::test]

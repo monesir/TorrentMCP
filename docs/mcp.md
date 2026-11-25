@@ -1,5 +1,21 @@
 # خادم MCP
 
+## لوحة TorrentX الجانبية
+
+تستخدم حزمة Windows إضافة MCP Apps لعرض البحث ومقارنة الإصدارات وملفات
+الحزم وأدلة الترجمة وتغطية الموسم وحالة تنزيل طلبه المستخدم. يستدعي الإيجنت
+`torrentx_dashboard` عند الحاجة، ويحدّث الاستدعاء التالي اللوحة نفسها. يتيح
+`job_id` للوحة قراءة حالة البحث أو التنزيل من العملية القائمة.
+
+تحتاج اللوحة إلى [Antigravity App بإصدار يدعم MCP Apps](https://antigravity.google/docs/mcp-apps).
+تحتوي حزمة Windows على ملفات الإضافة في جذرها. يتحقق
+`agy plugin validate --strict <bundle-path>` من تعريف الإضافة. عند التثبيت يظهر
+خادم الإضافة بالاسم `torrentx-dashboard_trx`.
+
+يُقرأ خط ثمانية Sans من `Downloads/Thmanyah-Font-Family` في حساب المستخدم.
+لتحديد موقع آخر، اضبط `TORRENTX_DASHBOARD_FONT_DIR` على جذر مجلد العائلة
+قبل بدء خادم MCP. تستخدم اللوحة خط النظام عند غياب الملفات.
+
 حدد `search.category` وقائمة `search.sources` المناسبة للعمل. مثال أنمي مركز:
 `{"search":{"query":"Sousou no Frieren BD","category":"anime","sources":["nyaasi","animetosho_community_006"]}}`.
 وسع المعرفات صراحة عند الحاجة؛ حذفها يستخدم مجموعة الفئة الأوسع، لا هذه القائمة

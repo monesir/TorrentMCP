@@ -1,0 +1,7 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "torrentx-dashboard",
+  "displayName": "TorrentX",
+  "version": "1.0.0",
+  "description": "Local Windows media search, inspection and progress in a TorrentX side panel."
+}

@@ -13,7 +13,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--expected-tools', type=int, default=37)
+    parser.add_argument('--expected-tools', type=int, default=38)
     args = parser.parse_args()
     root = args.output.resolve()
     bundle = args.bundle.resolve()

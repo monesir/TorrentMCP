@@ -1,5 +1,21 @@
 # MCP server
 
+## TorrentX side panel
+
+The Windows bundle includes an MCP Apps plugin for search progress, release
+comparisons, pack files, subtitle evidence, season coverage and status for
+user-requested downloads. The agent calls `torrentx_dashboard` to open or update
+the same panel. Pass an existing search or execution `job_id` for status updates.
+
+Use a version of the [Antigravity App that supports MCP Apps](https://antigravity.google/docs/mcp-apps).
+The Windows bundle root is the plugin directory. Check its configuration with
+`agy plugin validate --strict <bundle-path>`. The installed plugin server is
+named `torrentx-dashboard_trx`.
+
+The panel loads the Thmanyah Sans font locally from `Downloads/Thmanyah-Font-Family`.
+Set `TORRENTX_DASHBOARD_FONT_DIR` to the family directory before starting MCP
+if the font is elsewhere. The panel falls back to a system font.
+
 Choose the work's `search.category` and a focused `search.sources` list, for
 example `{"search":{"query":"Sousou no Frieren BD","category":"anime","sources":["nyaasi","animetosho_community_006"]}}`.
 Expand the IDs explicitly when needed. Empty/omitted IDs use broader category

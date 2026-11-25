@@ -27,6 +27,21 @@ To compare translation quality, use `compare_subtitle_text` on the exact local t
 
 Use `audit_season` when the user asks what a local season is missing. Supply the exact directory, season and expected episode range. Search only for confirmed gaps from `missing_episodes`. Resolve `unresolved_episodes` by checking unnumbered files first. For Arabic subtitle gaps, distinguish absent, limited-only and unknown. Verify the actual selected file when there are duplicate versions.
 
+### Interactive panel
+
+When `torrentx_dashboard` is available in a visual MCP host, call it automatically for substantial work where progress or a list is useful. Use the same tool for the entire request. Continue to read tool results and choose sources, releases and files yourself.
+
+| When | `view` | What to pass |
+| --- | --- | --- |
+| A substantial search starts | `search` | `job_id` from `search_start` for live updates, or the compact `search` report |
+| Verified releases are compared | `releases` | Compact `find` report with inspected candidates |
+| Looking for a file in a pack | `files` | Compact `torrent_files` report |
+| Inspecting or comparing subtitles and sync | `subtitles` | Compact subtitle report from the current operation |
+| Monitoring a user-requested download | `download` | Existing execution `job_id`, or its latest execution report |
+| Reviewing local season coverage | `season` | `audit_season` report |
+
+Pass the object as `report`, using the compact structured result. Optionally include a short `title`. A simple question can stay in chat. If the visual host does not support apps or the panel fails, finish the task using the normal tool results. Opening the panel never starts a download.
+
 When the anime or TV identity is ambiguous, use `media_identity` with action search and choose the exact provider candidate. Then request details for aliases and numbering. Kitsu episode counts describe one catalog entry. Use TVmaze episode numbering only as sourced evidence, and confirm any numbering difference before selecting a release file.
 
 Use `monitor_list` for saved episode follow-ups and `monitor_check` for the current next episodes and watcher issues. Supply an exact chosen TVmaze ID plus tracked title and season if you need catalog air times. A listed air time is separate from release availability. You choose the sources and the release before any independent download action.

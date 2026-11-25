@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<style>
+:root{font:15px/1.55 Thmanyah,Tahoma,sans-serif;color:#f0ecdf;background:#121915;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;padding:16px}header,footer{padding:12px 0}header{border-bottom:1px solid #485249;display:grid;gap:8px}
+.brand{font-weight:700;letter-spacing:.1em;color:#e6c886;direction:ltr;text-align:right}
+h1{margin:0;font-size:clamp(1.35rem,4.5vw,2rem);line-height:1.25;overflow-wrap:anywhere}p{margin:.4em 0}
+#status,footer,.muted{color:#b5c0b5}#status:empty,footer:empty{display:none}
+#filter{width:100%;margin:12px 0 0;border:1px solid #68796e;border-radius:7px;background:#1d2721;padding:9px;color:inherit;font:inherit}
+#filter:focus-visible,summary:focus-visible{outline:2px solid #e6c886;outline-offset:2px}
+#body{padding-block:10px}article,details{border-bottom:1px solid #354339;padding:9px 0;overflow-wrap:anywhere}
+summary{cursor:pointer}bdi{overflow-wrap:anywhere}ul,ol{margin:5px 0;padding-inline-start:1.5em}small{display:block;color:#b5c0b5}
+.grid{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}.grid span{display:inline-grid;place-items:center;min-width:32px;min-height:31px;padding:3px 6px;border:1px solid #668678;border-radius:4px;background:#25382f}
+.grid .missing{background:#442a28;border-color:#b16d67}.grid .unresolved{background:#413521;border-color:#b3975d}
+.evidence{border-inline-start:2px solid #c6ab74;padding-inline-start:8px;margin-block:7px}
+</style>
+<header>
+  <span class="brand">TORRENTX</span>
+  <h1 id="title">لوحة TorrentX</h1>
+  <p id="status" role="status" aria-live="polite"></p>
+</header>
+<input id="filter" type="search" placeholder="صفِّ القائمة" aria-label="تصفية القائمة" hidden>
+<main id="body"></main>
+<footer id="footer"></footer>
+<script>
+"use strict";
+const fonts = []; // local Thmanyah
+for (const {weight, bytes} of fonts) {
+  const font = new FontFace("Thmanyah", Uint8Array.from(atob(bytes), c => c.charCodeAt(0)), {weight:String(weight)});
+  font.load().then(face => document.fonts.add(face)).catch(() => {});
+}
+const $ = id => document.getElementById(id);
+const views = {search:"نتائج البحث",releases:"مقارنة الإصدارات",files:"ملفات الحزمة",subtitles:"أدلة الترجمة",download:"حالة التنزيل",season:"تغطية الموسم"};
+const states = {
+  running:"جارٍ العمل", completed:"مكتمل", failed:"تعذّر الإكمال", partial:"نتيجة جزئية", cancelled:"ملغى",
+  submitted:"أُرسل إلى المحمّل", waiting_provider:"بانتظار المزوّد", ready:"جاهز", queued:"في الانتظار",
+  pending:"قيد الانتظار", started:"بدأت العملية", expired:"انتهت صلاحية العملية", present:"موجودة",
+  scheduled:"جُدولت المتابعة", provider_ready:"الملف جاهز لدى المزوّد",
+  missing:"مفقودة", limited_only:"تغطية محدودة", unknown:"غير معروف", unresolved:"غير محسومة",
+  time_aligned:"متقاربة زمنيًا", reference_only:"في المرجع فقط", candidate_only:"في المرشح فقط",
+  uncertain:"غير مؤكدة", compatible_samples:"العينات متوافقة", constant_offset:"تأخير ثابت",
+  drift_detected:"اختلاف يتزايد مع الوقت", inconsistent_samples:"العينات غير متسقة"
+};
+const list = value => Array.isArray(value) ? value : [];
+const state = value => typeof value === "string" ? (states[value] || value) : "";
+const join = values => values.filter(v => typeof v === "number" || (typeof v === "string" && v.length)).join(" · ");
+const size = value => typeof value === "number" ? (value / 1073741824).toFixed(2) + " GiB" : "";
+const rate = value => typeof value === "number" ? (value / 1000000).toFixed(2) + " Mb/s" : "";
+function element(tag, value, parent) {
+  const el = document.createElement(tag);
+  if (typeof value === "string" || typeof value === "number") el.textContent = String(value);
+  if (parent) parent.append(el);
+  return el;
+}
+function bidi(parent, value) { element("bdi", value, parent); }
+function item(parent, title, info, detail) {
+  const row = element(detail ? "details" : "article", "", parent);
+  row.dataset.row = "";
+  const heading = detail ? element("summary", "", row) : element("strong", "", row);
+  bidi(heading, title);
+  if (info) bidi(element("small", "", heading), info);
+  if (detail) detail(row);
+}
+function media(parent, streams) {
+  for (const s of list(streams)) {
+    if (!s || typeof s !== "object") continue;
+    const kind = ({video:"فيديو", audio:"صوت", subtitle:"ترجمة"})[s.kind] || s.kind;
+    bidi(element("p", "", parent), join([kind, s.height && s.height + "p", s.codec, s.language, s.title, rate(s.bitrate_bps)]));
+  }
+}
+function search(parent, r) {
+  for (const row of list(r.results)) {
+    if (!row?.title) continue;
+    const c = row.claimed || {};
+    item(parent, row.title, join([typeof row.index === "number" ? "#" + row.index : "", size(row.size_bytes),
+      typeof row.seeders === "number" ? row.seeders + " مزوّد" : "", ...list(row.sources).map(s => typeof s === "string" ? s : s?.source_id)]),
+      detail => bidi(element("p", "", detail), join(["من اسم الإصدار", c.resolution, c.source, c.release_type, c.video_codec, row.eligibility])));
+  }
+  const failures = Object.entries(r.source_failures || {}).filter(([, ids]) => list(ids).length);
+  if (failures.length) {
+    const details = element("details", "", parent);
+    element("summary", "مصادر تعذّر البحث فيها", details);
+    for (const [reason, ids] of failures) bidi(element("p", "", details), join([reason, ...ids]));
+  }
+}
+function releases(parent, r) {
+  for (const c of list(r.candidates)) {
+    if (!c?.title) continue;
+    item(parent, c.title, join([c.position ? "#" + c.position : "", c.verified ? "مفحوص" : "الفحص غير مؤكد", c.eligibility]), detail => {
+      if (c.file?.path) bidi(element("p", "", detail), c.file.path);
+      if (c.verified) media(detail, c.verified.streams);
+      for (const e of list(c.unmet)) if (e) bidi(element("p", "", detail), join([e.field, e.reason_code, e.state]));
+    });
+  }
+}
+function files(parent, r) {
+  const t = r.torrent || r;
+  for (const f of [...list(t.files), ...list(t.sidecar_subtitles)]) {
+    if (!f?.path && !f?.name) continue;
+    item(parent, f.path || f.name, join([f.id != null ? "File ID " + f.id : "", f.media_kind, size(f.size_bytes)]));
+  }
+  const omitted = (t.files_omitted || 0) + (t.subtitles_omitted || 0);
+  if (omitted > 0) $("footer").textContent = omitted + " ملفًا إضافيًا في القائمة الكاملة.";
+}
+function subtitles(parent, r) {
+  if (r.comparison?.candidates) subtitles(parent, r.comparison);
+  for (const result of list(r.results)) {
+    if (result) item(parent, result.id || "معالجة الترجمة", join([state(result.state), state(result.verdict)]));
+  }
+  if (r.reference?.language) bidi(element("p", "", parent), join(["لغة المرجع", r.reference.language, r.reference.role]));
+  if (r.scope === "sampled_timing_only") element("p", "تقدير التوقيت مبني على عينات من المرجع.", parent);
+  for (const c of list(r.candidates)) {
+    if (!c) continue;
+    item(parent, c.id || c.input?.language || "ترجمة", join([c.input?.language, state(c.state), state(c.verdict), c.evidence ? "عينات مقارنة" : ""]), detail => {
+      if (typeof c.suggested_offset_seconds === "number") {
+        bidi(element("p", "الإزاحة المقترحة بالثواني ", detail), c.suggested_offset_seconds);
+      }
+      if (typeof c.time_scale === "number" && c.time_scale !== 1) {
+        bidi(element("p", "معامل تمديد التوقيت ", detail), c.time_scale);
+      }
+      if (c.requires_full_reference === true) element("p", "تحتاج النتيجة إلى مقارنة بالمرجع الكامل.", detail);
+      for (const sample of list(c.evidence?.samples)) {
+        if (!sample) continue;
+        const block = element("div", "", detail);
+        block.className = "evidence";
+        element("small", state(sample.alignment), block);
+        for (const [label,value] of [["المرجع",sample.reference],["المرشح",sample.candidate]]) {
+          const cues = list(value).map(cue => typeof cue === "string" ? cue : cue?.text).filter(Boolean);
+          if (cues.length) {
+            const p = element("p", label + " ", block);
+            bidi(p, cues.join(" / "));
+          }
+        }
+      }
+    });
+  }
+  media(parent, r.streams || r.media?.streams || r.tracks);
+  if (typeof r.verdict === "string") element("p", state(r.verdict), parent);
+  if (typeof r.reason === "string") bidi(element("p", "", parent), r.reason);
+}
+function download(parent, r) {
+  element("p", state(r.state) || "بانتظار قراءة الحالة", parent);
+  if (typeof r.provider === "string") bidi(element("p", "المزوّد ", parent), r.provider);
+  if (typeof r.status === "string" && r.status !== r.state) bidi(element("p", "", parent), state(r.status));
+}
+function season(parent, r) {
+  const coverage = r.coverage || {};
+  const strip = element("div", "", parent);
+  strip.className = "grid";
+  const missing = new Set(list(coverage.missing_episodes));
+  const unresolved = new Set(list(coverage.unresolved_episodes));
+  for (const e of list(coverage.episodes)) {
+    if (typeof e?.episode !== "number") continue;
+    const cell = element("span", e.episode, strip);
+    cell.className = missing.has(e.episode) ? "missing" : unresolved.has(e.episode) ? "unresolved" : "";
+    cell.title = join([cell.className === "missing" ? "الحلقة مفقودة" :
+      cell.className === "unresolved" ? "وجود الحلقة غير محسوم" : "الحلقة موجودة", "العربية", state(e.arabic_subtitle)]);
+  }
+  for (const [label,key] of [["الحلقات الناقصة","missing_episodes"],["الحلقات غير المحسومة","unresolved_episodes"],
+    ["الحلقات المكررة","duplicate_episodes"],["الترجمة العربية مفقودة","arabic_missing_episodes"],
+    ["تغطية العربية محدودة","arabic_limited_only_episodes"],["العربية غير مؤكدة","arabic_unknown_episodes"]]) {
+    const episodes = list(coverage[key]);
+    if (episodes.length) element("p", label + " — " + episodes.join("، "), parent);
+  }
+  for (const f of list(r.files)) if (f?.path) item(parent, f.path, join([f.file_id != null ? "File ID " + f.file_id : "", ...list(f.episodes)]));
+}
+const renderers = {search, releases, files, subtitles, download, season};
+let viewData = null;
+function render(panel, update, notice) {
+  const view = panel.view;
+  const report = update || panel.report || {};
+  const r = report.result || report;
+  $("title").textContent = panel.title || (Object.hasOwn(views, view) && views[view]) || "لوحة TorrentX";
+  $("status").textContent = notice || (view === "search" ? join([
+    state(report.state), typeof r.results_total === "number" ? r.results_total + " نتيجة" : "",
+    Array.isArray(report.pending_sources) && report.pending_sources.length ? report.pending_sources.length + " مصادر قيد البحث" : "",
+    r.partial === true ? "تغطية جزئية" : ""
+  ]) : view !== "download" ? state(report.state) : "");
+  const opened = viewData?.view === view ? new Set([...$("body").querySelectorAll("details[open] > summary")]
+    .map(summary => summary.firstChild?.textContent || summary.textContent)) : new Set();
+  $("body").replaceChildren();
+  $("footer").textContent = "";
+  if (Object.hasOwn(renderers, view)) renderers[view]($("body"), r);
+  for (const summary of $("body").querySelectorAll("details > summary")) {
+    if (opened.has(summary.firstChild?.textContent || summary.textContent)) summary.parentElement.open = true;
+  }
+  if (!$("body").hasChildNodes()) element("p", !view ? "ستظهر هنا نتائج طلبك عندما يرسلها الإيجنت." :
+    panel.job_id && !update ? "بانتظار أول تحديث…" : "لا توجد بيانات لعرضها في هذه النتيجة.", $("body")).className = "muted";
+  viewData = panel;
+  filter();
+}
+function filter() {
+  const term = $("filter").value.toLowerCase().trim();
+  const rows = [...$("body").querySelectorAll("[data-row]")];
+  $("filter").hidden = rows.length < 2 && !term;
+  for (const row of rows) row.hidden = term !== "" && !row.textContent.toLowerCase().includes(term);
+}
+$("filter").addEventListener("input", filter);
+
+let id = 0, generation = 0, pollTimer, closed = false;
+const pending = new Map();
+const send = message => window.parent.postMessage({jsonrpc:"2.0", ...message}, "*");
+function request(method, params) {
+  const requestId = ++id;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pending.delete(requestId);
+      reject(new Error("bridge_timeout"));
+    }, 12000);
+    pending.set(requestId, {resolve, reject, timer});
+    send({id:requestId, method, params});
+  });
+}
+async function poll(panel, version) {
+  const name = panel.view === "search" ? "search_status" : "execution_status";
+  try {
+    const reply = await request("tools/call", {name, arguments:{job_id:panel.job_id}});
+    if (closed || version !== generation) return;
+    const data = reply?.structuredContent;
+    if (!data || typeof data.state !== "string") throw new Error("status_unavailable");
+    render(panel, data);
+    const active = panel.view === "search" ? data.done === false && data.state !== "failed" :
+      ["waiting_provider", "submitted", "running", "queued", "pending", "started", "scheduled"].includes(data.state);
+    if (active) pollTimer = setTimeout(() => poll(panel, version), panel.view === "search" ? 1200 : 5000);
+  } catch {
+    if (!closed && version === generation) {
+      $("status").textContent = "تعذّر تحديث الحالة. آخر بيانات متاحة معروضة.";
+    }
+  }
+}
+window.addEventListener("message", event => {
+  const m = event.data;
+  if (event.source !== window.parent || !m || m.jsonrpc !== "2.0") return;
+  if (m.method === "ui/resource-teardown" && m.id != null) {
+    closed = true;
+    clearTimeout(pollTimer);
+    for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error("teardown")); }
+    pending.clear();
+    send({id:m.id,result:{}});
+  } else if (!closed && m.method === "ui/notifications/tool-result") {
+    const panel = m.params?.structuredContent;
+    if (!panel || (panel.view !== null && !Object.hasOwn(views, panel.view))) return;
+    const version = ++generation;
+    clearTimeout(pollTimer);
+    if (viewData?.view !== panel.view || viewData?.job_id !== panel.job_id) $("filter").value = "";
+    render(panel);
+    if (typeof panel.job_id === "string" && ["search","download"].includes(panel.view)) void poll(panel, version);
+  } else if (!m.method && pending.has(m.id)) {
+    const callback = pending.get(m.id);
+    pending.delete(m.id);
+    clearTimeout(callback.timer);
+    if (m.error) callback.reject(m.error);
+    else callback.resolve(m.result);
+  }
+});
+render({});
+request("ui/initialize", {
+  protocolVersion:"2026-01-26", appInfo:{name:"TorrentX",version:"1.0.0"}, appCapabilities:{}
+}).then(() => {
+  if (closed) return;
+  send({method:"ui/notifications/initialized", params:{}});
+  const observer = new ResizeObserver(() => {
+    if (closed) { observer.disconnect(); return; }
+    send({method:"ui/notifications/size-changed",params:{width:document.body.scrollWidth,height:document.body.scrollHeight}});
+  });
+  observer.observe(document.body);
+}).catch(() => {
+  if (!closed) $("status").textContent = "تعذّر اتصال اللوحة بالمضيف.";
+});
+</script>
+</html>

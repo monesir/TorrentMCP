@@ -14,6 +14,7 @@ pub mod daemon;
 pub mod dns;
 pub mod markdown;
 pub mod mcp;
+mod mcp_dashboard;
 pub mod media;
 pub mod setup;
 mod subtitle_preparation;

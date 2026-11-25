@@ -120,6 +120,9 @@ try {
     Copy-Item -LiteralPath $rqbitLicense -Destination (Join-Path $torrentRuntime.FullName 'LICENSE')
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'README.md') -Destination $bundlePath
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'README.en.md') -Destination $bundlePath
+    foreach ($file in @('plugin.json','mcp_config.json','serve-torrentx.cjs')) {
+        Copy-Item -LiteralPath (Join-Path $workspaceRoot "scripts\antigravity\$file") -Destination $bundlePath
+    }
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'examples') -Destination $bundlePath -Recurse
     # torrentx setup copies skills	orrentx into each agent's skill folder.
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'skills') -Destination $bundlePath -Recurse
