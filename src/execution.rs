@@ -1,7 +1,7 @@
 //! Bounded local Python bridge. Research and selection remain native/agent work.
 pub(crate) mod local_job;
 mod status;
-mod torbox;
+mod provider_files;
 #[cfg(windows)]
 mod storage;
 #[cfg(windows)]
@@ -224,8 +224,8 @@ impl ExecutionBridge {
         } {
             return crate::media::subtitles::execute_local_text(operation, arguments, cancel).await;
         }
-        if tool == "provider_files" && object.get("service").and_then(Value::as_str) == Some("torbox") {
-            return Box::pin(torbox::catalog(arguments, cancel)).await;
+        if tool == "provider_files" && provider_files::supports(object.get("service")) {
+            return Box::pin(provider_files::catalog(arguments, cancel)).await;
         }
         if tool == "inspect_stream" {
             return self.inspect(arguments, ffprobe, cancel).await;
@@ -353,8 +353,8 @@ impl ExecutionBridge {
             None => ("torrentio.py", json!({"schema_version":1,"operation":"resolve_stream", "stream_id":request.stream_id,
                 "allow_provider_download":request.allow_provider_download})),
         };
-        let mut resolved = if provider_file && torbox::matches(&payload["provider_file"]) {
-            Box::pin(torbox::resolve(payload["provider_file"].clone(), cancel.clone())).await
+        let mut resolved = if provider_file && provider_files::matches(&payload["provider_file"]) {
+            Box::pin(provider_files::resolve(payload["provider_file"].clone(), cancel.clone())).await
         } else {
             self.run(script, payload, cancel.clone(), 45).await
         };

@@ -1,0 +1,929 @@
+//! Read existing provider transfers. Credentials and signed links stay private.
+use super::status;
+use reqwest::{
+    Client, RequestBuilder, Url,
+    header::{AUTHORIZATION, HeaderValue},
+};
+use serde_json::{Map, Value, json};
+use std::{collections::HashSet, sync::OnceLock, time::Duration};
+use tokio::io::AsyncReadExt;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Service {
+    Torbox,
+    RealDebrid,
+    DebridLink,
+}
+
+impl Service {
+    fn parse(value: &Value) -> Option<Self> {
+        Self::from_name(value["service"].as_str()?)
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "torbox" => Some(Self::Torbox),
+            "realdebrid" => Some(Self::RealDebrid),
+            "debridlink" => Some(Self::DebridLink),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Torbox => "torbox",
+            Self::RealDebrid => "realdebrid",
+            Self::DebridLink => "debridlink",
+        }
+    }
+
+    fn base(self) -> &'static str {
+        match self {
+            Self::Torbox => "https://api.torbox.app/v1/api",
+            Self::RealDebrid => "https://api.real-debrid.com/rest/1.0",
+            Self::DebridLink => "https://debrid-link.com/api/v2",
+        }
+    }
+}
+
+const MAX_BYTES: u64 = 4 * 1024 * 1024;
+const INVALID: &str = "Supply a supported service and an existing transfer identity";
+type ProviderResult<T> = Result<T, &'static str>;
+
+pub(super) fn supports(service: Option<&Value>) -> bool {
+    service
+        .and_then(Value::as_str)
+        .and_then(Service::from_name)
+        .is_some()
+}
+
+pub(super) fn matches(value: &Value) -> bool {
+    Service::parse(value).is_some()
+}
+
+pub(super) async fn catalog(args: Value, cancel: CancellationToken) -> Value {
+    process(args, false, cancel).await
+}
+
+pub(super) async fn resolve(args: Value, cancel: CancellationToken) -> Value {
+    process(args, true, cancel).await
+}
+
+async fn process(args: Value, resolve: bool, cancel: CancellationToken) -> Value {
+    let render = |value: Result<Value, (&str, &str)>| {
+        let mut value = match value {
+            Ok(value) => value,
+            Err((code, message)) => {
+                json!({"state":"failed","error":{"code":code,"message":message}})
+            }
+        };
+        if !resolve {
+            value["schema_version"] = json!(1);
+            value["operation"] = json!("provider_files");
+        }
+        value
+    };
+    let request = match Request::parse(&args, resolve) {
+        Ok(request) => request,
+        Err(message) => return render(Err(("ValueError", message))),
+    };
+    let work = async {
+        let key = read_key(request.service).await?;
+        let transport = Transport::new(request.service, request.service.base(), &key)?;
+        request.run(&transport).await
+    };
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => json!({"schema_version":1,"state":"cancelled"}),
+        result = tokio::time::timeout(Duration::from_secs(45),work) => match result {
+            Ok(Ok(value)) => render(Ok(value)),
+            Ok(Err(message)) => render(Err((if matches!(message, RD_REJECTED | RD_FAILED) {"ExecutionError"} else {"ProviderError"},message))),
+            Err(_) => json!({"schema_version":1,"state":"executor_timeout","side_effects_unknown":false}),
+        },
+    }
+}
+
+struct Transport<'a> {
+    service: Service,
+    base: &'a str,
+    key: &'a str,
+    authorization: HeaderValue,
+    client: &'static Client,
+}
+
+impl<'a> Transport<'a> {
+    fn new(service: Service, base: &'a str, key: &'a str) -> ProviderResult<Self> {
+        static CLIENT: OnceLock<ProviderResult<Client>> = OnceLock::new();
+        let client = CLIENT
+            .get_or_init(|| {
+                Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .connect_timeout(Duration::from_secs(5))
+                    .timeout(Duration::from_secs(20))
+                    .user_agent("torrentx/0.8.7")
+                    .build()
+                    .map_err(|_| "Provider network or JSON response failed")
+            })
+            .as_ref()
+            .map_err(|&error| error)?;
+        let mut authorization = HeaderValue::from_str(&format!("Bearer {key}"))
+            .map_err(|_| "Provider API key is not configured")?;
+        authorization.set_sensitive(true);
+        Ok(Self {
+            service,
+            base,
+            key,
+            authorization,
+            client,
+        })
+    }
+
+    fn get(&self, endpoint: &str) -> RequestBuilder {
+        self.build(reqwest::Method::GET, endpoint)
+    }
+
+    fn build(&self, method: reqwest::Method, endpoint: &str) -> RequestBuilder {
+        self.client
+            .request(method, format!("{}{endpoint}", self.base))
+            .header(AUTHORIZATION, self.authorization.clone())
+    }
+
+    async fn request(&self, request: RequestBuilder) -> ProviderResult<Value> {
+        let network_error = if self.service == Service::RealDebrid {
+            RD_REJECTED
+        } else {
+            "Provider network or JSON response failed"
+        };
+        let mut response = request.send().await.map_err(|_| network_error)?;
+        if !response.status().is_success() {
+            return Err(if self.service == Service::RealDebrid {
+                RD_REJECTED
+            } else if response.status().as_u16() == 429 {
+                "Provider rate limited the request"
+            } else {
+                "Provider HTTP request failed"
+            });
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| network_error)? {
+            if body.len().saturating_add(chunk.len()) as u64 > MAX_BYTES {
+                return Err("Provider response exceeded size limit");
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let value: Value = serde_json::from_slice(&body).map_err(|_| network_error)?;
+        if self.service == Service::RealDebrid {
+            if !value.is_object() || truthy(&value["error"]) {
+                return Err(RD_REJECTED);
+            }
+            return Ok(value);
+        }
+        if value["success"] != true || truthy(&value["error"]) || truthy(&value["not_available"]) {
+            return Err("Provider rejected the request");
+        }
+        let response_field = if self.service == Service::DebridLink {
+            "value"
+        } else {
+            "data"
+        };
+        Ok(value.get(response_field).cloned().unwrap_or(Value::Null))
+    }
+}
+
+const RD_REJECTED: &str =
+    "The provider rejected the request; check its credentials and availability";
+const RD_FAILED: &str = "The cloud transfer failed";
+
+async fn read_key(service: Service) -> ProviderResult<String> {
+    let invalid = if service == Service::RealDebrid {
+        RD_REJECTED
+    } else {
+        "Provider API key is not configured"
+    };
+    let config = status::config_directory().ok_or(invalid)?;
+    let value = match read_config(config.join("debrid.json")).await {
+        Ok(value) => value,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound && service == Service::RealDebrid =>
+        {
+            read_config(config.join("realdebrid.json"))
+                .await
+                .map_err(|_| invalid)?
+        }
+        Err(_) => return Err(invalid),
+    };
+    let key = &value["services"][service.name()]["api_key"];
+    let key = if service == Service::RealDebrid && !truthy(key) {
+        &value["api_key"]
+    } else {
+        key
+    };
+    key.as_str()
+        .filter(|key| !key.trim().is_empty() && !key.contains(['\r', '\n']))
+        .map(str::to_owned)
+        .ok_or(invalid)
+}
+
+async fn read_config(path: std::path::PathBuf) -> std::io::Result<Value> {
+    let file = tokio::fs::File::open(path).await?;
+    let mut body = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut body).await?;
+    if body.len() as u64 > MAX_BYTES {
+        return Err(std::io::Error::other(
+            "Local provider configuration exceeds its limit",
+        ));
+    }
+    let body = body.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&body);
+    serde_json::from_slice(body).map_err(std::io::Error::other)
+}
+
+struct Request<'a> {
+    service: Service,
+    transfer_id: Option<&'a str>,
+    info_hash_v1: Option<&'a str>,
+    file_id: Option<&'a str>,
+}
+
+impl<'a> Request<'a> {
+    fn parse(args: &'a Value, resolve: bool) -> ProviderResult<Self> {
+        let service = Service::parse(args).ok_or(INVALID)?;
+        let args = args.as_object().ok_or(INVALID)?;
+        if args.keys().any(|key| {
+            !matches!(key.as_str(), "service" | "transfer_id")
+                && key != if resolve { "file_id" } else { "info_hash_v1" }
+        }) {
+            return Err(INVALID);
+        }
+        let transfer = specified(args, "transfer_id");
+        let hash = specified(args, "info_hash_v1");
+        if transfer.is_some() == hash.is_some() {
+            return Err("Supply exactly one transfer_id or info_hash_v1");
+        }
+        let transfer_id = transfer
+            .map(|value| {
+                value
+                    .as_str()
+                    .filter(|id| transfer_id(id))
+                    .ok_or("Invalid existing transfer ID")
+            })
+            .transpose()?;
+        let info_hash_v1 = hash
+            .map(|value| {
+                value
+                    .as_str()
+                    .filter(|hash| {
+                        hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+                    .ok_or("info_hash_v1 must be a hexadecimal v1 torrent identity")
+            })
+            .transpose()?;
+        if info_hash_v1.is_some() && service != Service::Torbox {
+            return Err(
+                "Hash lookup currently supports the existing TorBox library; other providers require transfer_id",
+            );
+        }
+        let file_id = if resolve {
+            Some(
+                args.get("file_id")
+                    .and_then(Value::as_str)
+                    .filter(|id| {
+                        !id.is_empty() && id.chars().count() <= 4096 && !id.chars().any(|c| c < ' ')
+                    })
+                    .ok_or("Select the exact file_id returned by provider_files")?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
+            service,
+            transfer_id,
+            info_hash_v1,
+            file_id,
+        })
+    }
+
+    async fn run(&self, transport: &Transport<'_>) -> ProviderResult<Value> {
+        match self.service {
+            Service::Torbox => self.torbox(transport).await,
+            Service::RealDebrid => {
+                self.real_debrid(transport, self.transfer_id.expect("validated transfer"))
+                    .await
+            }
+            Service::DebridLink => {
+                self.debrid_link(transport, self.transfer_id.expect("validated transfer"))
+                    .await
+            }
+        }
+    }
+
+    async fn torbox(&self, transport: &Transport<'_>) -> ProviderResult<Value> {
+        let id = if let Some(id) = self.transfer_id {
+            id.to_owned()
+        } else {
+            let hash = self.info_hash_v1.expect("validated torrent hash");
+            let library = transport
+                .request(
+                    transport
+                        .get("/torrents/mylist")
+                        .query(&[("bypass_cache", "true")]),
+                )
+                .await?;
+            let library = library
+                .as_array()
+                .ok_or("Provider library is unavailable")?;
+            let matches = library
+                .iter()
+                .filter(|item| {
+                    item["hash"]
+                        .as_str()
+                        .is_some_and(|value| value.eq_ignore_ascii_case(hash))
+                })
+                .collect::<Vec<_>>();
+            if matches.len() != 1 {
+                let transfers = matches
+                    .iter()
+                    .map(|item| {
+                        let id =
+                            id_text(&item["id"]).ok_or("Invalid provider transfer identity")?;
+                        Ok(json!({"transfer_id":id,"name":item["name"]}))
+                    })
+                    .collect::<ProviderResult<Vec<_>>>()?;
+                return Ok(
+                    json!({"service":"torbox","state":if matches.is_empty() {"not_in_library"} else {"needs_transfer_selection"},
+                   "info_hash_v1":hash.to_ascii_lowercase(),"transfers":transfers,"files":[],
+                   "cloud_download_started":false,"links_generated":false}),
+                );
+            }
+            id_text(&matches[0]["id"])
+                .filter(|id| transfer_id(id))
+                .ok_or("Invalid provider transfer identity")?
+        };
+        let data = transport
+            .request(
+                transport
+                    .get("/torrents/mylist")
+                    .query(&[("id", id.as_str()), ("bypass_cache", "true")]),
+            )
+            .await?;
+        let status = Transfer::decode(&id, &data)?;
+        let Some(file_id) = self.file_id else {
+            let mut receipt = status.public(&id);
+            receipt["links_generated"] = json!(false);
+            return Ok(receipt);
+        };
+        if !status.ready {
+            return Ok(status.public(&id));
+        }
+        let file = status
+            .files
+            .iter()
+            .find(|file| file["id"] == file_id)
+            .ok_or("Selected provider file was not uniquely found")?;
+        let link = transport
+            .request(transport.get("/torrents/requestdl").query(&[
+                ("token", transport.key),
+                ("torrent_id", id.as_str()),
+                ("file_id", file_id),
+                ("redirect", "false"),
+            ]))
+            .await?;
+        resolved(self.service, &id, file, &link)
+    }
+
+    async fn real_debrid(&self, transport: &Transport<'_>, id: &str) -> ProviderResult<Value> {
+        let info = transport
+            .request(transport.get(&format!("/torrents/info/{id}")))
+            .await?;
+        if id_text(&info["id"]).as_deref() != Some(id) {
+            return Err("Provider transfer identity changed");
+        }
+        let state = &info["status"];
+        if matches!(
+            state.as_str(),
+            Some("error" | "magnet_error" | "virus" | "dead")
+        ) {
+            return Err(RD_FAILED);
+        }
+        let ready = state == "downloaded";
+        let files = manifest(&info, "files")?
+            .iter()
+            .map(|file| {
+                public_file(
+                    &file["id"],
+                    &file["path"],
+                    &file["bytes"],
+                    truthy(&file["selected"]),
+                )
+            })
+            .collect::<ProviderResult<Vec<_>>>()?;
+        unique_ids(&files)?;
+        let public = || {
+            public_receipt(
+                self.service,
+                id,
+                state,
+                ready,
+                &files,
+                self.file_id.is_none(),
+            )
+        };
+        let Some(file_id) = self.file_id.filter(|_| ready) else {
+            return Ok(public());
+        };
+        let file = exact_file(&files, file_id)?;
+        let selected: Vec<_> = files
+            .iter()
+            .filter(|file| file["selected"] == true)
+            .collect();
+        let links = manifest(&info, "links")?;
+        if links.len() != selected.len() {
+            return Err("Provider selected link manifest is inconsistent");
+        }
+        let position = selected
+            .iter()
+            .position(|file| file["id"] == file_id)
+            .ok_or("File is not ready without changing cloud selection")?;
+        let link = links[position]
+            .as_str()
+            .ok_or("Provider selected link manifest is inconsistent")?;
+        let reply = transport
+            .request(
+                transport
+                    .build(reqwest::Method::POST, "/unrestrict/link")
+                    .form(&[("link", link)]),
+            )
+            .await?;
+        resolved(self.service, id, file, &reply["download"])
+    }
+
+    async fn debrid_link(&self, transport: &Transport<'_>, id: &str) -> ProviderResult<Value> {
+        let list = transport
+            .request(transport.get("/seedbox/list").query(&[("ids", id)]))
+            .await?;
+        let list = list.as_array().ok_or("Provider manifest unavailable")?;
+        let mut matches = list
+            .iter()
+            .filter(|value| id_text(&value["id"]).as_deref() == Some(id));
+        let transfer = matches.next().ok_or("Provider transfer was not found")?;
+        if matches.next().is_some() {
+            return Err("Provider transfer was not found");
+        }
+        if truthy(&transfer["error"]) {
+            return Err("Cloud transfer failed");
+        }
+        let percent = &transfer["downloadPercent"];
+        let state = json!(if percent.is_null() {
+            "None".to_owned()
+        } else {
+            id_text(percent).unwrap_or_else(|| percent.to_string())
+        });
+        let ready = percent.as_f64() == Some(100.0);
+        let raw = manifest(transfer, "files")?;
+        let files = raw
+            .iter()
+            .map(|file| public_file(&file["id"], &file["name"], &file["size"], true))
+            .collect::<ProviderResult<Vec<_>>>()?;
+        unique_ids(&files)?;
+        let Some(file_id) = self.file_id.filter(|_| ready) else {
+            return Ok(public_receipt(
+                self.service,
+                id,
+                &state,
+                ready,
+                &files,
+                self.file_id.is_none(),
+            ));
+        };
+        let file = exact_file(&files, file_id)?;
+        let selected = raw
+            .iter()
+            .find(|item| id_text(&item["id"]).as_deref() == Some(file_id))
+            .ok_or("Selected provider file was not uniquely found")?;
+        if selected["downloadPercent"].as_f64() != Some(100.0) {
+            return Err("Provider returned no download link");
+        }
+        resolved(self.service, id, file, &selected["downloadUrl"])
+    }
+}
+
+fn manifest<'a>(value: &'a Value, field: &str) -> ProviderResult<&'a [Value]> {
+    value.get(field).map_or(Ok(&[][..]), |entries| {
+        let entries = entries.as_array().ok_or("Provider manifest unavailable")?;
+        if entries.len() > 10000 {
+            return Err("Provider manifest exceeds limit");
+        }
+        Ok(entries.as_slice())
+    })
+}
+
+fn public_file(id: &Value, path: &Value, size: &Value, selected: bool) -> ProviderResult<Value> {
+    let id = id_text(id)
+        .filter(|id| !id.is_empty())
+        .ok_or("Provider returned no file identity")?;
+    let path = path
+        .as_str()
+        .filter(|path| !path.is_empty() && !path.contains(['\0', '\r', '\n']))
+        .ok_or("Invalid provider response")?;
+    Ok(json!({"id":id,"path":path,"size_bytes":size,"selected":selected}))
+}
+
+fn unique_ids(files: &[Value]) -> ProviderResult<()> {
+    let mut seen = HashSet::new();
+    for file in files {
+        if !seen.insert(file["id"].as_str()) {
+            return Err("Provider returned duplicate file identities");
+        }
+    }
+    Ok(())
+}
+
+fn exact_file<'a>(files: &'a [Value], id: &str) -> ProviderResult<&'a Value> {
+    files
+        .iter()
+        .find(|file| file["id"] == id)
+        .ok_or("Selected provider file was not uniquely found")
+}
+
+fn public_receipt(
+    service: Service,
+    id: &str,
+    state: &Value,
+    ready: bool,
+    files: &[Value],
+    catalog: bool,
+) -> Value {
+    let mut receipt = json!({"service":service.name(),"transfer_id":id,"state":if ready {"provider_ready"} else {"waiting_provider"},
+        "provider_status":state,"files":files,"cloud_download_started":false});
+    if service != Service::RealDebrid {
+        receipt["provider_download_scope"] = json!("whole_torrent");
+        receipt["capabilities"] =
+            json!({"cloud_file_selection":false,"asynchronous_transfer":true});
+    }
+    if catalog {
+        receipt["links_generated"] = json!(false);
+    }
+    receipt
+}
+
+fn resolved(service: Service, id: &str, file: &Value, link: &Value) -> ProviderResult<Value> {
+    let url = link.as_str().ok_or("Provider returned no download link")?;
+    let parsed = Url::parse(url).map_err(|_| "Provider returned an invalid HTTPS link")?;
+    if !url
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+        || !parsed.has_host()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || url.contains(['\0', '\r', '\n'])
+    {
+        return Err("Provider returned an invalid HTTPS link");
+    }
+    Ok(
+        json!({"state":"ready","url":url,"cloud_download_started":false,
+        "stream":{"service":service.name(),"transfer_id":id,"file_id":file["id"],
+        "filename":file["path"],"size_bytes":file["size_bytes"],"evidence_source":"provider_manifest"}}),
+    )
+}
+
+struct Transfer<'a> {
+    state: &'a Value,
+    ready: bool,
+    files: Vec<Value>,
+}
+
+impl<'a> Transfer<'a> {
+    fn decode(id: &str, value: &'a Value) -> ProviderResult<Self> {
+        let matches_id = |value: &Value| id_text(&value["id"]).as_deref() == Some(id);
+        let value = if let Some(rows) = value.as_array() {
+            let mut matches = rows.iter().filter(|row| matches_id(row));
+            let row = matches.next().ok_or("Provider transfer was not found")?;
+            if matches.next().is_some() {
+                return Err("Provider transfer was not found");
+            }
+            row
+        } else {
+            value
+        };
+        if !value.is_object() || !matches_id(value) {
+            return Err("Provider transfer identity changed");
+        }
+        let state = &value["download_state"];
+        if matches!(state.as_str(), Some("error" | "missingFiles" | "unknown")) {
+            return Err("Cloud transfer failed");
+        }
+        let ready = value["download_finished"] == true;
+        let files = match value.get("files") {
+            None | Some(Value::Null) if !ready => &[][..],
+            Some(value) => value.as_array().ok_or("Provider manifest unavailable")?,
+            None => return Err("Provider manifest unavailable"),
+        };
+        if files.len() > 10000 {
+            return Err("Provider manifest exceeds limit");
+        }
+        let files = files
+            .iter()
+            .map(|file| public_file(&file["id"], &file["name"], &file["size"], true))
+            .collect::<ProviderResult<Vec<_>>>()?;
+        unique_ids(&files)?;
+        Ok(Self {
+            state,
+            ready,
+            files,
+        })
+    }
+
+    fn public(&self, id: &str) -> Value {
+        public_receipt(
+            Service::Torbox,
+            id,
+            self.state,
+            self.ready,
+            &self.files,
+            false,
+        )
+    }
+}
+
+fn specified<'a>(value: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+    value.get(key).filter(|value| !value.is_null())
+}
+fn transfer_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+fn id_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(value) => Some(value.clone()),
+        Value::Number(value) if value.is_i64() || value.is_u64() => Some(value.to_string()),
+        _ => None,
+    }
+}
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::String(value) => !value.is_empty(),
+        Value::Number(value) => value.as_f64() != Some(0.0),
+        Value::Array(value) => !value.is_empty(),
+        Value::Object(value) => !value.is_empty(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{io::AsyncWriteExt, net::TcpListener};
+
+    // Only used here. The production host cannot be set by tool arguments or config.
+    async fn mock(responses: Vec<(u16, Value)>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for (code, payload) in responses {
+                let (mut stream, _) =
+                    tokio::time::timeout(Duration::from_secs(8), listener.accept())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                let mut bytes = Vec::new();
+                let mut buffer = [0u8; 1024];
+                while !bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    assert!(count > 0 && bytes.len() < 8192);
+                    bytes.extend_from_slice(&buffer[..count]);
+                }
+                let end = bytes
+                    .windows(4)
+                    .position(|window| window == b"\r\n\r\n")
+                    .unwrap()
+                    + 4;
+                let headers = String::from_utf8_lossy(&bytes[..end]);
+                let body_size = headers
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length: ")?
+                            .trim()
+                            .parse::<usize>()
+                            .ok()
+                    })
+                    .unwrap_or(0);
+                if let Some(remaining) = (end + body_size).checked_sub(bytes.len()) {
+                    let mut tail = vec![0; remaining];
+                    stream.read_exact(&mut tail).await.unwrap();
+                    bytes.extend(tail);
+                }
+                requests.push(String::from_utf8(bytes).unwrap());
+                let body = payload.to_string();
+                let extra = if code == 302 {
+                    "Location: http://127.0.0.1:1/should-not-follow\r\n"
+                } else {
+                    ""
+                };
+                stream.write_all(format!("HTTP/1.1 {code} Test\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+                stream.shutdown().await.unwrap();
+            }
+            requests
+        });
+        (base, server)
+    }
+
+    fn ready() -> Value {
+        json!({"id":19,"hash":"4444444444444444444444444444444444444444",
+            "download_state":"cached","download_finished":true,
+            "files":[{"id":2,"name":"Folder/Episode.mkv","size":6791,"downloadUrl":"https://example.invalid/private-data"}]})
+    }
+
+    fn envelope(value: Value) -> Value {
+        json!({"success":true,"data":value})
+    }
+
+    #[tokio::test]
+    async fn exact_hash_catalog_reads_only_the_owned_manifest() {
+        let (base, server) = mock(vec![
+            (200, envelope(json!([ready()]))),
+            (200, envelope(ready())),
+        ])
+        .await;
+        let args = json!({"service":"torbox","info_hash_v1":"4".repeat(40)});
+        let result = Request::parse(&args, false)
+            .unwrap()
+            .run(&Transport::new(Service::Torbox, &base, "fixture-token").unwrap())
+            .await
+            .unwrap();
+        assert_eq!(result["transfer_id"], "19");
+        assert_eq!(
+            result["files"],
+            json!([{"id":"2","path":"Folder/Episode.mkv","size_bytes":6791,"selected":true}])
+        );
+        assert_eq!(result["links_generated"], false);
+        assert_eq!(result["cloud_download_started"], false);
+        let requests = server.await.unwrap();
+        assert!(requests[0].starts_with("GET /torrents/mylist?bypass_cache=true "));
+        assert!(requests[1].starts_with("GET /torrents/mylist?id=19&bypass_cache=true "));
+        assert!(
+            requests
+                .iter()
+                .all(|r| r.contains("\r\nauthorization: Bearer fixture-token\r\n"))
+        );
+        assert!(!result.to_string().contains("private-data"));
+    }
+
+    #[tokio::test]
+    async fn resolution_uses_one_selected_file_and_rejects_url_credentials() {
+        for (value, expected) in [
+            ("https://media.example.invalid/video?sig=test", true),
+            ("https://user:pass@media.example.invalid/video", false),
+        ] {
+            let (base, server) = mock(vec![
+                (200, envelope(ready())),
+                (200, envelope(json!(value))),
+            ])
+            .await;
+            let args = json!({"service":"torbox","transfer_id":"19","file_id":"2"});
+            let result = Request::parse(&args, true)
+                .unwrap()
+                .run(&Transport::new(Service::Torbox, &base, "fixture-token").unwrap())
+                .await;
+            if expected {
+                let result = result.unwrap();
+                assert_eq!(result["url"], value);
+                assert_eq!(result["stream"]["file_id"], "2");
+                assert!(!result["stream"].to_string().contains("sig"));
+            } else {
+                assert_eq!(
+                    result.unwrap_err(),
+                    "Provider returned an invalid HTTPS link"
+                );
+            }
+            let requests = server.await.unwrap();
+            assert!(requests[1].starts_with("GET /torrents/requestdl?token=fixture-token&torrent_id=19&file_id=2&redirect=false "));
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_redirects_mismatched_identity_and_conflicting_requests() {
+        let (base, server) = mock(vec![(302, json!({"error":"pretend-credential"}))]).await;
+        let args = json!({"service":"torbox","transfer_id":"19"});
+        assert_eq!(
+            Request::parse(&args, false)
+                .unwrap()
+                .run(&Transport::new(Service::Torbox, &base, "fixture-token").unwrap())
+                .await
+                .unwrap_err(),
+            "Provider HTTP request failed"
+        );
+        assert_eq!(server.await.unwrap().len(), 1);
+        assert!(Transfer::decode("20", &ready()).is_err());
+        assert!(Transfer::decode("19", &json!([ready(), ready()])).is_err());
+        let mut wrong = ready();
+        wrong["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"2","name":"different"}));
+        assert!(Transfer::decode("19", &wrong).is_err());
+        assert!(
+            Request::parse(
+                &json!({"service":"torbox","transfer_id":"19","info_hash_v1":"4".repeat(40)}),
+                false
+            )
+            .is_err()
+        );
+        assert!(
+            Request::parse(
+                &json!({"service":"torbox","transfer_id":"19?credentials"}),
+                false
+            )
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn real_debrid_links_follow_selection_order_without_changing_cloud_selection() {
+        let data = json!({"id":"owned","status":"downloaded","files":[
+            {"id":1,"path":"/one.mkv","bytes":100,"selected":0},
+            {"id":2,"path":"/two.mkv","bytes":200,"selected":1},
+            {"id":3,"path":"/three.mkv","bytes":300,"selected":1}],
+            "links":["https://host.invalid/two","https://host.invalid/three"]});
+        let (base, server) = mock(vec![
+            (200, data.clone()),
+            (
+                200,
+                json!({"download":"https://cdn.invalid/three?sig=private"}),
+            ),
+        ])
+        .await;
+        let args = json!({"service":"realdebrid","transfer_id":"owned","file_id":"3"});
+        let result = Request::parse(&args, true)
+            .unwrap()
+            .run(&Transport::new(Service::RealDebrid, &base, "fixture").unwrap())
+            .await
+            .unwrap();
+        assert_eq!(result["stream"]["file_id"], "3");
+        assert!(!result["stream"].to_string().contains("private"));
+        let requests = server.await.unwrap();
+        assert!(requests[0].starts_with("GET /torrents/info/owned "));
+        assert!(requests[1].starts_with("POST /unrestrict/link "));
+        assert!(requests[1].ends_with("link=https%3A%2F%2Fhost.invalid%2Fthree"));
+
+        let (base, server) = mock(vec![(200, data)]).await;
+        let args = json!({"service":"realdebrid","transfer_id":"owned","file_id":"1"});
+        let error = Request::parse(&args, true)
+            .unwrap()
+            .run(&Transport::new(Service::RealDebrid, &base, "fixture").unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(error, "File is not ready without changing cloud selection");
+        assert_eq!(server.await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn debrid_link_accepts_only_the_owned_transfer_and_completed_file() {
+        let data = json!({"success":true,"value":[{"id":"other","downloadPercent":100},
+            {"id":"mine","downloadPercent":100,"files":[
+                {"id":"partial","name":"first.mkv","size":10,"downloadPercent":20,"downloadUrl":"https://cdn.invalid/private"},
+                {"id":"finished","name":"second.mkv","size":20,"downloadPercent":100,"downloadUrl":"https://cdn.invalid/owned"}]}]});
+        let (base, server) =
+            mock(vec![(200, data.clone()), (200, data.clone()), (200, data)]).await;
+        let transport = Transport::new(Service::DebridLink, &base, "fixture").unwrap();
+        let args = json!({"service":"debridlink","transfer_id":"mine"});
+        let catalog = Request::parse(&args, false)
+            .unwrap()
+            .run(&transport)
+            .await
+            .unwrap();
+        assert_eq!(catalog["files"].as_array().unwrap().len(), 2);
+        assert_eq!(catalog["state"], "provider_ready");
+        assert_eq!(catalog["provider_status"], "100");
+        assert!(!catalog.to_string().contains("https"));
+        let args = json!({"service":"debridlink","transfer_id":"mine","file_id":"partial"});
+        assert_eq!(
+            Request::parse(&args, true)
+                .unwrap()
+                .run(&transport)
+                .await
+                .unwrap_err(),
+            "Provider returned no download link"
+        );
+        let args = json!({"service":"debridlink","transfer_id":"mine","file_id":"finished"});
+        let result = Request::parse(&args, true)
+            .unwrap()
+            .run(&transport)
+            .await
+            .unwrap();
+        assert_eq!(result["url"], "https://cdn.invalid/owned");
+        assert_eq!(result["stream"]["size_bytes"], 20);
+        let requests = server.await.unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(
+            requests
+                .iter()
+                .all(|trace| trace.starts_with("GET /seedbox/list?ids=mine "))
+        );
+    }
+}
