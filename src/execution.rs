@@ -8,6 +8,10 @@ mod subtitle_download;
 mod local_paths;
 #[cfg(windows)]
 mod direct_download;
+#[cfg(windows)]
+mod playback;
+#[cfg(windows)]
+mod windows_process;
 mod provider_files;
 #[cfg(windows)]
 mod storage;
@@ -247,6 +251,12 @@ impl ExecutionBridge {
         #[cfg(windows)]
         if tool == "download" {
             return Box::pin(direct_download::download(&arguments, stream_profile, cancel)).await;
+        }
+        #[cfg(windows)]
+        if tool == "play" {
+            if let Some(result) = Box::pin(playback::try_play(&arguments, stream_profile, cancel.clone())).await {
+                return result;
+            }
         }
         if tool == "subtitle_download" {
             return Box::pin(subtitle_download::download(arguments, stream_profile, cancel)).await;

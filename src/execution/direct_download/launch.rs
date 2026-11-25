@@ -1,4 +1,5 @@
 use super::Config;
+use crate::execution::windows_process::quote_windows;
 use data_encoding::BASE64;
 use serde_json::{Value, json};
 use std::{
@@ -269,28 +270,6 @@ async fn send_wmi(executable: &Path, argv: &[OsString], cancel: &CancellationTok
             _ => Wmi::Unknown,
         }
     }
-}
-
-fn quote_windows(arg: &str) -> String {
-    let mut quoted = String::from("\"");
-    let mut backslashes = 0;
-    for character in arg.chars() {
-        if character == '\\' {
-            backslashes += 1;
-            continue;
-        }
-        let escapes = if character == '"' {
-            backslashes * 2 + 1
-        } else {
-            backslashes
-        };
-        quoted.extend(std::iter::repeat_n('\\', escapes));
-        quoted.push(character);
-        backslashes = 0;
-    }
-    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
-    quoted.push('"');
-    quoted
 }
 
 #[cfg(test)]
