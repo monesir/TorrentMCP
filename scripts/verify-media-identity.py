@@ -11,6 +11,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--expected-tools', type=int, default=36)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     loader = importlib.util.spec_from_file_location(
@@ -33,7 +34,7 @@ def main():
         client.request('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
                                       'clientInfo': {'name': 'media-identity-verifier', 'version': '1'}})
         names = {tool['name'] for tool in client.request('tools/list', {})['tools']}
-        assert len(names) == 34 and {'media_identity', 'audit_season', 'compare_subtitle_text'} <= names
+        assert len(names) == args.expected_tools and {'media_identity', 'audit_season', 'compare_subtitle_text'} <= names
         anime = call({'action': 'search', 'kind': 'anime', 'query': 'Mushoku Tensei', 'limit': 12})
         assert anime['state'] == 'completed' and anime['selection_owner'] == 'agent'
         identities = {value['id']: value for value in anime['candidates']}

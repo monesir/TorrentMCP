@@ -29,6 +29,8 @@ Use `audit_season` when the user asks what a local season is missing. Supply the
 
 When the anime or TV identity is ambiguous, use `media_identity` with action search and choose the exact provider candidate. Then request details for aliases and numbering. Kitsu episode counts describe one catalog entry. Use TVmaze episode numbering only as sourced evidence, and confirm any numbering difference before selecting a release file.
 
+Use `monitor_list` for saved episode follow-ups and `monitor_check` for the current next episodes and watcher issues. Supply an exact chosen TVmaze ID plus tracked title and season if you need catalog air times. A listed air time is separate from release availability. You choose the sources and the release before any independent download action.
+
 Without MCP, use the command line and pipe the request on stdin. Do not write request files.
 
 ```powershell

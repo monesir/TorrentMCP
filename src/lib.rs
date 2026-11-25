@@ -25,3 +25,4 @@ mod subtitle_diagnostics;
 mod subtitle_text_comparison;
 mod season_audit;
 mod media_identity;
+mod episode_monitor_query;

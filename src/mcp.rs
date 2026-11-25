@@ -309,6 +309,9 @@ impl Shared {
     }
 
     async fn call(&self, tool: &str, arguments: Value, cancel: CancellationToken) -> Value {
+        if matches!(tool, "monitor_list" | "monitor_check") {
+            return native_result(crate::episode_monitor_query::call(arguments, tool == "monitor_check", cancel).await);
+        }
         if tool == "media_identity" {
             return native_result(crate::media_identity::call(arguments, cancel).await);
         }
@@ -445,7 +448,7 @@ fn native_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
 }
 
-const TOOL_NAMES: [&str; 18] = [
+const TOOL_NAMES: [&str; 20] = [
     "find",
     "search",
     "torrent_files",
@@ -464,6 +467,8 @@ const TOOL_NAMES: [&str; 18] = [
     "compare_subtitle_text",
     "audit_season",
     "media_identity",
+    "monitor_list",
+    "monitor_check",
 ];
 
 fn tools() -> Value {
@@ -735,6 +740,16 @@ fn tools() -> Value {
         "inputSchema":crate::media_identity::schema(),
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}
     }));
+    result.as_array_mut().unwrap().extend([
+        json!({"name":"monitor_list",
+            "description":"List the user's local tracking entries, including paused shows, their saved progress and source policies. Can filter by exact title and season. Does not expose private tracker credentials.",
+            "inputSchema":crate::episode_monitor_query::schema(false),
+            "annotations":{"readOnlyHint":true,"openWorldHint":false}}),
+        json!({"name":"monitor_check",
+            "description":"Read active episode follow-ups. Checks existing local watcher receipts without saving changes and shows next episodes to investigate, avoiding pending or already completed episodes. Optional exact TVmaze show ID checks scheduled air times for one tracked TV season. Aired listings do not verify release availability. The agent chooses sources and releases; the tool never downloads.",
+            "inputSchema":crate::episode_monitor_query::schema(true),
+            "annotations":{"readOnlyHint":true,"openWorldHint":true}}),
+    ]);
     result.as_array_mut().unwrap().extend(crate::execution::tools());
     result
 }

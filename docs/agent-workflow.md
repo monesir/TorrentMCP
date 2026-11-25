@@ -167,3 +167,21 @@ numbering. A failed detail section is reported separately from the identity.
 Both public lookups work without credentials. TVmaze data is available under
 CC BY-SA and identities retain provider attribution links. The current tool
 covers anime and TV. TMDB film lookup is left for an optional key-backed adapter.
+
+## Episode follow-ups
+
+monitor_list shows saved progress for the user's existing tracked_series.json,
+including paused shows. monitor_check reads active entries and matching local
+download watcher receipts. It reports saved progress and observed contiguous
+progress separately, plus episodes_to_check and watchers that need review.
+Pending downloads block repeat proposals. Both queries are read-only. Continue
+to use the existing monitor workflow for registration and durable updates.
+Accept an empty list when the user has no registered tracking entries.
+
+Optional title and season filter the exact local entry. Queries support offset
+and limit. For a TV airing check, provide the exact chosen tvmaze_id alongside
+the title and season. The tool uses the TVmaze season listing and distinguishes
+past listed air times, upcoming times, unknown dates and absent entries.
+This checks the catalog schedule rather than release availability. Anime
+follow-ups use the local snapshot in this version. The agent selects sources
+and releases before requesting any separate execution action.

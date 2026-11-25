@@ -261,12 +261,45 @@ fn episode_rows(body: &Value, season: u16) -> ApiResult {
             json!({
                 "number":row["number"].as_u64(),"title":label(&row["name"]),
                 "type":label(&row["type"]),"air_date":date(&row["airdate"]),
+        "air_timestamp":row["airstamp"].as_str().filter(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).is_ok()),
             })
         })
         .collect();
     Ok(
         json!({"numbering":"tvmaze_airing_order","episodes":rows,"total_listed":data.len(),"limited":data.len()>MAX_EPISODES}),
     )
+}
+
+pub(crate) async fn tvmaze_season_listing(
+    id: u64,
+    season: u16,
+    cancel: &CancellationToken,
+) -> ApiResult {
+    let seasons = fetch(
+        Provider::Tvmaze,
+        &format!("/shows/{id}/seasons"),
+        &[],
+        cancel,
+    )
+    .await
+    .and_then(season_rows)?;
+    let listing = seasons.as_array().ok_or("invalid_source_response")?;
+    season_listing(listing, season, cancel).await
+}
+
+async fn season_listing(listing: &[Value], number: u16, cancel: &CancellationToken) -> ApiResult {
+    let mut matches = listing
+        .iter()
+        .filter(|row| row["number"].as_u64() == Some(u64::from(number)));
+    let row = matches.next().ok_or("season_not_found")?;
+    if matches.next().is_some() {
+        return Err("season_ambiguous");
+    }
+    let id = row["id"].as_u64().ok_or("invalid_source_response")?;
+    let path = format!("/seasons/{id}/episodes");
+    fetch(Provider::Tvmaze, &path, &[], cancel)
+        .await
+        .and_then(|value| episode_rows(&value, number))
 }
 
 async fn tvmaze_details(id: u64, season: Option<u16>, cancel: &CancellationToken) -> ApiResult {
@@ -299,28 +332,11 @@ async fn tvmaze_details(id: u64, season: Option<u16>, cancel: &CancellationToken
     }
     if let Some(number) = season {
         if let Some(rows) = work["seasons"].as_array() {
-            let matches: Vec<_> = rows
-                .iter()
-                .filter(|row| row["number"].as_u64() == Some(u64::from(number)))
-                .collect();
-            if let [row] = matches.as_slice() {
-                let path = format!("/seasons/{}/episodes", row["id"].as_u64().unwrap());
-                match fetch(Provider::Tvmaze, &path, &[], cancel)
-                    .await
-                    .and_then(|value| episode_rows(&value, number))
-                {
-                    Ok(episodes) => {
-                        work["requested_season"] = json!({"number":number,"listing":episodes})
-                    }
-                    Err(code) => errors.push(json!({"section":"episodes","code":code})),
+            match season_listing(rows, number, cancel).await {
+                Ok(episodes) => {
+                    work["requested_season"] = json!({"number":number,"listing":episodes})
                 }
-            } else {
-                let code = if matches.is_empty() {
-                    "season_not_found"
-                } else {
-                    "season_ambiguous"
-                };
-                errors.push(json!({"section":"episodes","code":code}));
+                Err(code) => errors.push(json!({"section":"episodes","code":code})),
             }
         }
     }
