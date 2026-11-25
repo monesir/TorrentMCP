@@ -4,6 +4,7 @@ mod launch;
 use super::{
     local_job::{self, Job},
     local_paths::safe_filename,
+    provider_files::submission,
     status, torrentio_registry,
 };
 use serde_json::{Map, Value, json};
@@ -35,22 +36,23 @@ pub(super) async fn try_download(
         Ok(request) => request,
         Err(message) => return Some(local_job::failure(OPERATION, "ValueError", message)),
     };
-    if matches!(request.reference, Reference::Cloud) {
-        return None;
-    }
     let profile = profile
         .map(Path::to_path_buf)
         .or_else(status::config_directory);
     let config = Config::load(profile.as_deref()).await;
-    let service = if request.service == "auto" {
-        &config.service
-    } else {
-        request.service
+    let service = match request.reference {
+        Reference::Cloud { service, .. } => service,
+        _ if request.service == "auto" => &config.service,
+        _ => request.service,
     };
-    if matches!(request.reference, Reference::Magnet(_))
-        && service != "none"
-        && PROVIDERS.contains(&service)
-    {
+    let cloud = match request.reference {
+        Reference::Cloud { id, .. } => Some(submission::Source::Existing(id)),
+        Reference::Magnet(uri) if PROVIDERS.contains(&service) => {
+            Some(submission::Source::Magnet(uri))
+        }
+        _ => None,
+    };
+    if cloud.is_some() && !submission::supports(service) {
         return None;
     }
     if cancel.is_cancelled() {
@@ -71,9 +73,13 @@ pub(super) async fn try_download(
                 ));
             }
         };
-    let result = request
-        .execute(profile.as_deref(), &config, service, &cancel)
-        .await;
+    let result = if let Some(source) = cloud {
+        Box::pin(request.execute_cloud(profile.as_deref(), &config, service, source, &cancel)).await
+    } else {
+        request
+            .execute(profile.as_deref(), &config, service, &cancel)
+            .await
+    };
     Some(
         tokio::task::spawn_blocking(move || job.finish(result))
             .await
@@ -91,7 +97,7 @@ enum Reference<'a> {
     Https(&'a str),
     Magnet(&'a str),
     Torrentio(&'a str),
-    Cloud,
+    Cloud { service: &'a str, id: &'a str },
 }
 
 struct Request<'a> {
@@ -100,7 +106,7 @@ struct Request<'a> {
     client: &'a str,
     directory: Option<&'a Path>,
     filename: Option<&'a str>,
-    has_paths: bool,
+    paths: Option<&'a [Value]>,
     all_media: bool,
     allow_provider_download: bool,
 }
@@ -144,7 +150,7 @@ impl<'a> Request<'a> {
                 Reference::Torrentio(id)
             }
             Some("provider_transfer") => {
-                reference
+                let id = reference
                     .get("id")
                     .and_then(Value::as_str)
                     .filter(|id| {
@@ -155,11 +161,10 @@ impl<'a> Request<'a> {
                                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
                     })
                     .ok_or("Invalid provider transfer ID")?;
-                transfer_service = Some(
-                    label(reference.get("service"), "realdebrid", &PROVIDERS)
-                        .ok_or("Unknown transfer provider")?,
-                );
-                Reference::Cloud
+                let service = label(reference.get("service"), "realdebrid", &PROVIDERS)
+                    .ok_or("Unknown transfer provider")?;
+                transfer_service = Some(service);
+                Reference::Cloud { service, id }
             }
             Some(kind @ ("magnet" | "https")) => {
                 let uri = reference
@@ -256,7 +261,7 @@ impl<'a> Request<'a> {
             client,
             directory,
             filename,
-            has_paths: paths.is_some(),
+            paths: paths.map(Vec::as_slice),
             all_media,
             allow_provider_download,
         })
@@ -282,7 +287,7 @@ impl<'a> Request<'a> {
                         "Unsupported download provider",
                     );
                 }
-                if self.has_paths {
+                if self.paths.is_some() {
                     return json!({"state":"needs_selection",
                         "reason":"The desktop client adapter cannot enforce per-file selection; no download was submitted"});
                 }
@@ -320,7 +325,7 @@ impl<'a> Request<'a> {
                 };
                 (url.to_owned(), false, self.filename.map(safe_filename))
             }
-            Reference::Cloud => unreachable!("cloud mutations use the provider adapter"),
+            Reference::Cloud { .. } => unreachable!("cloud mutations use the provider adapter"),
         };
         let client = if self.client != "auto" {
             self.client
@@ -329,11 +334,7 @@ impl<'a> Request<'a> {
         } else {
             &config.downloader
         };
-        let directory = self
-            .directory
-            .map(Path::to_path_buf)
-            .unwrap_or_else(Config::downloads_folder);
-        let directory = std::path::absolute(&directory).unwrap_or(directory);
+        let directory = self.directory();
         let attempt = launch::send(
             &url,
             client,
@@ -350,6 +351,95 @@ impl<'a> Request<'a> {
         json!({"state":if attempt["state"] == "submitted" {"submitted"} else {"failed"},
             "submissions":[attempt],"completion_confirmed":false,"monitoring":"submission_only",
             "evidence_source":"downloader_acknowledgement"})
+    }
+
+    fn directory(&self) -> PathBuf {
+        let directory = self
+            .directory
+            .map(Path::to_path_buf)
+            .unwrap_or_else(Config::downloads_folder);
+        std::path::absolute(&directory).unwrap_or(directory)
+    }
+
+    async fn execute_cloud(
+        &self,
+        profile: Option<&Path>,
+        config: &Config,
+        service: &str,
+        source: submission::Source<'_>,
+        cancel: &CancellationToken,
+    ) -> Value {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(120);
+        let choice = submission::Selection {
+            paths: self.paths,
+            all_media: self.all_media,
+        };
+        let submission::PreparedDownload { mut receipt, files } =
+            submission::prepare(service, source, choice, profile, cancel).await;
+        if files.is_empty() {
+            return receipt;
+        }
+        let client = if self.client != "auto" {
+            self.client
+        } else {
+            &config.downloader
+        };
+        let directory = self.directory();
+        let total = files.len();
+        let mut attempts = Vec::with_capacity(total);
+        let mut stopped = None;
+        for file in files {
+            if cancel.is_cancelled() {
+                stopped = Some("cancelled");
+                break;
+            }
+            let filename = safe_filename(&file.name);
+            let attempt = tokio::time::timeout_at(
+                deadline,
+                launch::send(
+                    &file.url,
+                    client,
+                    &directory,
+                    Some(&filename),
+                    config,
+                    false,
+                    cancel,
+                ),
+            )
+            .await;
+            match attempt {
+                Ok(value) if value["state"] != "cancelled" => attempts.push(value),
+                Ok(_) => {
+                    stopped = Some("cancelled");
+                    break;
+                }
+                Err(_) => {
+                    stopped = Some("executor_timeout");
+                    receipt["side_effects_unknown"] = json!(true);
+                    break;
+                }
+            }
+        }
+        let accepted = attempts
+            .iter()
+            .filter(|item| item["state"] == "submitted")
+            .count();
+        receipt["state"] = json!(if accepted == total {
+            "submitted"
+        } else if accepted > 0 {
+            "partial"
+        } else {
+            stopped.unwrap_or("failed")
+        });
+        receipt["completion_confirmed"] = json!(false);
+        receipt["monitoring"] = json!("submission_only");
+        receipt["evidence_source"] = json!("downloader_acknowledgement");
+        if let Some(reason) = stopped {
+            receipt["submission_interrupted"] = json!(reason);
+            receipt["remaining_submissions"] = json!(total - attempts.len());
+        }
+        receipt["submissions"] = json!(attempts);
+        receipt
     }
 }
 
@@ -529,7 +619,7 @@ mod tests {
         .unwrap();
         assert!(!String::from_utf8_lossy(&saved).contains("magnet:"));
         let cloud =
-            json!({"reference":{"kind":"magnet","uri":magnet()},"download":{"service":"torbox"}});
+            json!({"reference":{"kind":"magnet","uri":magnet()},"download":{"service":"offcloud"}});
         assert!(
             try_download(&cloud, Some(profile.path()), CancellationToken::new())
                 .await

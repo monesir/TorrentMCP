@@ -1,5 +1,7 @@
 //! Read existing provider transfers. Credentials and signed links stay private.
 mod remaining;
+#[cfg(windows)]
+pub(super) mod submission;
 
 use super::status;
 use reqwest::{
@@ -441,13 +443,7 @@ impl<'a> Request<'a> {
                 .filter(|id| transfer_id(id))
                 .ok_or("Invalid provider transfer identity")?
         };
-        let data = transport
-            .request(
-                transport
-                    .get("/torrents/mylist")
-                    .query(&[("id", id.as_str()), ("bypass_cache", "true")]),
-            )
-            .await?;
+        let data = torbox_status(transport, &id).await?;
         let status = Transfer::decode(&id, &data)?;
         let Some(file_id) = self.file_id else {
             let mut receipt = status.public(&id);
@@ -462,14 +458,7 @@ impl<'a> Request<'a> {
             .iter()
             .find(|file| file["id"] == file_id)
             .ok_or("Selected provider file was not uniquely found")?;
-        let link = transport
-            .request(transport.get("/torrents/requestdl").query(&[
-                ("token", transport.key),
-                ("torrent_id", id.as_str()),
-                ("file_id", file_id),
-                ("redirect", "false"),
-            ]))
-            .await?;
+        let link = torbox_link(transport, &id, file_id).await?;
         resolved(self.service, &id, file, &link)
     }
 
@@ -547,10 +536,67 @@ impl<'a> Request<'a> {
     }
 
     async fn debrid_link(&self, transport: &Transport<'_>, id: &str) -> ProviderResult<Value> {
-        let list = transport
-            .request(transport.get("/seedbox/list").query(&[("ids", id)]))
-            .await?;
-        let list = list.as_array().ok_or("Provider manifest unavailable")?;
+        let data = debrid_link_status(transport, id).await?;
+        let transfer = DebridLinkStatus::decode(&data, id)?;
+        let DebridLinkStatus {
+            state,
+            ready,
+            raw,
+            files,
+        } = transfer;
+        let Some(file_id) = self.file_id.filter(|_| ready) else {
+            return Ok(public_receipt(
+                self.service,
+                id,
+                &state,
+                ready,
+                &files,
+                self.file_id.is_none(),
+            ));
+        };
+        let file = exact_file(&files, file_id)?;
+        let link = debrid_link_file(raw, file_id)?;
+        resolved(self.service, id, file, link)
+    }
+}
+
+async fn torbox_status(transport: &Transport<'_>, id: &str) -> ProviderResult<Value> {
+    transport
+        .request(
+            transport
+                .get("/torrents/mylist")
+                .query(&[("id", id), ("bypass_cache", "true")]),
+        )
+        .await
+}
+
+async fn torbox_link(transport: &Transport<'_>, id: &str, file_id: &str) -> ProviderResult<Value> {
+    transport
+        .request(transport.get("/torrents/requestdl").query(&[
+            ("token", transport.key),
+            ("torrent_id", id),
+            ("file_id", file_id),
+            ("redirect", "false"),
+        ]))
+        .await
+}
+
+async fn debrid_link_status(transport: &Transport<'_>, id: &str) -> ProviderResult<Value> {
+    transport
+        .request(transport.get("/seedbox/list").query(&[("ids", id)]))
+        .await
+}
+
+struct DebridLinkStatus<'a> {
+    state: Value,
+    ready: bool,
+    raw: &'a [Value],
+    files: Vec<Value>,
+}
+
+impl<'a> DebridLinkStatus<'a> {
+    fn decode(data: &'a Value, id: &str) -> ProviderResult<Self> {
+        let list = data.as_array().ok_or("Provider manifest unavailable")?;
         let mut matches = list
             .iter()
             .filter(|value| id_text(&value["id"]).as_deref() == Some(id));
@@ -574,26 +620,24 @@ impl<'a> Request<'a> {
             .map(|file| public_file(&file["id"], &file["name"], &file["size"], true))
             .collect::<ProviderResult<Vec<_>>>()?;
         unique_ids(&files)?;
-        let Some(file_id) = self.file_id.filter(|_| ready) else {
-            return Ok(public_receipt(
-                self.service,
-                id,
-                &state,
-                ready,
-                &files,
-                self.file_id.is_none(),
-            ));
-        };
-        let file = exact_file(&files, file_id)?;
-        let selected = raw
-            .iter()
-            .find(|item| id_text(&item["id"]).as_deref() == Some(file_id))
-            .ok_or("Selected provider file was not uniquely found")?;
-        if selected["downloadPercent"].as_f64() != Some(100.0) {
-            return Err("Provider returned no download link");
-        }
-        resolved(self.service, id, file, &selected["downloadUrl"])
+        Ok(Self {
+            state,
+            ready,
+            raw,
+            files,
+        })
     }
+}
+
+fn debrid_link_file<'a>(raw: &'a [Value], file_id: &str) -> ProviderResult<&'a Value> {
+    let selected = raw
+        .iter()
+        .find(|item| id_text(&item["id"]).as_deref() == Some(file_id))
+        .ok_or("Selected provider file was not uniquely found")?;
+    if selected["downloadPercent"].as_f64() != Some(100.0) {
+        return Err("Provider returned no download link");
+    }
+    Ok(&selected["downloadUrl"])
 }
 
 fn manifest<'a>(value: &'a Value, field: &str) -> ProviderResult<&'a [Value]> {
