@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions, TryLockError},
-    io::{self, Read, Write},
+    io::{self, Write},
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     thread,
@@ -17,7 +17,6 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 const OPERATION: &str = "storage";
 const MAX_BYTES: u64 = 16 * 1024_u64.pow(4);
-const MAX_LEDGER_BYTES: u64 = 8 * 1024 * 1024;
 
 enum Request {
     Plan {
@@ -155,7 +154,7 @@ fn apply(request: Request, cancel: &CancellationToken) -> Result<Value, String> 
     let Some(_lock) = acquire(&ledger.with_extension("lock"), cancel)? else {
         return Ok(json!({"state":"cancelled"}));
     };
-    let mut records = records(&ledger)?;
+    let mut records = local_job::read_record(&ledger)?.unwrap_or_default();
     if let Request::Release { id } = &request {
         if cancel.is_cancelled() {
             return Ok(json!({"state":"cancelled"}));
@@ -185,22 +184,7 @@ fn apply(request: Request, cancel: &CancellationToken) -> Result<Value, String> 
     )
 }
 
-fn records(path: &Path) -> Result<Map<String, Value>, String> {
-    let mut bytes = Vec::new();
-    match File::open(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Map::new()),
-        result => result
-            .and_then(|file| file.take(MAX_LEDGER_BYTES + 1).read_to_end(&mut bytes))
-            .map_err(|_| "Could not read storage reservations")?,
-    };
-    let raw = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
-    if bytes.len() as u64 > MAX_LEDGER_BYTES {
-        return Err("Storage reservation ledger exceeds 8 MiB".into());
-    }
-    serde_json::from_slice(raw).map_err(|_| "Invalid storage reservation ledger".into())
-}
-
-fn acquire(path: &Path, cancel: &CancellationToken) -> Result<Option<File>, String> {
+pub(super) fn acquire(path: &Path, cancel: &CancellationToken) -> Result<Option<File>, String> {
     fs::create_dir_all(path.parent().expect("ledger lock directory"))
         .map_err(|_| "Could not open storage reservation lock")?;
     let mut file = OpenOptions::new()
@@ -357,7 +341,7 @@ impl Candidate {
     }
 }
 
-fn display_path(path: &Path) -> String {
+pub(super) fn display_path(path: &Path) -> String {
     let path = path.to_string_lossy();
     if let Some(tail) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{tail}")

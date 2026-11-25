@@ -3,6 +3,10 @@ pub(crate) mod local_job;
 mod status;
 #[cfg(windows)]
 mod storage;
+#[cfg(windows)]
+mod watch;
+#[cfg(windows)]
+pub use watch::run_worker as run_watch_worker;
 use crate::{
     SearchError,
     media::{
@@ -204,6 +208,10 @@ impl ExecutionBridge {
         #[cfg(windows)]
         if tool == "storage" {
             return Box::pin(storage::execute(arguments, cancel)).await;
+        }
+        #[cfg(windows)]
+        if tool == "download_watch" && watch::supports(object) {
+            return Box::pin(watch::start(arguments, cancel)).await;
         }
         if tool == "subtitle_shift" {
             return crate::media::subtitles::execute_shift(arguments, cancel).await;

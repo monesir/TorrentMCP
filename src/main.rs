@@ -141,6 +141,9 @@ enum Action {
         #[arg(long)]
         output: Option<PathBuf>,
     },
+    #[cfg(windows)]
+    #[command(hide = true)]
+    WatchWorker { job_id: String },
     Sources,
     Search {
         query: String,
@@ -203,6 +206,11 @@ async fn main() -> ExitCode {
 }
 
 async fn execute(cli: Cli) -> Result<u8, SearchError> {
+    #[cfg(windows)]
+    if let Action::WatchWorker { job_id } = &cli.command {
+        torrent_search::execution::run_watch_worker(job_id).map_err(SearchError::Runtime)?;
+        return Ok(0);
+    }
     if let Action::ExportMarkdown { input, output } = &cli.command {
         let bytes = read_report(Some(input))?;
         let report: serde_json::Value = serde_json::from_slice(&bytes)?;
@@ -367,6 +375,8 @@ async fn execute(cli: Cli) -> Result<u8, SearchError> {
         | Action::Daemon { .. } => {
             unreachable!("Handled before loading sources")
         }
+        #[cfg(windows)]
+        Action::WatchWorker { .. } => unreachable!("Handled before loading sources"),
         Action::Sources => {
             let descriptors: Vec<_> = sources.iter().map(|source| source.descriptor()).collect();
             if cli.json {

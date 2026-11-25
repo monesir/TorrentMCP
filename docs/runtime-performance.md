@@ -128,3 +128,21 @@ python scripts/verify-native-subtitle-affine.py --before-bundle OLD --after-bund
 ```powershell
 python scripts/verify-native-storage.py --before-bundle OLD --after-bundle NEW --output NEW_DIRECTORY
 ```
+
+## دفعة متابعة اكتمال تنزيل aria2
+
+تعمل متابعة الحجم والثبات والبصمة في عامل Rust مستقل عن اتصال MCP على Windows.
+يربط العامل الملف بإيصال aria2 واحد، ويتشارك قيد الجدولة مع عامل Python. تستمر
+طلبات المتابعة التي تتضمن مزامنة أو دمجًا عبر مسار التوافق حتى نقل تلك الخطوات.
+
+اختبار `ssh pc` نزّل ملفًا صغيرًا فعليًا عبر aria2 من خادم على الجهاز نفسه.
+أغلق اتصال MCP خلال التنزيل، وطابق البصمة بعد اكتماله، ثم قرأ الحالة من اتصال
+جديد. رفض العامل الملف الخاطئ والبصمة الخاطئة، واحترم انتهاء المهلة. اجتاز
+البناء أيضًا اختبارات Rust ومسار P2P المحمول.
+
+كان وسيط الجدولة في سبع جولات **648.2 ms** قبل النقل و**10.7 ms** بعده.
+زمن الجدولة يقيس بدء القائم بالمتابعة، ولا يتضمن مدة تنزيل الملف أو فحصه.
+
+```powershell
+python scripts/verify-native-download-watch.py --before-bundle OLD --after-bundle NEW --output NEW_DIRECTORY --aria2 EXISTING_ARIA2
+```

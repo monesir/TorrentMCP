@@ -1,5 +1,12 @@
+#[cfg(windows)]
+use serde_json::Map;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+#[cfg(windows)]
+use std::{
+    fs::File,
+    io::{self, Read},
+};
 use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -88,4 +95,23 @@ pub(super) fn write_record(path: &Path, record: &Value) -> std::io::Result<()> {
     file.sync_all()?;
     drop(file);
     fs::rename(temporary, path)
+}
+
+#[cfg(windows)]
+pub(super) fn read_record(path: &Path) -> Result<Option<Map<String, Value>>, String> {
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    match File::open(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result
+            .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+            .map_err(|_| "Could not read local execution data")?,
+    };
+    let raw = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    if bytes.len() as u64 > LIMIT {
+        return Err("Local execution data exceeds 8 MiB".into());
+    }
+    serde_json::from_slice(raw)
+        .map(Some)
+        .map_err(|_| "Invalid local execution data".into())
 }

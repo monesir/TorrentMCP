@@ -1,0 +1,463 @@
+//! Detached verification of a single acknowledged local aria2 submission.
+use super::{local_job, status, storage};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tokio_util::sync::CancellationToken;
+
+const OPERATION: &str = "download_watch";
+const MAX_DOWNLOAD_BYTES: u64 = 16 * 1024_u64.pow(4);
+
+pub(super) fn supports(args: &Map<String, Value>) -> bool {
+    args.get("mux_request").is_none_or(Value::is_null)
+        && args
+            .get("sync_jobs")
+            .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Watch {
+    download_job_id: String,
+    target_path: PathBuf,
+    resolved_target: PathBuf,
+    expected_size_bytes: u64,
+    expected_sha256: Option<String>,
+    timeout_seconds: u64,
+    deadline_at: f64,
+}
+
+impl Watch {
+    fn from_args(args: &Map<String, Value>) -> Result<Self, String> {
+        if args.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "download_job_id"
+                    | "target_path"
+                    | "expected_size_bytes"
+                    | "expected_sha256"
+                    | "timeout_seconds"
+                    | "sync_jobs"
+                    | "mux_request"
+                    | "allow_unverified_mux"
+            )
+        }) {
+            return Err("Missing or unknown operation fields".into());
+        }
+        if args
+            .get("allow_unverified_mux")
+            .is_some_and(|value| !value.is_boolean())
+        {
+            return Err("allow_unverified_mux must be boolean".into());
+        }
+        let download_job_id = args
+            .get("download_job_id")
+            .and_then(Value::as_str)
+            .filter(|id| job_id(id))
+            .ok_or("download_job_id must identify a submitted download")?
+            .to_owned();
+        let target_path = args
+            .get("target_path")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute() && path.parent().is_some_and(Path::is_dir))
+            .ok_or("target_path must be absolute in an existing download directory")?;
+        let expected_size_bytes = args
+            .get("expected_size_bytes")
+            .and_then(Value::as_u64)
+            .filter(|size| (1..=MAX_DOWNLOAD_BYTES).contains(size))
+            .ok_or("Supply the exact selected file expected_size_bytes")?;
+        let expected_sha256 = match args.get("expected_sha256") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .filter(|hash| sha256_text(hash))
+                    .ok_or("Invalid expected_sha256")?
+                    .to_ascii_lowercase(),
+            ),
+        };
+        let timeout_seconds = args
+            .get("timeout_seconds")
+            .map_or(Some(3600), Value::as_u64)
+            .filter(|seconds| (1..=86400).contains(seconds))
+            .ok_or("timeout_seconds must be 1..86400 for the entire watcher job")?;
+        let resolved_target = resolve(&target_path)?;
+        Ok(Self {
+            download_job_id,
+            target_path,
+            resolved_target,
+            expected_size_bytes,
+            expected_sha256,
+            timeout_seconds,
+            deadline_at: now() + timeout_seconds as f64,
+        })
+    }
+
+    fn check_submission(&self, config: &Path) -> Result<(), String> {
+        let record = local_job::read_record(&receipt_path(config, &self.download_job_id))?
+            .unwrap_or_default();
+        let result = record.get("result").cloned().unwrap_or(Value::Null);
+        if record.get("operation").and_then(Value::as_str) != Some("download")
+            || !matches!(result["state"].as_str(), Some("submitted" | "partial"))
+        {
+            return Err(
+                "Watcher requires an acknowledged local download, not cloud preparation".into(),
+            );
+        }
+        let count = result["submissions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|submission| {
+                submission["state"] == "submitted"
+                    && submission["client"]
+                        .as_str()
+                        .is_some_and(|value| value.eq_ignore_ascii_case("aria2"))
+                    && submission["target_path"]
+                        .as_str()
+                        .and_then(|path| resolve(Path::new(path)).ok())
+                        .as_ref()
+                        == Some(&self.resolved_target)
+            })
+            .count();
+        if count != 1 {
+            return Err("target_path must match exactly one recorded aria2 submission; legacy receipts need a new download submission".into());
+        }
+        Ok(())
+    }
+
+    fn claim(&self, folder: &Path) -> PathBuf {
+        // Use the same resolved spelling as Path.resolve() and the same digest
+        // as the Python scheduler for overlapping clients.
+        let identity = format!(
+            "{}\0{}",
+            self.download_job_id,
+            storage::display_path(&self.resolved_target)
+        );
+        folder.join(format!("{:x}.claim", Sha256::digest(identity.as_bytes())))
+    }
+}
+
+pub(super) async fn start(arguments: Value, cancel: CancellationToken) -> Value {
+    tokio::task::spawn_blocking(move || {
+        if cancel.is_cancelled() {
+            return json!({"state":"cancelled"});
+        }
+        let config = match status::config_directory() {
+            Some(config) => config,
+            None => {
+                return local_job::failure(
+                    OPERATION,
+                    "OSError",
+                    "Could not resolve the local configuration directory",
+                );
+            }
+        };
+        let plan = arguments
+            .as_object()
+            .ok_or("Arguments must be an object".to_owned())
+            .and_then(Watch::from_args)
+            .and_then(|plan| {
+                plan.check_submission(&config)?;
+                Ok(plan)
+            });
+        match plan.and_then(|plan| schedule(&config, &plan, &cancel)) {
+            Ok(mut result) => {
+                result["schema_version"] = json!(1);
+                result["operation"] = json!(OPERATION);
+                result
+            }
+            Err(message) => local_job::failure(OPERATION, "ValueError", &message),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| local_job::failure(OPERATION, "OSError", "Local watcher scheduler failed"))
+}
+
+fn schedule(config: &Path, plan: &Watch, cancel: &CancellationToken) -> Result<Value, String> {
+    let folder = config.join("torrentx-watch");
+    fs::create_dir_all(&folder).map_err(|_| "Could not create watcher queue")?;
+    let config = fs::canonicalize(config).map_err(|_| "Could not resolve watcher configuration")?;
+    if cancel.is_cancelled() {
+        return Ok(json!({"state":"cancelled"}));
+    }
+    let id = local_job::next_job_id();
+    let claim = plan.claim(&folder);
+    let manifest = folder.join(format!("{id}.native.json"));
+    let mut handle = match OpenOptions::new().write(true).create_new(true).open(&claim) {
+        Ok(handle) => handle,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let existing = read_claim(&claim).ok_or("Watcher claim is being written or unavailable; read existing status before retrying")?;
+            let result = json!({"state":"already_scheduled","watch_job_id":existing,"download_job_id":plan.download_job_id,"job_id":id});
+            publish(&config, &id, &result)?;
+            return Ok(result);
+        }
+        Err(_) => return Err("Could not claim the selected watcher job".into()),
+    };
+    if handle.write_all(id.as_bytes()).is_err() {
+        drop(handle);
+        let _ = fs::remove_file(&claim);
+        return Err("Could not save watcher claim".into());
+    }
+    drop(handle);
+    let scheduled = json!({"state":"scheduled","job_id":id,"download_job_id":plan.download_job_id,
+        "target_path":plan.target_path,"deadline_at":plan.deadline_at,"completion_confirmed":false,
+        "postprocessing_requested":false});
+    let launch = (|| {
+        let payload =
+            serde_json::to_value(plan).map_err(|_| "Could not encode local watcher manifest")?;
+        local_job::write_record(&manifest, &payload)
+            .map_err(|_| "Could not save local watcher manifest")?;
+        publish(&config, &id, &scheduled)?;
+        let exe =
+            std::env::current_exe().map_err(|_| "Could not locate native watcher executable")?;
+        let child = Command::new(exe)
+            .args(["watch-worker", &id])
+            .env("TORRENTX_CONFIG_DIR", &config)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            // Independent from the MCP's console and stdio. No launcher or interpreter.
+            .creation_flags(0x00000008 | 0x00000200)
+            .spawn()
+            .map_err(|_| "Background worker was not acknowledged; no retry performed")?;
+        Ok::<_, String>(child.id())
+    })();
+    let mut reply = scheduled;
+    match launch {
+        Ok(pid) => reply["worker_pid"] = json!(pid),
+        Err(message) => {
+            cleanup(&claim, &manifest, &id);
+            reply["state"] = json!("failed");
+            reply["error"] = json!({"code":"watch_launch_failed","message":message});
+            let _ = publish(&config, &id, &reply);
+        }
+    }
+    Ok(reply)
+}
+
+pub fn run_worker(id: &str) -> Result<(), String> {
+    if !job_id(id) {
+        return Err("Invalid watcher job ID".into());
+    }
+    let config = status::config_directory().ok_or("Could not resolve watcher configuration")?;
+    let folder = config.join("torrentx-watch");
+    let manifest = folder.join(format!("{id}.native.json"));
+    let Some(_guard) = storage::acquire(
+        &folder.join(format!("{id}.native.worker.lock")),
+        &CancellationToken::new(),
+    )?
+    else {
+        return Err("Watcher lock unavailable".into());
+    };
+    let Some(record) = local_job::read_record(&manifest)? else {
+        return Ok(());
+    };
+    let plan: Watch =
+        serde_json::from_value(Value::Object(record)).map_err(|_| "Invalid watcher manifest")?;
+    if !job_id(&plan.download_job_id)
+        || !plan.target_path.is_absolute()
+        || !plan.resolved_target.is_absolute()
+        || !(1..=MAX_DOWNLOAD_BYTES).contains(&plan.expected_size_bytes)
+        || !(1..=86400).contains(&plan.timeout_seconds)
+        || !plan.deadline_at.is_finite()
+        || plan
+            .expected_sha256
+            .as_ref()
+            .is_some_and(|hash| !sha256_text(hash))
+    {
+        return Err("Invalid watcher manifest".into());
+    }
+    let claim = plan.claim(&folder);
+    if read_claim(&claim).as_deref() != Some(id) {
+        return Err("Watcher no longer owns the selected download claim".into());
+    }
+    // Recheck the submitted target in the detached process before reading it.
+    let mut result = json!({"job_id":id,"download_job_id":plan.download_job_id,
+        "worker_pid":std::process::id(),"target_path":plan.target_path,"deadline_at":plan.deadline_at,
+        "completion_confirmed":false,"originals_preserved":true});
+    let wait =
+        Duration::from_secs_f64((plan.deadline_at - now()).clamp(0.0, plan.timeout_seconds as f64));
+    let deadline = Instant::now() + wait;
+    let outcome = (|| {
+        plan.check_submission(&config)?;
+        update(&config, id, &mut result, "waiting_download")?;
+        verify(&plan, deadline)?;
+        result["completion_confirmed"] = json!(true);
+        result["integrity_verified"] = json!(plan.expected_sha256.is_some());
+        result["completion_basis"] = json!(
+            "Exact selected size, absent aria2 control file and stable file; optional SHA256"
+        );
+        result["sync_results"] = json!([]);
+        Ok::<_, String>(())
+    })();
+    let state = match outcome {
+        Ok(()) => "completed",
+        Err(message) => {
+            result["error"] = json!({"code":"watch_failed","message":message});
+            "failed"
+        }
+    };
+    // Keep the claim if the final result could not be saved. A fresh job must
+    // not hide an unknown terminal state.
+    update(&config, id, &mut result, state)?;
+    cleanup(&claim, &manifest, id);
+    Ok(())
+}
+
+fn verify(plan: &Watch, deadline: Instant) -> Result<(), String> {
+    let filename = plan
+        .resolved_target
+        .file_name()
+        .ok_or("Invalid download filename")?;
+    let mut sidecar = filename.to_os_string();
+    sidecar.push(".aria2");
+    let control = plan.resolved_target.with_file_name(sidecar);
+    let mut previous = None;
+    let mut stable = 0;
+    let confirmed = loop {
+        if Instant::now() >= deadline {
+            return Err("Download watcher deadline expired; no postprocessing".into());
+        }
+        if !control.exists()
+            && let Ok(info) = fs::metadata(&plan.resolved_target)
+            && info.is_file()
+        {
+            let snapshot = (
+                info.len(),
+                info.modified()
+                    .map_err(|_| "Could not read downloaded file modification time")?,
+            );
+            if snapshot.0 > plan.expected_size_bytes {
+                return Err("Downloaded file exceeds the selected size; no postprocessing".into());
+            }
+            stable = if previous.as_ref() == Some(&snapshot) {
+                stable + 1
+            } else {
+                0
+            };
+            previous = Some(snapshot);
+            if snapshot.0 == plan.expected_size_bytes && stable >= 2 {
+                break snapshot;
+            }
+        } else {
+            stable = 0;
+            previous = None;
+        }
+        thread::sleep(
+            Duration::from_secs(1).min(deadline.saturating_duration_since(Instant::now())),
+        );
+    };
+    if let Some(expected) = &plan.expected_sha256 {
+        let mut file =
+            File::open(&plan.resolved_target).map_err(|_| "Could not read downloaded file")?;
+        let mut digest = Sha256::new();
+        let mut remaining = plan.expected_size_bytes;
+        let mut chunk = vec![0; 1024 * 1024];
+        while remaining > 0 {
+            if Instant::now() >= deadline {
+                return Err("Watcher deadline expired during integrity check".into());
+            }
+            let count = remaining.min(chunk.len() as u64) as usize;
+            file.read_exact(&mut chunk[..count])
+                .map_err(|_| "Downloaded file changed during integrity check")?;
+            digest.update(&chunk[..count]);
+            remaining -= count as u64;
+        }
+        if !format!("{:x}", digest.finalize()).eq_ignore_ascii_case(expected) {
+            return Err("Downloaded SHA256 does not match selected content".into());
+        }
+    }
+    let current =
+        fs::metadata(&plan.resolved_target).map_err(|_| "Could not recheck downloaded file")?;
+    if Instant::now() >= deadline
+        || control.exists()
+        || resolve(&plan.target_path)? != plan.resolved_target
+        || current.len() != confirmed.0
+        || current.modified().ok() != Some(confirmed.1)
+    {
+        return Err("Downloaded file no longer matches the completion check".into());
+    }
+    Ok(())
+}
+
+fn receipt_path(config: &Path, id: &str) -> PathBuf {
+    config.join("torrentx-execution").join(format!("{id}.json"))
+}
+
+fn publish(config: &Path, id: &str, result: &Value) -> Result<(), String> {
+    let path = receipt_path(config, id);
+    let record = json!({"operation":OPERATION,"result":result});
+    for attempt in 0..20 {
+        match local_job::write_record(&path, &record) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied && attempt < 19 => {
+                thread::sleep(Duration::from_millis(50))
+            }
+            Err(_) => break,
+        }
+    }
+    Err("Could not save watcher status".into())
+}
+
+fn update(config: &Path, id: &str, result: &mut Value, state: &str) -> Result<(), String> {
+    result["state"] = json!(state);
+    result["updated_at"] = json!(now());
+    publish(config, id, result)
+}
+
+fn read_claim(path: &Path) -> Option<String> {
+    let mut value = String::new();
+    File::open(path)
+        .ok()?
+        .take(33)
+        .read_to_string(&mut value)
+        .ok()?;
+    job_id(&value).then_some(value)
+}
+
+fn cleanup(claim: &Path, manifest: &Path, id: &str) {
+    if read_claim(claim).as_deref() == Some(id) {
+        let _ = fs::remove_file(claim);
+    }
+    let _ = fs::remove_file(manifest);
+}
+
+fn resolve(path: &Path) -> Result<PathBuf, String> {
+    match fs::canonicalize(path) {
+        Ok(path) => Ok(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let parent = path.parent().ok_or("Missing download parent directory")?;
+            let leaf = path.file_name().ok_or("Missing download file name")?;
+            let parent = fs::canonicalize(parent)
+                .map_err(|_| "Could not resolve download parent directory")?;
+            Ok(parent.join(leaf))
+        }
+        Err(_) => Err("Could not resolve selected download file".into()),
+    }
+}
+
+fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
+}
+
+fn job_id(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|c| matches!(c,b'0'..=b'9'|b'a'..=b'f'))
+}
+
+fn sha256_text(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit())
+}
