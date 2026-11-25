@@ -1,8 +1,10 @@
 //! Read existing provider transfers. Credentials and signed links stay private.
+mod remaining;
+
 use super::status;
 use reqwest::{
     Client, RequestBuilder, Url,
-    header::{AUTHORIZATION, HeaderValue},
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
 };
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, sync::OnceLock, time::Duration};
@@ -14,6 +16,10 @@ enum Service {
     Torbox,
     RealDebrid,
     DebridLink,
+    AllDebrid,
+    Premiumize,
+    Offcloud,
+    EasyDebrid,
 }
 
 impl Service {
@@ -26,6 +32,10 @@ impl Service {
             "torbox" => Some(Self::Torbox),
             "realdebrid" => Some(Self::RealDebrid),
             "debridlink" => Some(Self::DebridLink),
+            "alldebrid" => Some(Self::AllDebrid),
+            "premiumize" => Some(Self::Premiumize),
+            "offcloud" => Some(Self::Offcloud),
+            "easydebrid" => Some(Self::EasyDebrid),
             _ => None,
         }
     }
@@ -35,6 +45,10 @@ impl Service {
             Self::Torbox => "torbox",
             Self::RealDebrid => "realdebrid",
             Self::DebridLink => "debridlink",
+            Self::AllDebrid => "alldebrid",
+            Self::Premiumize => "premiumize",
+            Self::Offcloud => "offcloud",
+            Self::EasyDebrid => "easydebrid",
         }
     }
 
@@ -43,6 +57,10 @@ impl Service {
             Self::Torbox => "https://api.torbox.app/v1/api",
             Self::RealDebrid => "https://api.real-debrid.com/rest/1.0",
             Self::DebridLink => "https://debrid-link.com/api/v2",
+            Self::AllDebrid => "https://api.alldebrid.com",
+            Self::Premiumize => "https://www.premiumize.me/api",
+            Self::Offcloud => "https://offcloud.com/api",
+            Self::EasyDebrid => "https://easydebrid.com/api/v1",
         }
     }
 }
@@ -50,17 +68,6 @@ impl Service {
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const INVALID: &str = "Supply a supported service and an existing transfer identity";
 type ProviderResult<T> = Result<T, &'static str>;
-
-pub(super) fn supports(service: Option<&Value>) -> bool {
-    service
-        .and_then(Value::as_str)
-        .and_then(Service::from_name)
-        .is_some()
-}
-
-pub(super) fn matches(value: &Value) -> bool {
-    Service::parse(value).is_some()
-}
 
 pub(super) async fn catalog(args: Value, cancel: CancellationToken) -> Value {
     process(args, false, cancel).await
@@ -145,9 +152,20 @@ impl<'a> Transport<'a> {
     }
 
     fn build(&self, method: reqwest::Method, endpoint: &str) -> RequestBuilder {
-        self.client
-            .request(method, format!("{}{endpoint}", self.base))
-            .header(AUTHORIZATION, self.authorization.clone())
+        let builder = self
+            .client
+            .request(method, format!("{}{endpoint}", self.base));
+        if self.service == Service::Offcloud {
+            builder.query(&[("key", self.key)])
+        } else {
+            builder.header(AUTHORIZATION, self.authorization.clone())
+        }
+    }
+
+    fn json_post(&self, endpoint: &str, body: Value) -> RequestBuilder {
+        self.build(reqwest::Method::POST, endpoint)
+            .header(CONTENT_TYPE, "application/json")
+            .body(body.to_string())
     }
 
     async fn request(&self, request: RequestBuilder) -> ProviderResult<Value> {
@@ -180,15 +198,21 @@ impl<'a> Transport<'a> {
             }
             return Ok(value);
         }
-        if value["success"] != true || truthy(&value["error"]) || truthy(&value["not_available"]) {
+        if truthy(&value["error"]) || truthy(&value["not_available"]) {
             return Err("Provider rejected the request");
         }
-        let response_field = if self.service == Service::DebridLink {
-            "value"
-        } else {
-            "data"
-        };
-        Ok(value.get(response_field).cloned().unwrap_or(Value::Null))
+        match self.service {
+            Service::Torbox | Service::DebridLink if value["success"] != true => {
+                Err("Provider rejected the request")
+            }
+            Service::Torbox => Ok(value.get("data").cloned().unwrap_or(Value::Null)),
+            Service::DebridLink => Ok(value.get("value").cloned().unwrap_or(Value::Null)),
+            Service::AllDebrid | Service::Premiumize if value["status"] != "success" => {
+                Err("Provider rejected the request")
+            }
+            Service::AllDebrid => Ok(value.get("data").cloned().unwrap_or(json!({}))),
+            _ => Ok(value),
+        }
     }
 }
 
@@ -314,6 +338,21 @@ impl<'a> Request<'a> {
             Service::DebridLink => {
                 self.debrid_link(transport, self.transfer_id.expect("validated transfer"))
                     .await
+            }
+            service => {
+                debug_assert!(matches!(
+                    service,
+                    Service::AllDebrid
+                        | Service::Premiumize
+                        | Service::Offcloud
+                        | Service::EasyDebrid
+                ));
+                remaining::read(
+                    self,
+                    transport,
+                    self.transfer_id.expect("validated transfer"),
+                )
+                .await
             }
         }
     }
@@ -558,8 +597,7 @@ fn public_receipt(
         "provider_status":state,"files":files,"cloud_download_started":false});
     if service != Service::RealDebrid {
         receipt["provider_download_scope"] = json!("whole_torrent");
-        receipt["capabilities"] =
-            json!({"cloud_file_selection":false,"asynchronous_transfer":true});
+        receipt["capabilities"] = json!({"cloud_file_selection":false,"asynchronous_transfer":service != Service::EasyDebrid});
     }
     if catalog {
         receipt["links_generated"] = json!(false);
@@ -567,7 +605,7 @@ fn public_receipt(
     receipt
 }
 
-fn resolved(service: Service, id: &str, file: &Value, link: &Value) -> ProviderResult<Value> {
+fn https_link(link: &Value) -> ProviderResult<&str> {
     let url = link.as_str().ok_or("Provider returned no download link")?;
     let parsed = Url::parse(url).map_err(|_| "Provider returned an invalid HTTPS link")?;
     if !url
@@ -580,6 +618,11 @@ fn resolved(service: Service, id: &str, file: &Value, link: &Value) -> ProviderR
     {
         return Err("Provider returned an invalid HTTPS link");
     }
+    Ok(url)
+}
+
+fn resolved(service: Service, id: &str, file: &Value, link: &Value) -> ProviderResult<Value> {
+    let url = https_link(link)?;
     Ok(
         json!({"state":"ready","url":url,"cloud_download_started":false,
         "stream":{"service":service.name(),"transfer_id":id,"file_id":file["id"],
@@ -679,7 +722,9 @@ mod tests {
     use tokio::{io::AsyncWriteExt, net::TcpListener};
 
     // Only used here. The production host cannot be set by tool arguments or config.
-    async fn mock(responses: Vec<(u16, Value)>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    pub(super) async fn mock(
+        responses: Vec<(u16, Value)>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {

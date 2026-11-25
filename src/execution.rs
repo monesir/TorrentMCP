@@ -224,7 +224,7 @@ impl ExecutionBridge {
         } {
             return crate::media::subtitles::execute_local_text(operation, arguments, cancel).await;
         }
-        if tool == "provider_files" && provider_files::supports(object.get("service")) {
+        if tool == "provider_files" {
             return Box::pin(provider_files::catalog(arguments, cancel)).await;
         }
         if tool == "inspect_stream" {
@@ -348,51 +348,13 @@ impl ExecutionBridge {
             return failure("invalid_request", &error.to_string());
         }
         let provider_file = request.provider_file.is_some();
-        let (script, payload) = match request.provider_file {
-            Some(file) => ("provider_stream.py", json!({"schema_version":1,"operation":"resolve_provider_file","provider_file":file})),
-            None => ("torrentio.py", json!({"schema_version":1,"operation":"resolve_stream", "stream_id":request.stream_id,
-                "allow_provider_download":request.allow_provider_download})),
-        };
-        let mut resolved = if provider_file && provider_files::matches(&payload["provider_file"]) {
-            Box::pin(provider_files::resolve(payload["provider_file"].clone(), cancel.clone())).await
+        let resolved = if let Some(file) = request.provider_file {
+            Box::pin(provider_files::resolve(file, cancel.clone())).await
         } else {
-            self.run(script, payload, cancel.clone(), 45).await
+            self.run("torrentio.py",json!({"schema_version":1,"operation":"resolve_stream","stream_id":request.stream_id,
+                "allow_provider_download":request.allow_provider_download}),cancel.clone(),45).await
         };
-        // Remove the private URL before creating any tool output, including failures.
-        let url = resolved
-            .as_object_mut()
-            .and_then(|o| o.remove("url"))
-            .and_then(|v| v.as_str().map(str::to_owned));
-        if resolved["state"] != "ready" {
-            return resolved;
-        }
-        let Some(url) = url else {
-            return failure(
-                "missing_stream_url",
-                "Provider returned no direct media URL",
-            );
-        };
-        let input = MediaInspectionRequest {
-            input: MediaInput::RemoteHttps {
-                url,
-                size_bytes: if provider_file { resolved["stream"]["size_bytes"].as_u64() } else { None },
-            },
-            limits: request.limits,
-            selection: request.selection,
-        };
-        let outcome = inspect_media(input, ffprobe, cancel).await;
-        match outcome {
-            Ok(outcome) => json!({"schema_version":1,"operation":"inspect_stream",
-                "state": if outcome.report.is_none() {"failed"} else if outcome.failure_code.is_some() {"partial"} else {"completed"},
-                "stream":resolved["stream"], "media":outcome.report,
-                "failure_code":outcome.failure_code, "diagnostic":outcome.diagnostic,
-                "elapsed_ms":started.elapsed().as_millis(), "identity_evidence":if provider_file {"provider_manifest_not_content_hash"} else {"torrentio_reference_not_content_hash"}}),
-            Err(SearchError::InvalidRequest(message)) => failure("invalid_media_source", &message),
-            Err(_) => failure(
-                "inspection_failed",
-                "Media source or ffprobe failed; no verified stream result",
-            ),
-        }
+        finish_inspection(resolved, provider_file, request.limits, request.selection, ffprobe, cancel, started).await
     }
 
     async fn compare_stream_subtitles(
@@ -491,6 +453,48 @@ impl ExecutionBridge {
             ),
         }
     }
+}
+
+async fn finish_inspection(
+    mut resolved: Value, provider_file: bool, limits: MediaInspectionLimits, selection: StreamSelection,
+    ffprobe: &Path, cancel: CancellationToken, started: Instant,
+) -> Value {
+    // Remove the private URL before creating any tool output, including failures.
+    let url = resolved
+        .as_object_mut()
+        .and_then(|o| o.remove("url"))
+        .and_then(|v| v.as_str().map(str::to_owned));
+    if resolved["state"] != "ready" {
+        return resolved;
+    }
+    let Some(url) = url else {
+        return failure(
+            "missing_stream_url",
+            "Provider returned no direct media URL",
+        );
+    };
+    let input = MediaInspectionRequest {
+        input: MediaInput::RemoteHttps {
+            url,
+            size_bytes: if provider_file { resolved["stream"]["size_bytes"].as_u64() } else { None },
+        },
+        limits,
+        selection,
+    };
+    let outcome = inspect_media(input, ffprobe, cancel).await;
+    match outcome {
+        Ok(outcome) => json!({"schema_version":1,"operation":"inspect_stream",
+            "state": if outcome.report.is_none() {"failed"} else if outcome.failure_code.is_some() {"partial"} else {"completed"},
+            "stream":resolved["stream"], "media":outcome.report,
+            "failure_code":outcome.failure_code, "diagnostic":outcome.diagnostic,
+            "elapsed_ms":started.elapsed().as_millis(), "identity_evidence":if provider_file {"provider_manifest_not_content_hash"} else {"torrentio_reference_not_content_hash"}}),
+        Err(SearchError::InvalidRequest(message)) => failure("invalid_media_source", &message),
+        Err(_) => failure(
+            "inspection_failed",
+            "Media source or ffprobe failed; no verified stream result",
+        ),
+    }
+
 }
 
 pub fn tools() -> Vec<Value> {
@@ -743,18 +747,23 @@ mod tests {
 
     #[tokio::test]
     async fn provider_file_inspection_redacts_urls_and_waits_without_probing() {
-        let (_directory, bridge) = fixture("provider_stream.py", "import json,sys\nr=json.load(sys.stdin)\nassert r['operation']=='resolve_provider_file'\nprint(json.dumps({'state':'waiting_provider','url':'https://private.invalid/token=secret','cloud_download_started':False}))\n");
-        let result=bridge.call("inspect_stream",json!({"provider_file":{"service":"alldebrid","transfer_id":"7","file_id":"1"}}),Path::new("must-not-run"),CancellationToken::new()).await;
+        let result=finish_inspection(
+            json!({"state":"waiting_provider","url":"https://private.invalid/token=secret","cloud_download_started":false}),
+            true, MediaInspectionLimits::default(), StreamSelection::default(),Path::new("must-not-run"),
+            CancellationToken::new(),Instant::now()).await;
         assert_eq!(result["state"],"waiting_provider");
         assert!(!result.to_string().contains("secret"));
+        let (_directory, bridge) = fixture("provider_stream.py", "raise AssertionError('should not run')");
         let result=bridge.call("inspect_stream",json!({"stream_id":"a".repeat(32),"provider_file":{"service":"alldebrid"}}),Path::new("must-not-run"),CancellationToken::new()).await;
         assert_eq!(result["error"]["code"],"invalid_request");
     }
 
     #[tokio::test]
     async fn direct_provider_file_uses_the_same_public_https_reader_boundary() {
-        let (_directory, bridge) = fixture("provider_stream.py", "import json\nprint(json.dumps({'state':'ready','url':'https://127.0.0.1/private?token=secret','stream':{'size_bytes':100}}))\n");
-        let result=bridge.call("inspect_stream",json!({"provider_file":{"service":"alldebrid","transfer_id":"7","file_id":"1"}}),Path::new("must-not-run"),CancellationToken::new()).await;
+        let result=finish_inspection(
+            json!({"state":"ready","url":"https://127.0.0.1/private?token=secret","stream":{"size_bytes":100}}),
+            true,MediaInspectionLimits::default(),StreamSelection::default(),Path::new("must-not-run"),
+            CancellationToken::new(),Instant::now()).await;
         assert_eq!(result["error"]["code"],"invalid_media_source");
         assert!(!result.to_string().contains("secret"));
         assert!(!result.to_string().contains("127.0.0.1"));
