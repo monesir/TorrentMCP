@@ -11,6 +11,7 @@ name = "torrentx"
 path = "src/main.rs"
 
 [dependencies]
+getrandom = "0.4"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
 data-encoding = "2"

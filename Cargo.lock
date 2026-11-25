@@ -1884,6 +1884,7 @@ dependencies = [
  "dialoguer",
  "encoding_rs",
  "futures-util",
+ "getrandom",
  "html-escape",
  "percent-encoding",
  "regex",

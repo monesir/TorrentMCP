@@ -87,10 +87,14 @@ pub(super) fn write_record(path: &Path, record: &Value) -> std::io::Result<()> {
     fs::create_dir_all(parent)?;
     let temporary = path.with_extension(format!("{}.tmp", next_job_id()));
     let bytes = serde_json::to_vec_pretty(record).map_err(std::io::Error::other)?;
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&temporary)?;
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary)?;
     file.write_all(&bytes)?;
     file.sync_all()?;
     drop(file);
