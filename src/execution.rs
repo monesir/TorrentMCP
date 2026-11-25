@@ -7,6 +7,10 @@ mod subtitle_search;
 mod subtitle_download;
 mod local_paths;
 #[cfg(windows)]
+mod aria2_completion;
+#[cfg(windows)]
+pub use aria2_completion::run as run_aria2_worker;
+#[cfg(windows)]
 mod direct_download;
 #[cfg(windows)]
 mod playback;

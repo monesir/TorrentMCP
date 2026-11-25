@@ -1,12 +1,12 @@
 use super::Config;
-use crate::execution::windows_process::{DownloadProcess, quote_windows};
+use crate::execution::{aria2_completion, local_job, storage, windows_process::quote_windows};
 use data_encoding::BASE64;
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
     process::Stdio,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
@@ -48,7 +48,18 @@ pub(super) async fn send(
         client = "aria2";
     }
     match client {
-        "aria2" => aria2(url, directory, filename, &requested, magnet, cancel).await,
+        "aria2" => {
+            aria2(
+                url,
+                directory,
+                filename,
+                &requested,
+                magnet,
+                config.profile.as_deref(),
+                cancel,
+            )
+            .await
+        }
         "idm" => {
             let program = config
                 .idm
@@ -152,13 +163,24 @@ async fn aria2(
     filename: Option<&str>,
     requested: &str,
     magnet: bool,
+    profile: Option<&Path>,
     cancel: &CancellationToken,
 ) -> Value {
     let Some(executable) = configured_program("aria2c.exe") else {
         return failed(requested, filename);
     };
     let (argv, actual_name) = aria2_arguments(url, directory, filename);
-    let issued_at = SystemTime::now();
+    if !magnet && let Some(name) = actual_name {
+        return submit_with_proof(
+            &executable,
+            &argv,
+            &directory.join(name),
+            profile,
+            filename,
+            cancel,
+        )
+        .await;
+    }
     let claim = send_wmi(&executable, &argv, cancel).await;
     let (pid, method) = match claim {
         Wmi::Accepted(pid) => (pid, "wmi"),
@@ -182,34 +204,83 @@ async fn aria2(
             return attempt;
         }
     };
-    let mut reply = json!({"filename":filename,"client":"Aria2","state":"submitted",
-        "process_id":pid,"launch_method":method});
-    if !magnet && let Some(name) = actual_name {
-        if let Some(created) = DownloadProcess::open(pid)
-            .ok()
-            .and_then(|process| process.matches_launch(&executable, issued_at))
+    json!({"filename":filename,"client":"Aria2","state":"submitted",
+        "process_id":pid,"launch_method":method})
+}
+
+async fn submit_with_proof(
+    downloader: &Path,
+    args: &[OsString],
+    target: &Path,
+    profile: Option<&Path>,
+    filename: Option<&str>,
+    cancel: &CancellationToken,
+) -> Value {
+    let (Some(profile), Ok(program), Ok(supervisor)) = (
+        profile.and_then(|path| path.canonicalize().ok()),
+        downloader.canonicalize(),
+        std::env::current_exe(),
+    ) else {
+        return failed("Aria2", filename);
+    };
+    let Some(parent) = target.parent().and_then(|p| p.canonicalize().ok()) else {
+        return failed("Aria2", filename);
+    };
+    let Some(name) = target.file_name() else {
+        return failed("Aria2", filename);
+    };
+    let target = storage::display_path(&parent.join(name));
+    let id = local_job::next_job_id();
+    let path = aria2_completion::record_path(&profile, &id).expect("generated proof ID");
+    let mut command_line: Vec<OsString> = vec![
+        "aria2-worker".into(),
+        profile.into_os_string(),
+        id.clone().into(),
+        target.clone().into(),
+        program.into_os_string(),
+        "--".into(),
+    ];
+    command_line.extend_from_slice(args);
+    let method = match send_wmi(&supervisor, &command_line, cancel).await {
+        Wmi::Accepted(_) => "wmi",
+        Wmi::Rejected => {
+            if cancel.is_cancelled() {
+                return json!({"state":"cancelled"});
+            }
+            if command(&supervisor, &command_line)
+                .creation_flags(CREATE_NO_WINDOW | 0x0000_0200)
+                .spawn()
+                .is_err()
+            {
+                return failed("Aria2", filename);
+            }
+            "process"
+        }
+        Wmi::Unknown => "unknown",
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(Some(proof)) = aria2_completion::read(&path)
+            && proof["target_path"].as_str() == Some(target.as_str())
         {
-            reply["process_creation_filetime"] = json!(created.to_string());
+            if proof["state"] == "launch_failed" {
+                return failed("Aria2", filename);
+            }
+            if let Some(pid) = proof["process_id"].as_u64() {
+                return json!({"filename":filename,"client":"Aria2","state":"submitted",
+                    "process_id":pid,"launch_method":method,"target_path":target,"completion_proof_id":id});
+            }
         }
-        let raw = directory.join(name);
-        if let Ok(path) = std::path::absolute(&raw) {
-            let resolved = path
-                .canonicalize()
-                .or_else(|_| {
-                    let parent = path
-                        .parent()
-                        .ok_or_else(|| std::io::Error::other("Missing download directory"))?;
-                    Ok::<_, std::io::Error>(
-                        parent
-                            .canonicalize()?
-                            .join(path.file_name().unwrap_or_default()),
-                    )
-                })
-                .unwrap_or(path);
-            reply["target_path"] = json!(super::super::storage::display_path(&resolved));
+        if cancel.is_cancelled() || tokio::time::Instant::now() >= deadline {
+            let mut receipt = failed("Aria2", filename);
+            receipt["completion_proof_id"] = json!(id);
+            receipt["side_effects_unknown"] = json!(true);
+            receipt["error"] = json!({"code":"downloader_acknowledgement_uncertain",
+                "message":"Aria2 launch acknowledgement was unavailable. Check the downloader before submitting again."});
+            return receipt;
         }
+        tokio::time::sleep(Duration::from_millis(40)).await;
     }
-    reply
 }
 
 fn failed(client: &str, filename: Option<&str>) -> Value {

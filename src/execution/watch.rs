@@ -1,5 +1,6 @@
 //! Detached verification of a single acknowledged local aria2 submission.
 mod postprocessing;
+use super::aria2_completion::{self, FileSnapshot, control_missing, lock_read};
 use super::{ExecutionBridge, local_job, status, storage, windows_process::DownloadProcess};
 use postprocessing::Postprocessing;
 use serde::{Deserialize, Serialize};
@@ -8,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    os::windows::{fs::OpenOptionsExt, process::CommandExt},
+    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -31,6 +32,11 @@ struct Watch {
     deadline_at: f64,
     #[serde(default)]
     postprocessing: Postprocessing,
+}
+
+struct Submission {
+    process: Option<(u32, u64)>,
+    proof: Option<(PathBuf, u32)>,
 }
 
 impl Watch {
@@ -100,7 +106,7 @@ impl Watch {
         })
     }
 
-    fn check_submission(&self, config: &Path) -> Result<Option<(u32, u64)>, String> {
+    fn check_submission(&self, config: &Path) -> Result<Submission, String> {
         let record = local_job::read_record(&receipt_path(config, &self.download_job_id))?
             .unwrap_or_default();
         let result = record.get("result").cloned().unwrap_or(Value::Null);
@@ -130,11 +136,28 @@ impl Watch {
         if submission.is_none() || matching.next().is_some() {
             return Err("target_path must match exactly one recorded aria2 submission; legacy receipts need a new download submission".into());
         }
-        Ok(submission.and_then(|item| {
-            let pid = u32::try_from(item["process_id"].as_u64()?).ok()?;
-            let created = item["process_creation_filetime"].as_str()?.parse().ok()?;
-            Some((pid, created))
-        }))
+        let submission = submission.expect("matched one submission");
+        let pid = submission["process_id"]
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok());
+        let proof = match submission.get("completion_proof_id") {
+            None => None,
+            Some(id) => {
+                let path = id
+                    .as_str()
+                    .and_then(|id| aria2_completion::record_path(config, id))
+                    .ok_or("Invalid download completion proof identifier")?;
+                Some((
+                    path,
+                    pid.ok_or("Download completion proof has no process ID")?,
+                ))
+            }
+        };
+        let process = submission["process_creation_filetime"]
+            .as_str()
+            .and_then(|created| created.parse().ok())
+            .and_then(|created| pid.map(|pid| (pid, created)));
+        Ok(Submission { process, proof })
     }
 
     fn claim(&self, folder: &Path) -> PathBuf {
@@ -297,19 +320,21 @@ pub async fn run_worker(id: &str) -> Result<(), String> {
         Duration::from_secs_f64((plan.deadline_at - now()).clamp(0.0, plan.timeout_seconds as f64));
     let deadline = Instant::now() + wait;
     let outcome = (|| {
-        let process_identity = plan.check_submission(&config)?;
+        let submission = plan.check_submission(&config)?;
         update(&config, id, &mut result, "waiting_download")?;
-        let process = process_identity.and_then(|(pid, created)| {
+        let process = submission.process.and_then(|(pid, created)| {
             let process = DownloadProcess::open(pid).ok()?;
             (process.creation_time().ok()? == created).then_some(process)
         });
-        let verified = verify(&plan, deadline, process.as_ref())?;
+        let verified = verify(&plan, deadline, process.as_ref(), submission.proof.as_ref())?;
         result["completion_confirmed"] = json!(true);
         result["integrity_verified"] = json!(plan.expected_sha256.is_some());
         result["completion_basis"] = json!(
             "Exact selected size, absent aria2 control file and stable file; optional SHA256"
         );
-        if process.is_some() && plan.expected_sha256.is_none() {
+        if submission.proof.is_some() {
+            result["completion_evidence"] = json!("durable_aria2_success");
+        } else if process.is_some() && plan.expected_sha256.is_none() {
             result["completion_evidence"] = json!("aria2_successful_exit");
         }
         result["sync_results"] = json!([]);
@@ -347,17 +372,11 @@ fn verify(
     plan: &Watch,
     deadline: Instant,
     process: Option<&DownloadProcess>,
+    proof: Option<&(PathBuf, u32)>,
 ) -> Result<File, String> {
-    let filename = plan
-        .resolved_target
-        .file_name()
-        .ok_or("Invalid download filename")?;
-    let mut sidecar = filename.to_os_string();
-    sidecar.push(".aria2");
-    let control = plan.resolved_target.with_file_name(sidecar);
     // Legacy receipts can still prove stability with the original window.
-    let process = process.filter(|_| plan.expected_sha256.is_none());
-    let interval = if plan.expected_sha256.is_some() || process.is_some() {
+    let process = process.filter(|_| proof.is_none() && plan.expected_sha256.is_none());
+    let interval = if plan.expected_sha256.is_some() || process.is_some() || proof.is_some() {
         Duration::from_millis(100)
     } else {
         Duration::from_secs(1)
@@ -365,9 +384,42 @@ fn verify(
     let mut previous = None;
     let mut stable = 0;
     let mut exited = false;
+    let mut completed_file: Option<FileSnapshot> = None;
     let (confirmed, mut verified) = loop {
         if Instant::now() >= deadline {
             return Err("Download watcher deadline expired; no postprocessing".into());
+        }
+        if let Some((path, pid)) = proof.filter(|_| !exited) {
+            if let Some(record) = aria2_completion::read(path)? {
+                match record["state"].as_str() {
+                    Some("completed") => {
+                        let target = record["target_path"]
+                            .as_str()
+                            .and_then(|value| resolve(Path::new(value)).ok());
+                        if record["process_id"].as_u64() != Some(u64::from(*pid))
+                            || target.as_ref() != Some(&plan.resolved_target)
+                        {
+                            return Err(
+                                "Download completion proof does not match the submission".into()
+                            );
+                        }
+                        completed_file = Some(
+                            serde_json::from_value(record["file"].clone())
+                                .map_err(|_| "Invalid download completion proof file identity")?,
+                        );
+                        exited = true;
+                    }
+                    Some("starting" | "running") => (),
+                    Some("failed" | "launch_failed") => {
+                        return Err("aria2 exited unsuccessfully; no postprocessing".into());
+                    }
+                    _ => return Err("Could not verify the completed aria2 file".into()),
+                }
+            }
+            if !exited {
+                thread::sleep(interval.min(deadline.saturating_duration_since(Instant::now())));
+                continue;
+            }
         }
         if let Some(process) = process.filter(|_| !exited) {
             match process
@@ -382,7 +434,7 @@ fn verify(
                 Some(_) => return Err("aria2 exited unsuccessfully; no postprocessing".into()),
             }
         }
-        if control_missing(&control)
+        if control_missing(&plan.resolved_target)
             && let Ok(info) = fs::metadata(&plan.resolved_target)
             && info.is_file()
         {
@@ -403,12 +455,17 @@ fn verify(
             if snapshot.0 == plan.expected_size_bytes && (exited || stable >= 2) {
                 // Windows refuses this open while an existing handle can write
                 // or delete. Keep the handle through any postprocessing.
-                match OpenOptions::new()
-                    .read(true)
-                    .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
-                    .open(&plan.resolved_target)
-                {
-                    Ok(file) if control_missing(&control) => break (snapshot, file),
+                match lock_read(&plan.resolved_target) {
+                    Ok(file) if control_missing(&plan.resolved_target) => {
+                        if completed_file.as_ref().is_some_and(|snapshot| {
+                            !snapshot.matches(&file, plan.expected_size_bytes)
+                        }) {
+                            return Err(
+                                "Downloaded file changed after aria2 recorded completion".into()
+                            );
+                        }
+                        break (snapshot, file);
+                    }
                     Ok(_) => (),
                     Err(error) if matches!(error.raw_os_error(), Some(32 | 33 | 2 | 3)) => (),
                     Err(_) => return Err("Could not lock downloaded file for verification".into()),
@@ -444,7 +501,7 @@ fn verify(
     let current =
         fs::metadata(&plan.resolved_target).map_err(|_| "Could not recheck downloaded file")?;
     if Instant::now() >= deadline
-        || !control_missing(&control)
+        || !control_missing(&plan.resolved_target)
         || resolve(&plan.target_path)? != plan.resolved_target
         || current.len() != confirmed.0
         || current.modified().ok() != Some(confirmed.1)
@@ -452,10 +509,6 @@ fn verify(
         return Err("Downloaded file no longer matches the completion check".into());
     }
     Ok(verified)
-}
-
-fn control_missing(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
 }
 
 fn receipt_path(config: &Path, id: &str) -> PathBuf {
@@ -552,12 +605,12 @@ mod tests {
         let marker = path.with_file_name("video.mkv.aria2");
         fs::write(&marker, b"in progress").unwrap();
         let deadline = || Instant::now() + Duration::from_millis(400);
-        assert!(verify(&plan, deadline(), None).is_err());
+        assert!(verify(&plan, deadline(), None, None).is_err());
         fs::remove_file(&marker).unwrap();
         let writer = OpenOptions::new().write(true).open(&path).unwrap();
-        assert!(verify(&plan, deadline(), None).is_err());
+        assert!(verify(&plan, deadline(), None, None).is_err());
         drop(writer);
-        let locked = verify(&plan, Instant::now() + Duration::from_secs(2), None).unwrap();
+        let locked = verify(&plan, Instant::now() + Duration::from_secs(2), None, None).unwrap();
         assert!(OpenOptions::new().write(true).open(&path).is_err());
         drop(locked);
         assert!(OpenOptions::new().write(true).open(&path).is_ok());
@@ -589,6 +642,7 @@ mod tests {
             &plan,
             Instant::now() + Duration::from_millis(250),
             Some(&process),
+            None,
         );
         drop(child.stdin.take());
         assert_eq!(child.wait().unwrap().code(), Some(7));
@@ -597,6 +651,7 @@ mod tests {
             &plan,
             Instant::now() + Duration::from_secs(1),
             Some(&process),
+            None,
         );
         assert!(failed.unwrap_err().contains("exited unsuccessfully"));
     }

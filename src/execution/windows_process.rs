@@ -3,20 +3,20 @@ use std::{
     ffi::OsString,
     io,
     os::windows::{
-        ffi::{OsStrExt, OsStringExt},
+        ffi::OsStrExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::Path,
     ptr,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 use windows_sys::Win32::{
     Foundation::{FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::{
         CREATE_NEW_PROCESS_GROUP, CreateProcessW, DETACHED_PROCESS, GetExitCodeProcess,
         GetProcessTimes, OpenProcess, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, STARTF_USESHOWWINDOW, STARTUPINFOW,
-        TerminateProcess, WaitForSingleObject,
+        PROCESS_SYNCHRONIZE, STARTF_USESHOWWINDOW, STARTUPINFOW, TerminateProcess,
+        WaitForSingleObject,
     },
 };
 
@@ -133,28 +133,6 @@ impl DownloadProcess {
             return Err(io::Error::last_os_error());
         }
         Ok(u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
-    }
-
-    pub(super) fn matches_launch(&self, program: &Path, issued_at: SystemTime) -> Option<u64> {
-        const FILETIME_UNIX_EPOCH: u64 = 116_444_736_000_000_000;
-        let issued = issued_at.duration_since(SystemTime::UNIX_EPOCH).ok()?;
-        let earliest =
-            FILETIME_UNIX_EPOCH.checked_add(u64::try_from(issued.as_nanos() / 100).ok()?)?;
-        let created = self.creation_time().ok()?;
-        // The Windows process timestamp and SystemTime can differ by a clock tick.
-        if created < earliest.saturating_sub(200_000) {
-            return None;
-        }
-        let mut path = vec![0u16; 32_768];
-        let mut length = path.len() as u32;
-        if unsafe {
-            QueryFullProcessImageNameW(self.0.as_raw_handle(), 0, path.as_mut_ptr(), &mut length)
-        } == 0
-        {
-            return None;
-        }
-        let image = std::path::PathBuf::from(OsString::from_wide(&path[..length as usize]));
-        (image.canonicalize().ok()? == program.canonicalize().ok()?).then_some(created)
     }
 
     pub(super) fn exit_code(&self) -> io::Result<Option<u32>> {

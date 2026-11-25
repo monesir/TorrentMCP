@@ -502,6 +502,7 @@ struct Config {
     downloader: String,
     idm: Option<PathBuf>,
     fdm: Option<PathBuf>,
+    profile: Option<PathBuf>,
 }
 
 impl Config {
@@ -544,6 +545,7 @@ impl Config {
                     }
                 })
                 .to_owned(),
+            profile: profile.map(Path::to_path_buf),
             idm: config["idm_path"].as_str().map(PathBuf::from),
             fdm: config
                 .get("fdm_path")

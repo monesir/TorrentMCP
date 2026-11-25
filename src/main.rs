@@ -150,6 +150,16 @@ enum Action {
     #[cfg(windows)]
     #[command(hide = true)]
     WatchWorker { job_id: String },
+    #[cfg(windows)]
+    #[command(hide = true)]
+    Aria2Worker {
+        profile: PathBuf,
+        proof_id: String,
+        target: PathBuf,
+        program: PathBuf,
+        #[arg(last = true)]
+        arguments: Vec<std::ffi::OsString>,
+    },
     Sources,
     Search {
         query: String,
@@ -222,6 +232,12 @@ async fn execute(cli: Cli) -> Result<u8, SearchError> {
         let result = torrent_search::execution::episode_monitor::execute(command)
             .map_err(SearchError::Runtime)?;
         println!("{}", serde_json::to_string_pretty(&result)?);
+        return Ok(0);
+    }
+    #[cfg(windows)]
+    if let Action::Aria2Worker { profile, proof_id, target, program, arguments } = &cli.command {
+        torrent_search::execution::run_aria2_worker(profile, proof_id, target, program, arguments)
+            .map_err(SearchError::Runtime)?;
         return Ok(0);
     }
     if let Action::ExportMarkdown { input, output } = &cli.command {
@@ -389,7 +405,7 @@ async fn execute(cli: Cli) -> Result<u8, SearchError> {
             unreachable!("Handled before loading sources")
         }
         #[cfg(windows)]
-        Action::WatchWorker { .. } | Action::Monitor { .. } => unreachable!("Handled before loading sources"),
+        Action::WatchWorker { .. } | Action::Aria2Worker { .. } | Action::Monitor { .. } => unreachable!("Handled before loading sources"),
         Action::Sources => {
             let descriptors: Vec<_> = sources.iter().map(|source| source.descriptor()).collect();
             if cli.json {
