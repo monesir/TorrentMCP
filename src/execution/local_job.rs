@@ -60,7 +60,7 @@ pub(crate) fn failure(operation: &str, code: &str, message: &str) -> Value {
     json!({"schema_version":1,"operation":operation,"state":"failed","error":{"code":code,"message":message}})
 }
 
-fn next_job_id() -> String {
+pub(super) fn next_job_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -73,7 +73,7 @@ fn next_job_id() -> String {
     format!("{:x}", digest.finalize())[..32].to_owned()
 }
 
-fn write_record(path: &Path, record: &Value) -> std::io::Result<()> {
+pub(super) fn write_record(path: &Path, record: &Value) -> std::io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| std::io::Error::other("missing record directory"))?;

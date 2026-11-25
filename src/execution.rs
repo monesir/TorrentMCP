@@ -1,6 +1,8 @@
 //! Bounded local Python bridge. Research and selection remain native/agent work.
 pub(crate) mod local_job;
 mod status;
+#[cfg(windows)]
+mod storage;
 use crate::{
     SearchError,
     media::{
@@ -198,6 +200,10 @@ impl ExecutionBridge {
             && let Some(result) = Box::pin(status::read(object, cancel.clone())).await
         {
             return result;
+        }
+        #[cfg(windows)]
+        if tool == "storage" {
+            return Box::pin(storage::execute(arguments, cancel)).await;
         }
         if tool == "subtitle_shift" {
             return crate::media::subtitles::execute_shift(arguments, cancel).await;

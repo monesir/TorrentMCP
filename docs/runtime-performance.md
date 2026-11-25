@@ -113,3 +113,18 @@ python scripts/verify-native-local-subtitles.py --before-bundle OLD --after-bund
 ```powershell
 python scripts/verify-native-subtitle-affine.py --before-bundle OLD --after-bundle NEW --output NEW_DIRECTORY --fixtures EXISTING_EPISODE_FIXTURES
 ```
+
+## دفعة تخطيط مساحة التخزين والحجوزات
+
+تعمل أداة `storage` على Windows مباشرة في Rust مع سجل الحجوزات نفسه الذي
+تستخدمه أدوات Python. تحقق الاختبار من أخذ القفل عبر اللغة الأخرى، وقراءة
+وتحرير حجوزات كلتا النسختين، ومنع حجزين متزامنين من تجاوز المساحة الفعلية
+على وحدة تخزين واحدة. نجح التخطيط والحجز والتحرير مع تعيين مسار Python
+مفقود، واجتازت النسخة 199 اختبار Rust وفحص الدمج الفعلي بـFFmpeg.
+
+وسيط التخطيط من سبع جولات متناوبة على `ssh pc` هبط من **235.275 ms** إلى
+**4.800 ms**. تبقى الحجوزات صالحة إلى أن تُحرّر صراحة.
+
+```powershell
+python scripts/verify-native-storage.py --before-bundle OLD --after-bundle NEW --output NEW_DIRECTORY
+```
