@@ -187,7 +187,7 @@ class ExecutionTests(unittest.TestCase):
         with patch('subtitle_timing.synchronize', return_value={"success": True, "state": "completed"}) as synchronize:
             result = execution.execute(self.request("subtitle_sync", video_path=str(video), subtitle_path=str(subtitle)))
         self.assertEqual(result["state"], "completed")
-        synchronize.assert_called_once_with(str(video), str(subtitle), None)
+        synchronize.assert_called_once_with(str(video), str(subtitle), None, prior_sync_seconds=0)
         self.manager.send_to_downloader.assert_not_called()
         self.subtitles.search_all_subtitles.assert_not_called()
 

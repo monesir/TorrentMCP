@@ -1,4 +1,4 @@
-//! Bounded local Python bridge. Research and selection remain native/agent work.
+//! Execute only the operations explicitly selected by the agent.
 pub(crate) mod local_job;
 mod status;
 mod torrentio_registry;
@@ -29,11 +29,10 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    process::Stdio,
-    time::{Duration, Instant},
-};
+use std::{path::{Path, PathBuf}, time::Instant};
+#[cfg(any(test, not(windows)))]
+use std::{process::Stdio, time::Duration};
+#[cfg(any(test, not(windows)))]
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -70,24 +69,13 @@ fn failure(code: &str, message: &str) -> Value {
 }
 
 impl ExecutionBridge {
-    #[cfg(test)]
-    async fn run(
+    #[cfg(any(test, not(windows)))]
+    async fn run_legacy_executor(
         &self,
         script: &str,
         request: Value,
         cancel: CancellationToken,
         seconds: u64,
-    ) -> Value {
-        self.run_with_prior_sync_time(script, request, cancel, seconds, Duration::ZERO).await
-    }
-
-    async fn run_with_prior_sync_time(
-        &self,
-        script: &str,
-        request: Value,
-        cancel: CancellationToken,
-        seconds: u64,
-        prior_sync_time: Duration,
     ) -> Value {
         let path = self.skill_directory.join(script);
         if !path.is_file() {
@@ -104,7 +92,7 @@ impl ExecutionBridge {
             .arg("import runpy,sys; from pathlib import Path; p=sys.argv[1]; sys.argv=[p]; sys.path.insert(0,str(Path(p).resolve().parent)); runpy.run_path(p,run_name='__main__')")
             .arg(&path)
             .env("PYTHONIOENCODING", "utf-8")
-            .env("TORRENTX_BRIDGE_PRIOR_SYNC_MS", prior_sync_time.as_millis().to_string())
+            .env("TORRENTX_BRIDGE_PRIOR_SYNC_MS", "0")
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -217,10 +205,8 @@ impl ExecutionBridge {
         }
         // Keep this optional I/O future off the shared dispatch frame, which
         // also sits inside deep CLI inspection futures on Windows's main stack.
-        if tool == "execution_status"
-            && let Some(result) = Box::pin(status::read(object, cancel.clone())).await
-        {
-            return result;
+        if tool == "execution_status" {
+            return Box::pin(status::read(object, stream_profile, cancel)).await;
         }
         #[cfg(windows)]
         if tool == "storage" {
@@ -296,20 +282,17 @@ impl ExecutionBridge {
                 arguments, &self.skill_directory, &self.python, profile, cancel, started.elapsed(),
             )).await;
         }
-        object.insert("schema_version".into(), json!(1));
-        object.insert(
-            "operation".into(),
-            json!(if tool == "execution_status" {
-                "status"
-            } else {
-                tool
-            }),
-        );
-        let seconds = match tool {
-            "media_mux" => arguments["timeout_seconds"].as_u64().unwrap_or(300).min(1800) + 20,
-            _ => 120,
-        };
-        self.run_with_prior_sync_time("ai_assistant.py", arguments, cancel, seconds, Duration::ZERO).await
+        #[cfg(not(windows))]
+        if matches!(tool, "download" | "play" | "storage" | "media_mux" | "download_watch") {
+            object.insert("schema_version".into(), json!(1));
+            object.insert("operation".into(), json!(tool));
+            let seconds = match tool {
+                "media_mux" => arguments["timeout_seconds"].as_u64().unwrap_or(300).min(1800) + 20,
+                _ => 120,
+            };
+            return self.run_legacy_executor("ai_assistant.py", arguments, cancel, seconds).await;
+        }
+        failure("invalid_request", "Choose one supported operation")
     }
 
     async fn finish_torrentio_discovery(
@@ -687,16 +670,39 @@ mod tests {
         );
         std::fs::write(directory.path().join("sibling.py"), "value = 42\n").unwrap();
         let result = bridge
-            .call(
-                "execution_status",
-                json!({"job_id":"a".repeat(32)}),
-                Path::new("missing"),
+            .run_legacy_executor(
+                "ai_assistant.py",
+                json!({"schema_version":1,"operation":"status","job_id":"a".repeat(32)}),
                 CancellationToken::new(),
+                10,
             )
             .await;
         assert_eq!(
             result,
             json!({"state":"completed","operation":"status","value":42})
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_status_is_reported_with_no_interpreter() {
+        let directory = tempfile::tempdir().unwrap();
+        let bridge = ExecutionBridge {
+            python: directory.path().join("absent-python.exe"),
+            skill_directory: directory.path().into(),
+        };
+        let result = bridge
+            .call_with_stream_profile(
+                "execution_status",
+                json!({"job_id":"a".repeat(32)}),
+                Path::new("unused"),
+                CancellationToken::new(),
+                Some(directory.path()),
+            )
+            .await;
+        assert_eq!(
+            result,
+            json!({"schema_version":1,"operation":"status","state":"failed",
+                   "error":{"code":"ValueError","message":"Unknown job_id"}})
         );
     }
 
@@ -823,12 +829,7 @@ mod tests {
         let (_directory, bridge) =
             fixture("ai_assistant.py", "print('secret=private invalid JSON')\n");
         let result = bridge
-            .call(
-                "execution_status",
-                json!({"job_id":"a".repeat(32)}),
-                Path::new("missing"),
-                CancellationToken::new(),
-            )
+            .run_legacy_executor("ai_assistant.py", json!({}), CancellationToken::new(), 10)
             .await;
         assert_eq!(result["error"]["code"], "executor_protocol_failed");
         assert!(!result.to_string().contains("secret=private"));
@@ -846,7 +847,7 @@ mod tests {
             let task_bridge = bridge.clone();
             let task =
                 tokio::spawn(
-                    async move { task_bridge.run("torrentio.py", json!({}), token, 1).await },
+                    async move { task_bridge.run_legacy_executor("torrentio.py", json!({}), token, 1).await },
                 );
             if cancelled {
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -895,7 +896,7 @@ mod tests {
             let child_bridge = bridge.clone();
             let task = tokio::spawn(async move {
                 child_bridge
-                    .run(
+                    .run_legacy_executor(
                         "ai_assistant.py",
                         json!({"operation":"subtitle_sync"}),
                         cancel,

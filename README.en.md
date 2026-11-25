@@ -123,7 +123,7 @@ play, subtitle_search, subtitle_download, subtitle_sync or status. It does not
 interpret prose or search/select media. See [the execution contract](skills/torrentx/execution.md).
 A downloader acknowledgement is not confirmed completion. Existing MCP/CLI search
 and inspection remain available. MCP also exposes each execution operation independently
-(`execution_status` maps to CLI `status`), using the bundled Python backend dependencies.
+(`execution_status` maps to CLI `status`). The Windows MCP execution tools run in Rust. The standalone Python executor stays available for compatible clients and optional bots.
 
 The existing Torrentio integration has been extracted from the former assistant
 into agent-selected `torrentio_streams` discovery and bounded HTTPS `inspect_stream`.
