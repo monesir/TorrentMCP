@@ -127,6 +127,7 @@ struct Shared {
     calls: Mutex<HashMap<String, CancellationToken>>,
     shutdown: CancellationToken,
     searches: crate::progressive_search::Searches,
+    pages: crate::paged_search::Pages,
     replies: mpsc::UnboundedSender<Value>,
 }
 
@@ -156,6 +157,7 @@ where
         calls: Mutex::new(HashMap::new()),
         shutdown: CancellationToken::new(),
         searches: Default::default(),
+        pages: Default::default(),
         replies,
     });
     let reaper = {
@@ -358,6 +360,9 @@ impl Shared {
         if tool == "subtitle_validate" {
             return native_result(crate::subtitle_diagnostics::call(arguments, cancel).await);
         }
+        if tool == "search_page" {
+            return native_result(self.pages.call(arguments, &self.sources, cancel).await);
+        }
         if tool == "request_state" {
             return native_result(crate::request_state::call(arguments, cancel).await);
         }
@@ -495,7 +500,7 @@ fn native_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
 }
 
-const TOOL_NAMES: [&str; 23] = [
+const TOOL_NAMES: [&str; 24] = [
     "find",
     "search",
     "torrent_files",
@@ -506,6 +511,7 @@ const TOOL_NAMES: [&str; 23] = [
     "subtitle_tracks",
     "subtitle_extract",
     "prepare_subtitles",
+    "search_page",
     "search_start",
     "search_status",
     "search_cancel",
@@ -766,6 +772,7 @@ fn tools() -> Value {
     result.as_array_mut().unwrap()
         .push(json!({"name":"prepare_subtitles","description":"Optional shortcut after YOU choose the release, embedded full-dialogue stream and 1..8 external subtitle records. Downloads selected candidates, optionally repairs diagnosed encoding only with repair_encoding=true, then compares all ready files against one bounded cached native reference. Keeps candidate IDs and per-stage failures/ZIP selections. Never searches, selects a winner, shifts timing, downloads the video or plays it. Existing independent tools remain available.","inputSchema":crate::subtitle_preparation::schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true},"outputSchema":{"type":"object","properties":{"state":{"type":"string"}},"required":["state"],"additionalProperties":true}}));
     result.as_array_mut().unwrap().insert(8, json!({"name":"subtitle_extract","description":"Extract ONE explicitly selected embedded ASS/SSA/SubRip track from a Matroska file into a NEW local file. Supply source directly, global stream_index from subtitle_tracks, matching output extension, and optional time/read budgets. Reads all indexed subtitle blocks and reports index coverage separately: complete_track_verified remains false because Cues and packet-count tags cannot prove completeness. Missing/inconsistent indexes or unsupported codecs fail explicitly with no partial output. Preserves ASS styling/text and container timestamps; no full-video scan, OCR, translation, font extraction or synchronization.","inputSchema":crate::media::subtitles::extract_schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true}}));
+    result.as_array_mut().unwrap().push(crate::paged_search::schema(analysis.clone()));
     result.as_array_mut().unwrap().extend([
         json!({"name":"search_start","description":"Start an agent-controlled progressive search. Returns job_id immediately. search_status returns completed-source results. TorBox cache is resolved once at the end; cache.mode only withholds rows until checked. Same strict filters as search. No automatic release choice, inspection or download. At most 4 active jobs; finished jobs expire after 300s.","inputSchema":{"type":"object","properties":{"search":search,"analysis":analysis,"limits":search_limits,"cache":crate::torbox_cache::search_schema(),"max_results":{"type":"integer","minimum":1,"maximum":200,"default":20}},"required":["search","analysis"],"additionalProperties":false}}),
         json!({"name":"search_status","description":"Read a progressive search snapshot. pending_sources and partial disclose incomplete coverage. Results/ranks can change as more sources finish. Agent chooses whether to wait or cancel. Unknown/expired IDs never repeat a search.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}),

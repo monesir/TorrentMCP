@@ -163,6 +163,15 @@ Pass a search result's `reference` back exactly as it came. A magnet the user pa
 
 ### Reading the reply
 
+For broad searches on native Nyaa, Sukebei or LimeTorrents, use `search_page`
+with exactly one `search.sources` ID and the same `analysis` and `cache`
+you would use for `search`. Continue with `{"cursor": next_cursor}` when
+`has_more` is true. A page with zero filtered matches can still have a next
+page. Compare candidates across batches yourself. Each page is ranked
+independently. `retry_cursor` replays the last successful page without another
+site request. Keep the MCP process alive. Cursors expire after ten minutes
+and may be evicted after eight searches. Unsupported sources fail explicitly.
+
 Every reply has a `status`:
 
 | `status` | Meaning |

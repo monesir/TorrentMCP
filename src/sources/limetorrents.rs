@@ -157,6 +157,26 @@ impl LimeTorrentsSource {
 
 #[async_trait]
 impl SearchSource for LimeTorrentsSource {
+    fn supports_pages(&self) -> bool {
+        true
+    }
+    async fn search_page(
+        &self,
+        request: &SearchRequest,
+        page: u32,
+    ) -> Result<crate::sources::SearchPage, SearchError> {
+        let scope = SearchScope::for_source(self.search_warp.clone(), &self.descriptor.site_url);
+        let html = scope
+            .run(self.fetch(&self.search_url(request, page as usize)?))
+            .await?;
+        let results = parse_page(&html, &self.descriptor, now_unix())?;
+        let has_more = results.len() >= 20;
+        Ok(crate::sources::SearchPage {
+            results,
+            has_more,
+            search_route: scope.used_warp().then(|| "warp".into()),
+        })
+    }
     fn descriptor(&self) -> &SourceDescriptor {
         &self.descriptor
     }

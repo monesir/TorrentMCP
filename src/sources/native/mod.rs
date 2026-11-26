@@ -458,6 +458,22 @@ impl NativeSource {
 
 #[async_trait]
 impl SearchSource for NativeSource {
+    fn supports_pages(&self) -> bool {
+        matches!(self.descriptor.id.as_str(), "nyaasi" | "sukebeisi")
+    }
+    async fn search_page(
+        &self,
+        request: &SearchRequest,
+        page: u32,
+    ) -> Result<crate::sources::SearchPage, SearchError> {
+        if !self.supports_pages() {
+            return Err(runtime("This native source does not support continued pages"));
+        }
+        let scope = SearchScope::for_source(self.search_warp.clone(), &self.descriptor.site_url);
+        let mut result = scope.run(self.nyaa_page(request, page)).await?;
+        result.search_route = scope.used_warp().then(|| "warp".into());
+        Ok(result)
+    }
     fn descriptor(&self) -> &SourceDescriptor {
         &self.descriptor
     }
