@@ -3,6 +3,7 @@ use crate::{
     SearchEngine, SearchRequest, SearchSource, SourceOutcome,
     agent::{AgentLimits, AgentRequest},
     analysis::{AnalysisRequest, analyze_report},
+    torbox_cache::{CacheMode, SearchCache, enrich_search},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,6 +33,7 @@ struct Start {
     limits: AgentLimits,
     #[serde(default = "default_max_results")]
     max_results: usize,
+    cache: Option<SearchCache>,
 }
 fn default_max_results() -> usize {
     20
@@ -49,11 +51,13 @@ struct State {
     revision: u64,
     finished: Option<Instant>,
     error: Option<String>,
+    final_result: Option<Value>,
 }
 struct Job {
     search: SearchRequest,
     analysis: AnalysisRequest,
     max_results: usize,
+    cache: Option<SearchCache>,
     sources: Vec<String>,
     started: Instant,
     cancel: CancellationToken,
@@ -145,6 +149,7 @@ impl Searches {
             search: input.search,
             analysis: input.analysis,
             max_results: input.max_results,
+            cache: input.cache,
             sources: selected,
             started: Instant::now(),
             cancel: shutdown.child_token(),
@@ -154,11 +159,13 @@ impl Searches {
                 revision: 0,
                 finished: None,
                 error: None,
+                final_result: None,
             }),
             task: Mutex::new(None),
         });
         jobs.insert(id.clone(), job.clone());
         let running = job.clone();
+        let cache = input.cache;
         let task = tokio::spawn(async move {
             engine
                 .for_each_outcome(
@@ -184,7 +191,27 @@ impl Searches {
                     },
                 )
                 .await;
+            let (outcomes, limited) = {
+                let state = running.state.lock().unwrap();
+                (state.outcomes.clone(), state.error.is_some())
+            };
+            let final_result =
+                match analyzed_search(&running, outcomes, limited || running.cancel.is_cancelled())
+                {
+                    Ok(mut report) => {
+                        enrich_search(&mut report, cache, running.cancel.clone()).await;
+                        if running.cancel.is_cancelled() {
+                            report["partial"] = json!(true);
+                        }
+                        Ok(crate::mcp::compact_search(&report, running.max_results))
+                    }
+                    Err(error) => Err(error.to_string()),
+                };
             let mut state = running.state.lock().unwrap();
+            match final_result {
+                Ok(report) => state.final_result = Some(report),
+                Err(error) => state.error = Some(error),
+            }
             state.finished = Some(Instant::now());
             state.revision += 1;
         });
@@ -245,15 +272,25 @@ impl Searches {
         let incomplete = !done || state.error.is_some() || job.cancel.is_cancelled();
         let revision = state.revision;
         let error = state.error.clone();
-        let outcomes = state.outcomes.clone();
+        let final_result = state.final_result.clone();
+        let outcomes = if final_result.is_none() {
+            state.outcomes.clone()
+        } else {
+            vec![]
+        };
         drop(state);
-        let mut report = crate::engine::report_from_outcomes(job.search.clone(), outcomes);
-        report.partial |= incomplete;
-        let result = match analyze_report(report, job.analysis.clone())
-            .and_then(|report| serde_json::to_value(report).map_err(Into::into))
-        {
-            Ok(v) => crate::mcp::compact_search(&v, job.max_results),
-            Err(e) => return failure(e),
+        let result = match final_result {
+            Some(report) => report,
+            None => match analyzed_search(job, outcomes, incomplete) {
+                Ok(mut report) => {
+                    if job.cache.is_some_and(|cache| cache.mode == CacheMode::Only) {
+                        report["results"] = json!([]);
+                        report["cache"] = json!({"service":"torbox","mode":"only","state":if done {"unavailable"} else {"pending"}});
+                    }
+                    crate::mcp::compact_search(&report, job.max_results)
+                }
+                Err(error) => return failure(error),
+            },
         };
         json!({"schema_version":1,"job_id":id,"state":status,"done":done,"revision":revision,
             "elapsed_ms":elapsed,"selected_sources":job.sources,"pending_sources":pending,"error":error,"result":result,
@@ -282,6 +319,17 @@ impl Searches {
             }
         }
     }
+}
+
+fn analyzed_search(
+    job: &Job,
+    outcomes: Vec<SourceOutcome>,
+    incomplete: bool,
+) -> Result<Value, crate::SearchError> {
+    let mut report = crate::engine::report_from_outcomes(job.search.clone(), outcomes);
+    report.partial |= incomplete;
+    analyze_report(report, job.analysis.clone())
+        .and_then(|report| serde_json::to_value(report).map_err(Into::into))
 }
 
 #[cfg(test)]

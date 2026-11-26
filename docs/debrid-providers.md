@@ -104,6 +104,13 @@ identify each candidate by its search index and give the reported byte size
 when available. A failed request gives `unknown`; a reference without a
 known v1 hash gives `not_checkable`.
 
+`search` and `search_start` prefer cached candidates within the same eligibility
+group when TorBox is configured. Set `cache:{"service":"torbox","mode":"only"}`
+to return confirmed hits only, or use mode `off` to skip cache checks. Strict
+release filters run first. The first 80 matching candidates are considered for
+the cache check before the result display limit. Progressive search completes
+the check once; in `only` mode its interim results stay empty until checked.
+
 `provider_library` is for existing transfers in the user's account.
 `torbox_cache` opens no transfer, resolves no download link and leaves the
 release and any later execution to the agent.

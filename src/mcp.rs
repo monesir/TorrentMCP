@@ -396,6 +396,14 @@ impl Shared {
         let Value::Object(mut arguments) = arguments else {
             return tool_error("Tool arguments must be a JSON object");
         };
+        let cache = if tool == "search" {
+            match arguments.remove("cache").map(serde_json::from_value).transpose() {
+                Ok(cache) => cache,
+                Err(_) => return tool_error("cache must select service torbox and mode prefer, only or off"),
+            }
+        } else {
+            None
+        };
         let view = match arguments.remove("view") {
             None => View::Compact,
             Some(Value::String(v)) if v == "compact" => View::Compact,
@@ -437,7 +445,7 @@ impl Shared {
                 execute_with_pool(
                     request,
                     sources,
-                    cancel,
+                    cancel.clone(),
                     &self.ffprobe,
                     &self.runtime,
                     Some(&self.pool),
@@ -451,6 +459,11 @@ impl Shared {
         );
         let mut value = serde_json::to_value(&response)
             .unwrap_or_else(|error| json!({"status": "error", "error": error.to_string()}));
+        if tool == "search" && !failed
+            && let Some(report) = value.get_mut("result")
+        {
+            crate::torbox_cache::enrich_search(report, cache, cancel).await;
+        }
         if view == View::Compact {
             compact_response(tool, &mut value, max_results, max_files);
         }
@@ -653,13 +666,14 @@ fn tools() -> Value {
         {
             "name": "search",
             "title": "Search torrents",
-            "description": "Search torrent sites and judge each result's name against your target, constraints and preferences. Everything here is claimed by release names; nothing is inspected. Results are ranked: eligibility, preferences, availability, quality. Use analysis.filters for strict results only, e.g. {\"formats\":[\"remux\"],\"release_sources\":[\"bluray\"],\"size\":{\"gt\":\"20 GB\"}}. Filters run before compact result limits; unknowns do not pass. analysis.constraints alone retains nonmatching/uncertain results for review.",
+            "description": "Search torrent sites using the agent's target, constraints and preferences. Title claims are separate from provider cache evidence. Within each eligibility group, configured TorBox cache hits rank first by default. Use cache.mode only for verified cache hits, or off to skip. Set analysis.filters for strict release constraints, applied before the cache check and result limit.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "search": search,
                     "analysis": analysis,
                     "limits": search_limits,
+                    "cache": crate::torbox_cache::search_schema(),
                     "view": view,
                     "max_results": max_results
                 },
@@ -753,7 +767,7 @@ fn tools() -> Value {
         .push(json!({"name":"prepare_subtitles","description":"Optional shortcut after YOU choose the release, embedded full-dialogue stream and 1..8 external subtitle records. Downloads selected candidates, optionally repairs diagnosed encoding only with repair_encoding=true, then compares all ready files against one bounded cached native reference. Keeps candidate IDs and per-stage failures/ZIP selections. Never searches, selects a winner, shifts timing, downloads the video or plays it. Existing independent tools remain available.","inputSchema":crate::subtitle_preparation::schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true},"outputSchema":{"type":"object","properties":{"state":{"type":"string"}},"required":["state"],"additionalProperties":true}}));
     result.as_array_mut().unwrap().insert(8, json!({"name":"subtitle_extract","description":"Extract ONE explicitly selected embedded ASS/SSA/SubRip track from a Matroska file into a NEW local file. Supply source directly, global stream_index from subtitle_tracks, matching output extension, and optional time/read budgets. Reads all indexed subtitle blocks and reports index coverage separately: complete_track_verified remains false because Cues and packet-count tags cannot prove completeness. Missing/inconsistent indexes or unsupported codecs fail explicitly with no partial output. Preserves ASS styling/text and container timestamps; no full-video scan, OCR, translation, font extraction or synchronization.","inputSchema":crate::media::subtitles::extract_schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true}}));
     result.as_array_mut().unwrap().extend([
-        json!({"name":"search_start","description":"Start an agent-controlled progressive search. Returns job_id immediately; search_status returns completed-source results before slow sources finish. Same name-claim analysis and strict filters as search, before max_results. No automatic release choice, inspection or download. Jobs live in this MCP process; finished jobs expire after 300s. At most 4 active. Client disconnect cancels all jobs.","inputSchema":{"type":"object","properties":{"search":search,"analysis":analysis,"limits":search_limits,"max_results":{"type":"integer","minimum":1,"maximum":200,"default":20}},"required":["search","analysis"],"additionalProperties":false}}),
+        json!({"name":"search_start","description":"Start an agent-controlled progressive search. Returns job_id immediately. search_status returns completed-source results. TorBox cache is resolved once at the end; cache.mode only withholds rows until checked. Same strict filters as search. No automatic release choice, inspection or download. At most 4 active jobs; finished jobs expire after 300s.","inputSchema":{"type":"object","properties":{"search":search,"analysis":analysis,"limits":search_limits,"cache":crate::torbox_cache::search_schema(),"max_results":{"type":"integer","minimum":1,"maximum":200,"default":20}},"required":["search","analysis"],"additionalProperties":false}}),
         json!({"name":"search_status","description":"Read a progressive search snapshot. pending_sources and partial disclose incomplete coverage. Results/ranks can change as more sources finish. Agent chooses whether to wait or cancel. Unknown/expired IDs never repeat a search.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}),
         json!({"name":"search_cancel","description":"Cancel only this search job, retaining completed-source results. Cancelling is explicit; it does not select a release or cancel any download.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"],"additionalProperties":false}}),
     ]);
@@ -905,7 +919,7 @@ pub(crate) fn compact_search(report: &Value, max_results: usize) -> Value {
                 .max();
             let sources: Vec<&Value> = observations.iter().map(|o| &o["source_id"]).collect();
             let ranking = &result["ranking"];
-            json!({
+            let mut row = json!({
                 "index": index,
                 "title": result["title"],
                 "reference": result["reference"],
@@ -918,7 +932,11 @@ pub(crate) fn compact_search(report: &Value, max_results: usize) -> Value {
                 "preference_score": ranking["preference_score"],
                 "quality_score": ranking["quality_score"],
                 "availability": ranking["availability"],
-            })
+            });
+            if let Some(cache) = result.get("cache") {
+                row["cache"] = cache.clone();
+            }
+            row
         })
         .collect();
     // Failed sources grouped by kind: several dns_failed or connection_reset
@@ -947,6 +965,9 @@ pub(crate) fn compact_search(report: &Value, max_results: usize) -> Value {
     if let Some(summary) = report.get("filter_summary") {
         compact["filter_summary"] = summary.clone();
         compact["filter_summary"]["returned"] = compact["results_shown"].clone();
+    }
+    if let Some(cache) = report.get("cache") {
+        compact["cache"] = cache.clone();
     }
     compact
 }

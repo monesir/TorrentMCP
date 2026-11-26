@@ -46,7 +46,7 @@ When the anime or TV identity is ambiguous, use `media_identity` with action sea
 
 Use `monitor_list` for saved episode follow-ups and `monitor_check` for the current next episodes and watcher issues. Supply an exact chosen TVmaze ID plus tracked title and season if you need catalog air times. A listed air time is separate from release availability. You choose the sources and the release before any independent download action.
 
-For a title requested from TorBox cache, search relevant public sources first. Batch the matching search result indices and references with `torbox_cache`. It checks TorBox directly, without Torrentio, and adds nothing. Use `cache_status:cached` and the returned size to compare the results against the user's constraints. Treat `unknown` and `not_checkable` as unverified.
+When TorBox is configured, `search` and `search_start` prefer cached releases within the same eligibility group. For TorBox-cached releases only, set `cache:{"service":"torbox","mode":"only"}`; `off` skips cache lookup. Apply release constraints with `analysis.filters`. Use `torbox_cache` to check existing search references as a batch. Both paths query TorBox directly. Treat `unknown`, `not_checked` and `not_checkable` as unverified.
 
 Use `provider_library` for requests about the user's existing TorBox transfers. Filter by name, exact info hash or readiness, then follow `next_offset` if useful. Pass the chosen transfer ID to `provider_files`. Account readiness and shared cache are separate evidence.
 

@@ -13,6 +13,37 @@ use tokio_util::sync::CancellationToken;
 const ENDPOINT: &str = "https://api.torbox.app/v1/api/torrents/checkcached";
 const MAX_CANDIDATES: usize = 80;
 type Error = &'static str;
+type Sizes = HashMap<String, Option<u64>>;
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CacheMode {
+    Prefer,
+    Only,
+    Off,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CacheService {
+    Torbox,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SearchCache {
+    #[serde(rename = "service")]
+    _service: CacheService,
+    pub(crate) mode: CacheMode,
+}
+
+pub(crate) fn search_schema() -> Value {
+    json!({"type":"object","properties":{
+        "service":{"type":"string","enum":["torbox"]},
+        "mode":{"type":"string","enum":["prefer","only","off"],
+            "description":"Prefer puts TorBox cache hits first, only returns hits, off skips lookup. Omitted cache uses prefer when TorBox is configured."}
+    },"required":["service","mode"],"additionalProperties":false})
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -168,6 +199,107 @@ fn report(
     })
 }
 
+pub(crate) async fn enrich_search(
+    report: &mut Value,
+    option: Option<SearchCache>,
+    cancel: CancellationToken,
+) {
+    let mode = option.map_or(CacheMode::Prefer, |value| value.mode);
+    if mode == CacheMode::Off || cancel.is_cancelled() && option.is_none() {
+        return;
+    }
+    let Some(results) = report["results"].as_array_mut() else {
+        return;
+    };
+    let auth = if cancel.is_cancelled() {
+        Err("cancelled")
+    } else {
+        authorization().await
+    };
+    if option.is_none() && matches!(auth, Err("torbox_not_configured")) {
+        return;
+    }
+    let hashes: Vec<_> = results
+        .iter()
+        .take(MAX_CANDIDATES)
+        .map(|row| {
+            serde_json::from_value::<Reference>(row["reference"].clone())
+                .ok()
+                .and_then(|reference| {
+                    Candidate {
+                        index: 0,
+                        reference: Some(reference),
+                        info_hash_v1: None,
+                    }
+                    .hash()
+                    .ok()
+                    .flatten()
+                })
+        })
+        .collect();
+    let unique: HashSet<_> = hashes.iter().filter_map(Option::as_deref).collect();
+    let check = async {
+        if unique.is_empty() {
+            return Ok(HashMap::new());
+        }
+        get_sizes(http_client()?, ENDPOINT, auth?, &unique).await
+    };
+    let sizes = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err("cancelled"),
+        value = check => value,
+    };
+    annotate_search(report, mode, &hashes, sizes);
+}
+
+fn annotate_search(
+    report: &mut Value,
+    mode: CacheMode,
+    hashes: &[Option<String>],
+    sizes: Result<Sizes, Error>,
+) {
+    let results = report["results"].as_array_mut().unwrap();
+    let total = results.len();
+    let mut hits = 0;
+    let mut unavailable = 0;
+    for (index, row) in results.iter_mut().enumerate() {
+        let (status, bytes) = match (hashes.get(index), &sizes) {
+            (None, _) => ("not_checked", None),
+            (Some(None), _) => ("not_checkable", None),
+            (Some(Some(_)), Err(_)) => ("unknown", None),
+            (Some(Some(hash)), Ok(cached)) => match cached.get(hash) {
+                Some(size) => ("cached", *size),
+                None => ("not_cached", None),
+            },
+        };
+        hits += usize::from(status == "cached");
+        unavailable += usize::from(!matches!(status, "cached" | "not_cached"));
+        row["cache"] = json!({"service":"torbox","status":status,"size_bytes":bytes});
+    }
+    if mode == CacheMode::Only {
+        results.retain(|row| row["cache"]["status"] == "cached");
+    } else {
+        results.sort_by_key(|row| {
+            let eligibility = match row["eligibility"].as_str() {
+                Some("eligible") => 0,
+                Some("excluded") => 2,
+                _ => 1,
+            };
+            (eligibility, row["cache"]["status"] != "cached")
+        });
+    }
+    let partial = unavailable > 0;
+    let error = sizes.err();
+    if mode == CacheMode::Only && partial {
+        report["partial"] = json!(true);
+    }
+    report["cache"] = json!({
+        "service":"torbox","mode":if mode == CacheMode::Only {"only"} else {"prefer"},
+        "state":if error.is_some() {"failed"} else if partial {"partial"} else {"completed"},
+        "candidates_before_cache":total,"checked":total-unavailable,"cached":hits,"unverified":unavailable,"error":error,
+    });
+}
+
 pub(crate) async fn call(args: Value, cancel: CancellationToken) -> Value {
     let invalid = |error| {
         json!({"schema_version":1,"state":"failed","service":"torbox","error":error,
@@ -318,4 +450,40 @@ mod tests {
         );
         assert_eq!(validate(&bad).unwrap_err(), "invalid_torrent_reference");
     }
+}
+#[test]
+fn search_prefers_cache_within_eligibility_and_only_hides_unverified_rows() {
+    let original = json!({"partial":false,"results":[
+        {"title":"Eligible uncached","eligibility":"eligible"},
+        {"title":"Eligible cached","eligibility":"eligible"},
+        {"title":"Excluded cached","eligibility":"excluded"},
+        {"title":"No hash","eligibility":"uncertain"},
+        {"title":"Outside batch","eligibility":"uncertain"},
+    ]});
+    let inputs = [Some("a".into()), Some("b".into()), Some("c".into()), None];
+    let hits = HashMap::from([("b".into(), Some(42)), ("c".into(), None)]);
+    let mut preferred = original.clone();
+    annotate_search(&mut preferred, CacheMode::Prefer, &inputs, Ok(hits.clone()));
+    let rows = preferred["results"].as_array().unwrap();
+    assert_eq!(rows[0]["title"], "Eligible cached");
+    assert_eq!(rows[0]["cache"]["size_bytes"], 42);
+    assert_eq!(rows[1]["title"], "Eligible uncached");
+    assert_eq!(rows[2]["cache"]["status"], "not_checkable");
+    assert_eq!(rows[3]["cache"]["status"], "not_checked");
+    assert_eq!(rows[4]["title"], "Excluded cached");
+    let mut only = original.clone();
+    annotate_search(&mut only, CacheMode::Only, &inputs, Ok(hits));
+    assert_eq!(only["results"].as_array().unwrap().len(), 2);
+    assert_eq!(only["cache"]["checked"], 3);
+    assert_eq!(only["partial"], true);
+    let mut failed = original;
+    annotate_search(
+        &mut failed,
+        CacheMode::Only,
+        &inputs,
+        Err("provider_rate_limited"),
+    );
+    assert_eq!(failed["results"], json!([]));
+    assert_eq!(failed["cache"]["state"], "failed");
+    assert_eq!(failed["cache"]["unverified"], 5);
 }
