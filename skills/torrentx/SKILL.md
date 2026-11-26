@@ -62,9 +62,13 @@ On the command line every request carries `schema_version: 1` and `operation` (`
 ### Evidence and routing in the final answer
 
 Use one chat table for release candidates. Arabic columns:
-الخيار | النسخة | المواصفات | الحجم | رأيي.
-Put the release group/short name under النسخة. Write `سيدرز: N` for a reported
-seeder count. Show one size in decimal GB only (bytes / 1,000,000,000),
+الخيار | اسم الملف | المواصفات | الحجم | رأيي.
+Use the exact filename when known. Otherwise use the full search title and say
+once that those are release names. Keep specs in labeled groups, in this order:
+**الصورة** (resolution, source, HDR, codec) · **الصوت** (language, format, channels)
+· **الترجمة** (languages). Omit unknown groups. Write `سيدرز: N` separately when
+reported. Omit counts below 10 for confirmed cached candidates only.
+Show one size in decimal GB only (bytes / 1,000,000,000),
 e.g. `58.99 GB`. Convert binary units correctly before displaying them.
 After hard requirements, put confirmed cached releases first, then rank each
 group by the user's priority (quality by default, smallest first if requested).
