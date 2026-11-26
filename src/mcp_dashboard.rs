@@ -5,29 +5,25 @@ use std::{fs::File, io::Read, path::PathBuf};
 pub(crate) const NAME: &str = "torrentx_dashboard";
 pub(crate) const URI: &str = "ui://torrentx/dashboard.html";
 pub(crate) const MIME: &str = "text/html;profile=mcp-app";
-const VIEWS: &[&str] = &[
-    "search",
-    "releases",
-    "files",
-    "subtitles",
-    "download",
-    "season",
-];
 const MAX_REPORT_BYTES: usize = 192 * 1024;
 const MAX_FONT_BYTES: usize = 256 * 1024;
 
 pub(crate) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Show a TorrentX card in the chat. Open it early for a substantial search or an active download using its existing job ID. For comparisons, file lists, subtitle evidence or season coverage, supply the corresponding compact tool report. The card reads status and displays evidence; the agent selects releases and files.",
+        "description": "Show status for a requested download inside the chat. Call after download or download_watch with its existing job ID, its tool report, or both. The card reads status and never starts a download. Present search and comparison results as chat tables.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "view": {"type": "string", "enum": VIEWS},
+                "view": {"type": "string", "const": "download"},
                 "title": {"type": "string", "maxLength": 160},
-                "job_id": {"type": "string", "maxLength": 128, "description": "Existing search_start or execution job ID. Only valid with search or download."},
-                "report": {"type": "object", "description": "Compact structuredContent from the corresponding TorrentX tool. Use a smaller report if needed."}
+                "job_id": {"type": "string", "pattern": "^[a-f0-9]{32}$", "description": "The job_id returned by download or download_watch."},
+                "report": {"type": "object", "description": "The structuredContent returned by download or download_watch.", "properties": {
+                    "operation": {"type":"string","enum":["download","download_watch"]},
+                    "state": {"type":"string","minLength":1}
+                },"required":["operation","state"]}
             },
+            "anyOf": [{"required":["job_id"]},{"required":["report"]}],
             "additionalProperties": false
         },
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false},
@@ -94,29 +90,41 @@ pub(crate) fn call(arguments: Value) -> Result<Value, &'static str> {
     };
     let view = string("view", 16)?;
     let title = string("title", 160)?;
-    let job_id = string("job_id", 128)?;
+    let job_id = string("job_id", 32)?;
     let report = args.get("report");
-    if view.is_some_and(|v| !VIEWS.contains(&v)) {
-        return Err("Unknown dashboard view.");
+    if view.is_some_and(|v| v != "download") {
+        return Err("The TorrentX card is for download status.");
     }
-    if job_id.is_some() && !matches!(view, Some("search" | "download")) {
-        return Err("A job ID requires the search or download view.");
+    if job_id.is_some_and(|id| {
+        id.len() != 32 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }) {
+        return Err("Use the job ID returned by download or download_watch.");
     }
-    if !args.is_empty() && (view.is_none() || (job_id.is_none() && report.is_none())) {
-        return Err("Supply a view and either a report or a job ID.");
+    if job_id.is_none() && report.is_none() {
+        return Err("Supply a download report or its job ID.");
     }
     if let Some(report) = report {
-        if !report.is_object() || report.to_string().len() > MAX_REPORT_BYTES {
-            return Err("Supply a compact report object of at most 192 KiB.");
+        if !matches!(
+            report["operation"].as_str(),
+            Some("download" | "download_watch")
+        ) || !report["state"]
+            .as_str()
+            .is_some_and(|state| !state.trim().is_empty())
+            || report.to_string().len() > MAX_REPORT_BYTES
+        {
+            return Err("Supply the download or download_watch report, up to 192 KiB.");
+        }
+        if let Some(id) = job_id
+            && report
+                .get("job_id")
+                .is_some_and(|job| job.as_str() != Some(id))
+        {
+            return Err("The report and job ID must refer to the same download.");
         }
     }
     Ok(json!({
-        "content":[{"type":"text","text": if view.is_some() {
-            "TorrentX dashboard data is ready. Continue to use the original tool response as evidence."
-        } else {
-            "TorrentX dashboard is ready for the next operation."
-        }}],
-        "structuredContent":{"view":view,"title":title,"job_id":job_id,"report":report},
+        "content":[{"type":"text","text":"TorrentX download card is ready. Use the execution result as evidence."}],
+        "structuredContent":{"view":"download","title":title,"job_id":job_id,"report":report},
         "isError":false
     }))
 }

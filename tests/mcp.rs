@@ -539,6 +539,7 @@ async fn dashboard_serves_one_resource_and_validates_display_inputs() {
         .find(|tool| tool["name"] == "torrentx_dashboard").unwrap();
     // Antigravity renders a linked resource inline unless an entrypoint is declared.
     assert_eq!(dashboard["_meta"], json!({"ui":{"resourceUri":uri}}));
+    assert_eq!(dashboard["inputSchema"]["properties"]["view"]["const"], "download");
     let listed = client.request(2, "resources/list", json!({})).await;
     assert_eq!(listed["result"]["resources"][0]["uri"], uri);
     let html = client.request(3, "resources/read", json!({"uri":uri})).await;
@@ -546,18 +547,24 @@ async fn dashboard_serves_one_resource_and_validates_display_inputs() {
     assert!(html["result"]["contents"][0]["text"].as_str().unwrap().contains("ui/initialize"));
     let denied = client.request(4, "resources/read", json!({"uri":"file:///C:/config.json"})).await;
     assert_eq!(denied["error"]["code"], -32002);
-    let initial = client.request(5, "tools/call", json!({"name":"torrentx_dashboard","arguments":{}})).await;
-    assert_eq!(initial["result"]["isError"], false);
-    assert_eq!(initial["result"]["structuredContent"]["view"], Value::Null);
+    let submitted = client.request(5, "tools/call", json!({"name":"torrentx_dashboard",
+        "arguments":{"report":{"operation":"download","state":"submitted"}}})).await;
+    assert_eq!(submitted["result"]["isError"], false);
+    assert_eq!(submitted["result"]["structuredContent"]["view"], "download");
     let live = client.request(6, "tools/call", json!({"name":"torrentx_dashboard",
-        "arguments":{"view":"search","job_id":"test"}})).await;
+        "arguments":{"job_id":"a".repeat(32)}})).await;
     assert_eq!(live["result"]["isError"], false);
-    assert_eq!(live["result"]["structuredContent"]["job_id"], "test");
+    assert_eq!(live["result"]["structuredContent"]["job_id"], "a".repeat(32));
+    for view in ["search", "releases", "files", "subtitles", "season"] {
+        assert!(client.call(7, "torrentx_dashboard", json!({"view":view,"job_id":"a".repeat(32)})).await.0);
+    }
     for args in [
-        json!({"view":"files","job_id":"test"}),
-        json!({"view":"files","report":{"padding":"x".repeat(200_000)}}),
-        json!({"view":"files","report":[]}),
-        json!({"view":"download","job_id":"test","action":"download"}),
+        json!({}),
+        json!({"job_id":"search-job"}),
+        json!({"report":{"operation":"play","state":"submitted"}}),
+        json!({"report":{"operation":"download","state":"submitted","padding":"x".repeat(200_000)}}),
+        json!({"report":{"operation":"download","state":"submitted","job_id":"a".repeat(32)},"job_id":"b".repeat(32)}),
+        json!({"job_id":"a".repeat(32),"action":"download"}),
     ] {
         assert!(client.call(7, "torrentx_dashboard", args).await.0);
     }

@@ -3,5 +3,5 @@
   "name": "torrentx-dashboard",
   "displayName": "TorrentX",
   "version": "1.0.0",
-  "description": "Local Windows media search, inspection and progress in a TorrentX chat card."
+  "description": "Local Windows media search and inspection, with a TorrentX download status card."
 }
