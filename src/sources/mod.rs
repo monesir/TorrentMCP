@@ -1,6 +1,7 @@
 pub mod limetorrents;
 pub mod native;
 pub mod qbit;
+mod search_warp;
 
 use crate::{
     SearchError, SearchLimits, SearchRequest, SearchResult, SourceDescriptor, SourceReport,

@@ -1,6 +1,9 @@
 //! Native LimeTorrents adapter. Search routes, pagination and field semantics
 //! follow the inspected qBittorrent plugin 4.14; original Python stays available.
-use super::{SearchSource, SourceOutcome};
+use super::{
+    SearchSource, SourceOutcome,
+    search_warp::{SearchScope, SearchWarp, is_challenge},
+};
 use crate::{
     SearchError, SearchLimits, SearchRequest, SearchResult, SourceDescriptor, SourceObservation,
     SourceReport, SourceStatus, TorrentReference, reference::parse_reference,
@@ -11,7 +14,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
 use scraper::{Html, Selector};
 use std::{
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio_util::sync::CancellationToken;
@@ -34,6 +37,7 @@ const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
 pub struct LimeTorrentsSource {
     descriptor: SourceDescriptor,
     client: reqwest::Client,
+    search_warp: Option<Arc<SearchWarp>>,
 }
 
 impl LimeTorrentsSource {
@@ -51,17 +55,22 @@ impl LimeTorrentsSource {
             .redirect(reqwest::redirect::Policy::limited(10))
             .build()
             .map_err(|error| SearchError::Runtime(error.to_string()))?;
-        Ok(Self { descriptor, client })
+        Ok(Self { descriptor, client, search_warp: None })
+    }
+
+    pub(super) fn with_search_warp(mut self, warp: Option<Arc<SearchWarp>>) -> Self {
+        self.search_warp = warp;
+        self
     }
 
     async fn fetch(&self, url: &str) -> Result<String, SearchError> {
-        let mut response = self
-            .client
-            .get(url)
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(|error| SearchError::Runtime(error.to_string()))?;
+        let response = SearchScope::send(&self.client, self.client.get(url))
+            .await.map_err(|error| SearchError::Runtime(error.without_url().to_string()))?;
+        if is_challenge(&response) {
+            return Err(SearchError::Runtime("LimeTorrents returned a Cloudflare bot challenge".into()));
+        }
+        let mut response = response.error_for_status()
+            .map_err(|error| SearchError::Runtime(error.without_url().to_string()))?;
         let content_type = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -160,10 +169,11 @@ impl SearchSource for LimeTorrentsSource {
     ) -> SourceOutcome {
         let started = Instant::now();
         let mut results = Vec::new();
+        let scope = SearchScope::for_source(self.search_warp.clone(), &self.descriptor.site_url);
         let (status, limited, error) = tokio::select! {
             biased;
             _ = cancellation.cancelled() => (SourceStatus::Cancelled, false, Some("Search cancelled".into())),
-            value = tokio::time::timeout(limits.source_timeout, self.collect(request, limits.results_per_source, &mut results)) => match value {
+            value = tokio::time::timeout(limits.source_timeout, scope.run(self.collect(request, limits.results_per_source, &mut results))) => match value {
                 Ok(Ok(limited)) => (SourceStatus::Completed, limited, None),
                 Ok(Err(error)) => (SourceStatus::Failed, false, Some(error.to_string())),
                 Err(_) => (SourceStatus::TimedOut, false, Some("Source deadline exceeded".into())),
@@ -179,6 +189,7 @@ impl SearchSource for LimeTorrentsSource {
                 error,
                 queried_category: None,
                 failure_kind: None,
+                search_route: scope.used_warp().then(|| "warp".to_owned()),
             },
             results,
         }

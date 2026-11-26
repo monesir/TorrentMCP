@@ -119,6 +119,7 @@ impl NativeSource {
                 let source = NativeSource {
                     descriptor: self.descriptor.clone(),
                     assets: self.assets.clone(),
+                    search_warp: None,
                     client: self.client.clone(),
                 };
                 let tracker_first = config.tracker_first;

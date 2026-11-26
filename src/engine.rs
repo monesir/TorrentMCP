@@ -216,6 +216,7 @@ pub fn empty_outcome(id: &str, status: SourceStatus, error: Option<String>) -> S
             error,
             queried_category: None,
             failure_kind: None,
+            search_route: None,
         },
         results: Vec::new(),
     }

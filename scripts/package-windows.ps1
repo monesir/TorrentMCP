@@ -118,6 +118,7 @@ try {
     $torrentRuntime = New-Item -ItemType Directory -Path (Join-Path $bundlePath 'runtime\torrent')
     Copy-Item -LiteralPath $RqbitPath -Destination (Join-Path $torrentRuntime.FullName 'rqbit.exe')
     Copy-Item -LiteralPath $rqbitLicense -Destination (Join-Path $torrentRuntime.FullName 'LICENSE')
+    $wireproxy = & (Join-Path $PSScriptRoot 'stage-wireproxy.ps1') -Destination (Join-Path $bundlePath 'runtime\search') -CacheDirectory (Join-Path $cacheRoot 'wireproxy-v1.1.3')
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'README.md') -Destination $bundlePath
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'README.en.md') -Destination $bundlePath
     foreach ($file in @('plugin.json','mcp_config.json','serve-torrentx.cjs')) {
@@ -182,6 +183,7 @@ try {
         rqbit_version = '9.0.1'
         rqbit_origin = 'https://github.com/ikatson/rqbit/releases/tag/v9.0.1'
         rqbit_sha256 = $rqbitSha256
+        wireproxy = $wireproxy
         ffprobe_origin = (Get-Content -LiteralPath (Join-Path $probeRoot 'README.txt') -TotalCount 9) -join "`n"
         media_runtime_files = @(Get-ChildItem -LiteralPath $mediaRuntime.FullName -File | ForEach-Object {
             [ordered]@{ name = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }

@@ -474,6 +474,7 @@ impl SearchSource for QbitSource {
                 error: run.error,
                 queried_category: None,
                 failure_kind: None,
+                search_route: None,
             },
             results: run.output.results,
         }

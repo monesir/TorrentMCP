@@ -203,6 +203,9 @@ pub struct SourceReport {
     /// agent can tell a blocked network from a broken site; see `failure_kind`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_kind: Option<String>,
+    /// Present when a public source's search used the WARP fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_route: Option<String>,
 }
 
 /// Classify a source error message:
@@ -213,6 +216,7 @@ pub struct SourceReport {
 /// - `timeout`: no answer in time.
 /// - `tls_failed`: the secure connection broke during setup.
 /// - `bot_challenge`: Cloudflare's browser check; only a real browser passes.
+/// - `network_blocked`: HTTP 451.
 /// - `refused`: HTTP 401/403 without that check.
 /// - `rate_limited`: HTTP 429.
 /// - `not_found`: HTTP 404/410, the site changed its search address.
@@ -247,6 +251,8 @@ pub fn failure_kind(error: &str) -> &'static str {
         "not_found"
     } else if has(&["bot challenge"]) {
         "bot_challenge"
+    } else if has(&["(451", "http 451"]) {
+        "network_blocked"
     } else if has(&["(401", "(403"]) {
         "refused"
     } else if has(&["server error (5", "http 5"]) {
