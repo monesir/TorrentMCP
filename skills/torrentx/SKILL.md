@@ -69,8 +69,10 @@ e.g. `58.99 GB`. Convert binary units correctly before displaying them.
 After hard requirements, put confirmed cached releases first, then rank each
 group by the user's priority (quality by default, smallest first if requested).
 Start with the result that matters, including TorBox cache when confirmed.
-Use each رأيي cell to say who should pick that release and why. Distinguish
-meaningful tradeoffs such as IMAX framing, preserving disc streams or size.
+Use رأيي as a two- to five-word verdict, e.g. «أقوى مرشح للجودة»، «أفضل توازن»،
+«أخف نسخة»، «أفضل خيار IMAX»، or «بديل قريب». Pick the label from the
+evidence and the user's priorities. Keep specs in المواصفات and any
+explanation below the table.
 Close with a direct recommendation and its reason when the evidence supports
 one. Keep the opening short and skip routine tool narration and menus.
 State common name-only evidence once; mark inspected exceptions and pack sizes.
