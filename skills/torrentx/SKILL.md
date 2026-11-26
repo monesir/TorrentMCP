@@ -40,7 +40,14 @@ When the anime or TV identity is ambiguous, use `media_identity` with action sea
 
 Use `monitor_list` for saved episode follow-ups and `monitor_check` for the current next episodes and watcher issues. Supply an exact chosen TVmaze ID plus tracked title and season if you need catalog air times. A listed air time is separate from release availability. You choose the sources and the release before any independent download action.
 
-When TorBox is configured, `search` and `search_start` prefer cached releases within the same eligibility group. For TorBox-cached releases only, set `cache:{"service":"torbox","mode":"only"}`; `off` skips cache lookup. Apply release constraints with `analysis.filters`. Use `torbox_cache` to check existing search references as a batch. Both paths query TorBox directly. Treat `unknown`, `not_checked` and `not_checkable` as unverified.
+**Start with TorBox cache for release searches.** In the first `search` or
+`search_start` call, explicitly pass `cache:{"service":"torbox","mode":"prefer"}`.
+Use `"mode":"only"` when the user asks for cached releases. Apply hard
+release constraints first. If a search reply lacks cache evidence, batch its
+references with `torbox_cache` before ranking. Both routes query TorBox directly.
+Use `off` only if asked to skip cache. If both routes are missing from `trx`,
+report that the loaded server cannot verify cache. Unknown or unchecked results
+remain unverified. Torrentio and the account library are separate routes.
 
 Use `provider_library` for requests about the user's existing TorBox transfers. Filter by name, exact info hash or readiness, then follow `next_offset` if useful. Pass the chosen transfer ID to `provider_files`. Account readiness and shared cache are separate evidence.
 
@@ -54,16 +61,14 @@ On the command line every request carries `schema_version: 1` and `operation` (`
 
 ### Evidence and routing in the final answer
 
-When presenting multiple release candidates, use one chat table in the user's
-language. Arabic columns: الخيار | النسخة | المواصفات | الحجم. Number the rows.
-Put a short, evidence-based note beside the release name when useful. Apply hard
-requirements first, then sort by the user's priority. Default to quality; when
-the user wants a smaller file, sort by ascending size. Judge quality from source
-and available evidence, never file size or cache order alone. Label name claims
-and measured facts clearly. Label pack size as such if the selected file's size
-is unknown. When cache is relevant and varies, add its status; if all are
-confirmed cached, say so once above the table. Put any recommendation and its
-reason in one line below the table.
+Use one chat table for release candidates. Arabic columns:
+الخيار | النسخة | المواصفات | الحجم | رأيي.
+Put the release group/short name under النسخة. Write `سيدرز: N` for a reported
+seeder count. Put a short, concrete judgment for each row under رأيي.
+After hard requirements, put confirmed cached releases first, then rank each
+group by the user's priority (quality by default, smallest first if requested).
+Say which specs come from names or inspection, and identify pack sizes.
+If cache status varies, add a cache column; if all are confirmed, say so once.
 
 - For subtitle compatibility, start with `subtitle_tracks`, then one comparison
   against the explicitly chosen dialogue track. `inspect_torrent` only lists
