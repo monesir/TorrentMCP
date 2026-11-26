@@ -60,6 +60,17 @@ On the command line every request carries `schema_version: 1` and `operation` (`
 
 ### Evidence and routing in the final answer
 
+When presenting multiple release candidates, use one chat table in the user's
+language. Arabic columns: الخيار | النسخة | المواصفات | الحجم. Number the rows.
+Put a short, evidence-based note beside the release name when useful. Apply hard
+requirements first, then sort by the user's priority. Default to quality; when
+the user wants a smaller file, sort by ascending size. Judge quality from source
+and available evidence, never file size or cache order alone. Label name claims
+and measured facts clearly. Label pack size as such if the selected file's size
+is unknown. When cache is relevant and varies, add its status; if all are
+confirmed cached, say so once above the table. Put any recommendation and its
+reason in one line below the table.
+
 - For subtitle compatibility, start with `subtitle_tracks`, then one comparison
   against the explicitly chosen dialogue track. `inspect_torrent` only lists
   streams; its success or failure is not a subtitle timing comparison. Use a
