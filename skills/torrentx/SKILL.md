@@ -64,11 +64,17 @@ On the command line every request carries `schema_version: 1` and `operation` (`
 Use one chat table for release candidates. Arabic columns:
 الخيار | النسخة | المواصفات | الحجم | رأيي.
 Put the release group/short name under النسخة. Write `سيدرز: N` for a reported
-seeder count. Put a short, concrete judgment for each row under رأيي.
+seeder count. Show one size in decimal GB only (bytes / 1,000,000,000),
+e.g. `58.99 GB`. Convert binary units correctly before displaying them.
 After hard requirements, put confirmed cached releases first, then rank each
 group by the user's priority (quality by default, smallest first if requested).
-Say which specs come from names or inspection, and identify pack sizes.
-If cache status varies, add a cache column; if all are confirmed, say so once.
+Start with the result that matters, including TorBox cache when confirmed.
+Use each رأيي cell to say who should pick that release and why. Distinguish
+meaningful tradeoffs such as IMAX framing, preserving disc streams or size.
+Close with a direct recommendation and its reason when the evidence supports
+one. Keep the opening short and skip routine tool narration and menus.
+State common name-only evidence once; mark inspected exceptions and pack sizes.
+If cache status varies, add its column; if all are confirmed, say so once.
 
 - For subtitle compatibility, start with `subtitle_tracks`, then one comparison
   against the explicitly chosen dialogue track. `inspect_torrent` only lists
