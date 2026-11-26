@@ -6,6 +6,7 @@ mod title;
 
 use crate::{SearchError, SearchReport, SearchResult, SourceReport};
 pub use extraction::analyze_release;
+pub(crate) use extraction::inspection_name_claims;
 pub use matching::analyze_report;
 pub use quality::quality_score;
 use serde::{Deserialize, Serialize};

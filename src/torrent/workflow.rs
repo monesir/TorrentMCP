@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
     SearchEngine, SearchLimits, SearchSource,
-    media::{MediaInspectionLimits, MediaInspectionRequest, StreamSelection, inspect_media},
+    media::{
+        MediaInspectionLimits, MediaInspectionRequest, StreamSelection, inspect_media,
+        inspection_cache::InspectionCache,
+    },
 };
 use futures_util::{StreamExt, stream};
 use std::{path::Path, sync::Arc, time::Instant};
@@ -476,6 +479,16 @@ async fn inspect_target(
         }
     };
     inspection.file = Some(file.clone());
+    let cache = InspectionCache::torrent(&torrent.info_hash_v1, &file, ffprobe);
+    if !cancellation.is_cancelled()
+        && let Some(cache) = &cache
+        && let Some(report) = cache.lookup(inspection_limits, selection).await
+        && !cancellation.is_cancelled()
+    {
+        inspection.media = Some(report);
+        inspection.elapsed_ms = started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
+        return inspection;
+    }
     let mut opened = false;
     // Opening the file and reading it each get their full time: a bound of
     // the torrent limit alone cut off probes allowed to run longer than it.
@@ -507,7 +520,22 @@ async fn inspect_target(
     }
     match result {
         Err(error) => inspection.failure = Some(error.into()),
-        Ok(outcome) => {
+        Ok(mut outcome) => {
+            if outcome.failure_code.is_none()
+                && let Some(media) = &mut outcome.report
+                && let Some(name) = Path::new(&file.path).file_name().and_then(|name| name.to_str())
+            {
+                media.check_filename(name);
+            }
+            if let Some(cache) = &cache
+                && outcome.report.as_ref().is_some_and(|media| {
+                    media.input_kind == "download_service"
+                        && media.format.file_size_bytes == file.size_bytes
+                })
+                && !cancellation.is_cancelled()
+            {
+                cache.save(&outcome).await;
+            }
             inspection.media = outcome.report;
             if let Some(code) = outcome.failure_code {
                 let explained = (code == "probe_timeout").then(|| {

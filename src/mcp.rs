@@ -1054,6 +1054,8 @@ fn compact_media(media: &Value) -> Value {
         .collect();
     json!({
         "attachments": (attachments > 0).then_some(attachments),
+        "inspection_cache": media["inspection_cache"],
+        "quality_anomaly_flags": media["quality_anomaly_flags"],
         "probe_method": media["probe_method"],
         "evidence_source": media["evidence_source"],
         "read_bytes_charged": media["read_bytes_charged"],
@@ -1079,11 +1081,13 @@ fn compact_stream(stream: &Value) -> Value {
         "height",
         "component_bit_depth",
         "frame_rate",
+        "base_frame_rate",
         "hdr_signals",
         "sample_rate_hz",
         "sample_bit_depth",
         "channels",
         "channel_layout",
+        "subtitle_format",
         "language",
         "title",
         "bitrate_bps",

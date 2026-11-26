@@ -1,5 +1,7 @@
 use super::{
-    MediaInput, MediaInspectionReport, MediaInspectionRequest, gateway::ReadGateway,
+    MediaInput, MediaInspectionReport, MediaInspectionRequest,
+    gateway::ReadGateway,
+    inspection_cache::{FileFingerprint, InspectionCache},
     report::build_report,
 };
 use crate::SearchError;
@@ -43,6 +45,56 @@ pub async fn inspect_media(
             diagnostic: None,
         });
     }
+    let (fingerprint, filename) = match &request.input {
+        MediaInput::LocalFile { path } => (
+            FileFingerprint::read(path),
+            path.file_name().and_then(|name| name.to_str()),
+        ),
+        _ => (None, None),
+    };
+    let cache = fingerprint
+        .as_ref()
+        .and_then(|file| InspectionCache::local(file, filename, ffprobe));
+    if let Some(cache) = &cache
+        && let Some(report) = cache.lookup(&request.limits, &request.selection).await
+        && let MediaInput::LocalFile { path } = &request.input
+        && fingerprint == FileFingerprint::read(path)
+    {
+        if cancellation.is_cancelled() {
+            return Ok(InspectionOutcome {
+                report: None,
+                failure_code: Some("cancelled".into()),
+                diagnostic: None,
+            });
+        }
+        return Ok(InspectionOutcome {
+            report: Some(report),
+            failure_code: None,
+            diagnostic: None,
+        });
+    }
+    let mut outcome = Box::pin(probe_media(&request, ffprobe, cancellation.clone())).await?;
+    if let Some(name) = filename
+        && outcome.failure_code.is_none()
+        && let Some(report) = &mut outcome.report
+    {
+        report.check_filename(name);
+    }
+    if let Some(cache) = &cache
+        && let MediaInput::LocalFile { path } = &request.input
+        && fingerprint == FileFingerprint::read(path)
+        && !cancellation.is_cancelled()
+    {
+        cache.save(&outcome).await;
+    }
+    Ok(outcome)
+}
+
+async fn probe_media(
+    request: &MediaInspectionRequest,
+    ffprobe: &Path,
+    cancellation: CancellationToken,
+) -> Result<InspectionOutcome, SearchError> {
     let started = Instant::now();
     // The deadline includes DNS/TLS and remote-size discovery, not just ffprobe.
     let deadline =
@@ -178,7 +230,7 @@ pub async fn inspect_media(
         Ok(Ok(output)) => output,
     };
     let raw = serde_json::from_slice(&stdout).unwrap_or(serde_json::Value::Null);
-    let kind = match request.input {
+    let kind = match &request.input {
         MediaInput::LocalFile { .. } => "local_file",
         MediaInput::DownloadService { .. } => "download_service",
         MediaInput::RemoteHttps { .. } => "remote_https",
@@ -220,6 +272,7 @@ pub async fn inspect_media(
                     .push("attachment_font_payloads_not_read".into());
             }
         }
+        report.check_headers();
         report.read_bytes_charged = bytes;
         report.read_requests = requests;
         report.read_budget_bytes = request.limits.max_read_bytes;

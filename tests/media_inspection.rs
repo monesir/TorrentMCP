@@ -120,6 +120,47 @@ async fn waits_for_a_cold_first_piece_within_the_requested_deadline() {
 }
 
 #[tokio::test]
+async fn local_inspection_cache_reuses_the_probe_and_recomputes_selection() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("cache-test.wav");
+    let mut content = wav();
+    std::fs::write(&file, &content).unwrap();
+    let mut input = request(MediaInput::LocalFile { path: file.clone() });
+
+    let first = inspect_media(input.clone(), &probe(), CancellationToken::new())
+        .await
+        .unwrap()
+        .report
+        .unwrap();
+    assert!(first.inspection_cache.is_none());
+    assert!(first.read_bytes_charged > 0);
+
+    input.selection.audio_languages = vec!["ar".into()];
+    let cached = inspect_media(input.clone(), &probe(), CancellationToken::new())
+        .await
+        .unwrap()
+        .report
+        .unwrap();
+    assert!(cached.inspection_cache.is_some());
+    assert_eq!(cached.read_bytes_charged, 0);
+    assert_eq!(cached.read_requests, 0);
+    assert_eq!(cached.selection.missing_audio_languages, vec!["ar"]);
+
+    content.extend_from_slice(b"JUNK\x00\x00\x00\x00");
+    std::fs::write(&file, content).unwrap();
+    let changed = inspect_media(input, &probe(), CancellationToken::new())
+        .await
+        .unwrap()
+        .report
+        .unwrap();
+    assert!(changed.inspection_cache.is_none());
+    assert_eq!(
+        changed.format.file_size_bytes,
+        first.format.file_size_bytes + 8
+    );
+}
+
+#[tokio::test]
 async fn local_probe_reads_real_container_metadata_and_keeps_unknown_language() {
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("audio with spaces.wav");

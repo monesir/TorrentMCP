@@ -4,6 +4,7 @@ use crate::{
     SearchError,
     media::{
         MediaInput, MediaInspectionLimits, MediaInspectionRequest, StreamSelection, inspect_media,
+        inspection_cache::InspectionCache, validate_inspection_parameters,
     },
 };
 use serde::Deserialize;
@@ -294,14 +295,7 @@ impl ExecutionBridge {
         }
         let started = Instant::now();
         // Validate inspection limits before any provider side effect.
-        let validation = MediaInspectionRequest {
-            input: MediaInput::LocalFile {
-                path: "validation".into(),
-            },
-            limits: request.limits.clone(),
-            selection: request.selection.clone(),
-        };
-        if let Err(error) = validation.validate() {
+        if let Err(error) = validate_inspection_parameters(&request.limits, &request.selection) {
             return failure("invalid_request", &error.to_string());
         }
         let provider_file = request.provider_file.is_some();
@@ -325,6 +319,15 @@ impl ExecutionBridge {
                 "Provider returned no direct media URL",
             );
         };
+        let cache = provider_file
+            .then(|| {
+                InspectionCache::provider(
+                    resolved["_info_hash_v1"].as_str()?,
+                    &resolved["stream"],
+                    ffprobe,
+                )
+            })
+            .flatten();
         let input = MediaInspectionRequest {
             input: MediaInput::RemoteHttps {
                 url,
@@ -333,7 +336,33 @@ impl ExecutionBridge {
             limits: request.limits,
             selection: request.selection,
         };
-        let outcome = inspect_media(input, ffprobe, cancel).await;
+        let cached = match &cache {
+            Some(cache) if !cancel.is_cancelled() && input.validate().is_ok() => {
+                cache.lookup(&input.limits, &input.selection).await
+            }
+            _ => None,
+        };
+        let mut outcome = match cached {
+            Some(report) if !cancel.is_cancelled() => Ok(crate::media::InspectionOutcome {
+                report: Some(report),
+                failure_code: None,
+                diagnostic: None,
+            }),
+            _ => inspect_media(input, ffprobe, cancel.clone()).await,
+        };
+        if let Ok(outcome) = &mut outcome
+            && outcome.failure_code.is_none()
+            && let Some(media) = &mut outcome.report
+            && let Some(name) = resolved["stream"]["filename"].as_str()
+            && let Some(name) = Path::new(name).file_name().and_then(|name| name.to_str())
+        {
+            media.check_filename(name);
+        }
+        if let (Some(cache), Ok(outcome)) = (&cache, &outcome)
+            && !cancel.is_cancelled()
+        {
+            cache.save(outcome).await;
+        }
         match outcome {
             Ok(outcome) => json!({"schema_version":1,"operation":"inspect_stream",
                 "state": if outcome.report.is_none() {"failed"} else if outcome.failure_code.is_some() {"partial"} else {"completed"},

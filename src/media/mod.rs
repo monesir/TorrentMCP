@@ -1,12 +1,15 @@
 mod gateway;
+pub(crate) mod inspection_cache;
 mod matroska;
 mod probe;
+mod quality;
 mod remote;
 mod report;
 pub mod subtitles;
 
 use crate::SearchError;
-pub use probe::inspect_media;
+pub use probe::{InspectionOutcome, inspect_media};
+pub use quality::{QualityAnomalyFlag, SubtitleFormat};
 pub(crate) use report::language as normalize_language;
 pub use report::*;
 use serde::{Deserialize, Serialize};
@@ -65,32 +68,38 @@ pub struct StreamSelection {
     pub subtitle_languages: Vec<String>,
 }
 
-impl MediaInspectionRequest {
-    pub fn validate(&self) -> Result<(), SearchError> {
-        let invalid = |text: &str| SearchError::InvalidRequest(text.into());
-        if !(1..=120).contains(&self.limits.timeout_seconds)
-            || !(64 * 1024..=128 * 1024 * 1024).contains(&self.limits.max_read_bytes)
+pub(crate) fn validate_inspection_parameters(
+    limits: &MediaInspectionLimits,
+    selection: &StreamSelection,
+) -> Result<(), SearchError> {
+    let invalid = |text: &str| SearchError::InvalidRequest(text.into());
+    if !(1..=120).contains(&limits.timeout_seconds)
+        || !(64 * 1024..=128 * 1024 * 1024).contains(&limits.max_read_bytes)
+    {
+        return Err(invalid(
+            "Media timeout must be 1..120 seconds and read budget 64 KiB..128 MiB",
+        ));
+    }
+    for list in [&selection.audio_languages, &selection.subtitle_languages] {
+        if list.len() > 32
+            || list.iter().any(|code| {
+                !(2..=3).contains(&code.len())
+                    || !code.bytes().all(|byte| byte.is_ascii_lowercase())
+                    || matches!(code.as_str(), "und" | "mul" | "zxx")
+            })
         {
             return Err(invalid(
-                "Media timeout must be 1..120 seconds and read budget 64 KiB..128 MiB",
+                "Use at most 32 lowercase ISO language codes per selection",
             ));
         }
-        for list in [
-            &self.selection.audio_languages,
-            &self.selection.subtitle_languages,
-        ] {
-            if list.len() > 32
-                || list.iter().any(|code| {
-                    !(2..=3).contains(&code.len())
-                        || !code.bytes().all(|byte| byte.is_ascii_lowercase())
-                        || matches!(code.as_str(), "und" | "mul" | "zxx")
-                })
-            {
-                return Err(invalid(
-                    "Use at most 32 lowercase ISO language codes per selection",
-                ));
-            }
-        }
+    }
+    Ok(())
+}
+
+impl MediaInspectionRequest {
+    pub fn validate(&self) -> Result<(), SearchError> {
+        validate_inspection_parameters(&self.limits, &self.selection)?;
+        let invalid = |text: &str| SearchError::InvalidRequest(text.into());
         match &self.input {
             MediaInput::RemoteHttps { url, size_bytes } => remote::validate(url, *size_bytes),
             MediaInput::LocalFile { path } if path.as_os_str().is_empty() => {

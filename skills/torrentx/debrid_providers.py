@@ -130,7 +130,8 @@ class TorBox(Provider):
             manifest = []
         require(isinstance(manifest, list), "Provider manifest unavailable")
         files = [file_entry(f["id"], f["name"], f.get("size")) for f in manifest]
-        return self.transfer(identifier, status, value.get("download_finished") is True, files)
+        return self.transfer(identifier, status, value.get("download_finished") is True, files,
+                             _info_hash_v1=value.get("hash"))
 
     def links(self, identifier, chosen):
         return [{"name":PurePosixPath(f['path']).name,"url":https_link(self.http.request("/torrents/requestdl", params={"token":self.http.key,"torrent_id":identifier,"file_id":f['id'],"redirect":"false"}))} for f in chosen]

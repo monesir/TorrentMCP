@@ -84,7 +84,9 @@ def resolve(request, manager):
         require(len(positions) == 1, 'File is not ready without changing cloud selection')
         value = checked(manager.api_request('unrestrict/link', data={'link':links[positions[0]]}, method='POST'))
         url = https_link(value.get('download'))
-    return {'state':'ready', 'url':url, 'stream':{
+    torrent_hash = result.get('_info_hash_v1') if adapter is not None else result['_raw'].get('hash')
+    identity = {'_info_hash_v1':torrent_hash.lower()} if isinstance(torrent_hash, str) and re.fullmatch(r'[a-fA-F0-9]{40}', torrent_hash) else {}
+    return {'state':'ready', 'url':url, **identity, 'stream':{
         'service':request['service'], 'transfer_id':result['transfer_id'],
         'file_id':request['file_id'], 'filename':selected['path'],
         'size_bytes':selected.get('size_bytes'), 'evidence_source':'provider_manifest'},

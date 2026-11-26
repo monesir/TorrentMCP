@@ -87,6 +87,30 @@ pub fn analyze_release(result: &SearchResult, request: &AnalysisRequest) -> Rele
     extract_release(result, Some(&request.target))
 }
 
+/// Audio claims in a filename are hints, separate from the inspected stream tags.
+pub(crate) fn inspection_name_claims(
+    name: &str,
+) -> (QualitySignals, Vec<&'static str>, Vec<&'static str>) {
+    let name = normalize_title(name, "filename").normalized;
+    let mut quality = QualitySignals::default();
+    let technical_suffix = RESOLUTION.find(&name).map(|part| &name[part.start()..]);
+    super::quality::scan(technical_suffix.unwrap_or(&name), &name, &mut quality);
+    let audio = AUDIO
+        .captures_iter(&name)
+        .filter_map(|label| super::quality::language_code(&label[1]))
+        .chain(
+            technical_suffix
+                .into_iter()
+                .flat_map(super::quality::audio_language_tags)
+                .map(|(language, _)| language),
+        )
+        .collect();
+    let subtitles = SUBTITLE.captures_iter(&name)
+        .filter_map(|label| subtitle_language(&label[1]))
+        .collect();
+    (quality, audio, subtitles)
+}
+
 pub(super) fn extract_release(
     result: &SearchResult,
     target: Option<&SearchTarget>,

@@ -77,7 +77,11 @@ skill: ubiquitous-language
 - **مصدر بايتات الوسائط** `MediaInput` kind:value
 - **حدود فحص الوسائط** `MediaInspectionLimits` kind:policy
 - **تقرير فحص الوسائط** `MediaInspectionReport` kind:value
+- **كاش الفحص** `InspectionCache` kind:service — حفظ نتيجة فحص مكتمل لاسترجاعها بحسب هوية الملف.
+- **استرجاع من كاش الفحص** `InspectionCacheHit` kind:value — عمر تقرير سابق استُخدم لخدمة الطلب الحالي.
 - **مسار الوسائط** `MediaStream` kind:entity
+- **تنبيه شذوذ الجودة** `QualityAnomalyFlag` kind:value — دليل من الفحص أو تعارض مع اسم الملف، مع تمييز المؤشر الاحتمالي.
+- **نوع تمثيل الترجمة** `SubtitleFormat` kind:value — نصية أو صورية أو غير معروفة بحسب الترميز.
 - **قيمة خاصية الوسائط** `MediaValue` kind:value
 - **اختيار المسارات** `StreamSelection` kind:policy
 - **بوابة القراءة المحدودة** `ReadGateway` kind:service

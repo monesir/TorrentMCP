@@ -33,6 +33,5 @@ tokio-util = "0.7"
 url = "2"
 unicode-normalization = "0.1"
 
-[dev-dependencies]
 tempfile = "3"
 

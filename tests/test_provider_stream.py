@@ -59,12 +59,14 @@ class ProviderStreamTests(unittest.TestCase):
                 self.assertFalse(resolved['cloud_download_started'])
 
     def test_real_debrid_preserves_selected_link_order_and_never_selects_files(self):
-        info={'id':'7','status':'downloaded','files':[
+        info={'id':'7','status':'downloaded','hash':'A'*40,'files':[
             {'id':1,'path':'/unselected.mkv','bytes':5,'selected':0},
             {'id':2,'path':'/chosen.mkv','bytes':100,'selected':1}], 'links':['https://real-debrid.com/d/owned']}
         self.manager.api_request=Mock(side_effect=[info,{'download':'https://cdn.invalid/chosen.mkv'}])
         result=provider_stream.resolve({'service':'realdebrid','transfer_id':'7','file_id':'2'},self.manager)
         self.assertEqual(result['state'],'ready')
+        self.assertEqual(result['_info_hash_v1'], 'a'*40)
+        self.assertNotIn('_info_hash_v1',result['stream'])
         self.assertEqual(self.manager.api_request.call_args_list[1].args,('unrestrict/link',))
         self.assertEqual(self.manager.api_request.call_args_list[1].kwargs['data'],{'link':info['links'][0]})
         self.manager.api_request=Mock(return_value=info)
