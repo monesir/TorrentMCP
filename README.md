@@ -16,6 +16,8 @@ npx torrentx-mcp setup
 
 ويعمل `bunx torrentx-mcp setup` بالطريقة نفسها. ودونهما نزّل الحزمة من [الإصدارات](https://github.com/monesir/TorrentMCP/releases).
 
+يعرض المثبّت خيار **تفعيل WARP للبحث**. بعد الموافقة على شروط Cloudflare، يسجّل جهازًا مجانيًا ويحفظ ملفه محليًا بعد التحقق من الاتصال. لتفعيله لاحقًا استخدم `torrentx setup --enable-warp`. [إعداد WARP](docs/native-sources.md#warp-لطلبات-البحث-العامة)
+
 من نسخة المصدر، `node bin/setup.js --yes` و`powershell -File install.ps1 -Yes` يستخدمان مثبت الإصدار المثبت بالبصمة نفسه. لتسجيل حزمة تطوير مبنية محليًا استخدم `powershell -File install.ps1 -BundlePath 'D:\TorrentX\portable' -Yes`. المثبت لا يستبدل مهارتك بنسخة من فرع مستودع آخر؛ إصدار التنزيل محدد في `npm/release.json` وقد يسبق تغييرات التطوير المحلية. الحزم الحالية لـWindows x64 فقط.
 
 ## الاستخدام من الحزمة المحمولة

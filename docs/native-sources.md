@@ -21,7 +21,9 @@
 
 ## WARP لطلبات البحث العامة
 
-تضم حزمة Windows إصدار wireproxy `v1.1.3` في `runtime/search`. لتفعيل المسار، احفظ ملف WireGuard الخاص بـWARP باسم `torrentx-warp.conf` داخل مجلد إعدادات TorrentX (`%USERPROFILE%\.gemini\config` افتراضيًا). يمكنك تحديد مسار ملف آخر عبر `TORRENTX_WARP_PROFILE` أو تعطيل المسار بضبطه على `off`. يكفي توفير الملف مرة واحدة. لا يُطلب تثبيت عميل Cloudflare. إن احتجت إنشاء ملف، توفر [أداة wgcf](https://github.com/ViRb3/wgcf) غير الرسمية أوامر التسجيل وتوليد ملف WireGuard. احتفظ بالمفتاح الخاص في ملفك المحلي.
+تضم حزمة Windows أداتي wireproxy وwgcf. يعرض `torrentx setup` خيار WARP للبحث. بعد الموافقة على [شروط Cloudflare](https://www.cloudflare.com/application/terms/) يسجّل المثبّت جهاز WARP مجانيًا باستخدام [wgcf](https://github.com/ViRb3/wgcf)، ويتحقق عبر wireproxy من ظهور `warp=on` أو `warp=plus` قبل حفظ ملف WireGuard. يبقى ملف التسجيل محليًا لإكمال المحاولة نفسها إذا انقطع التحقق.
+
+لتفعيل WARP لاحقًا شغّل `torrentx setup --enable-warp`. في التثبيت الآلي تبقى الميزة اختيارية، ويستلزم التسجيل الصريح `--yes --enable-warp --accept-warp-terms`. يمكن وضع ملف مُعدّ مسبقًا باسم `torrentx-warp.conf` في مجلد إعدادات TorrentX (`%USERPROFILE%\.gemini\config` افتراضيًا)، أو استخدام `TORRENTX_WARP_PROFILE` لتحديد مساره وضبطه على `off` لتعطيل الميزة. عند وجود ملف، يتحقق منه `--enable-warp` ويحافظ على محتواه.
 
 تبدأ المصادر العامة الأصلية المتوافقة باتصالها المعتاد. يعيد TorrentX محاولة بحث واحدة عبر wireproxy عند ظهور إشارة حجب مثل HTTP 451 أو HTTP 403 مع رسالة حجب للبلد أو عنوان IP، أو قطع الاتصال قبل الاستجابة. تبقى المحاولة ضمن مهلة المصدر. يبيّن تقرير المصدر `search_route: "warp"` عند نجاح إعادة الطلب. تحديات المتصفح وطلبات تسجيل الدخول وتحديد المعدل تبقى نتائج مستقلة.
 

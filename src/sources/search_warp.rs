@@ -5,7 +5,7 @@ use reqwest::{Client, RequestBuilder, Response, StatusCode, redirect::Policy};
 use std::{
     future::Future,
     net::{Ipv4Addr, SocketAddrV4},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
         Arc,
@@ -60,31 +60,42 @@ tokio::task_local! {
 
 pub(super) struct SearchScope(Option<Arc<SearchRoute>>);
 
-impl SearchWarp {
-    pub(super) fn bundled() -> Option<Arc<Self>> {
-        let executable = std::env::current_exe()
-            .ok()?
-            .parent()?
-            .join(if cfg!(windows) {
-                "runtime/search/wireproxy.exe"
-            } else {
-                "runtime/search/wireproxy"
-            });
-        let profile = match std::env::var_os("TORRENTX_WARP_PROFILE") {
-            Some(path) if path == "off" || path.is_empty() => return None,
-            Some(path) => path.into(),
-            None => std::env::var_os("TORRENTX_CONFIG_DIR")
+pub(crate) fn runtime_program(executable: &Path, name: &str) -> Option<PathBuf> {
+    let file = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.into()
+    };
+    Some(executable.parent()?.join("runtime/search").join(file))
+}
+
+pub(crate) fn profile_path() -> Option<PathBuf> {
+    match std::env::var_os("TORRENTX_WARP_PROFILE") {
+        Some(path) if path == "off" || path.is_empty() => None,
+        Some(path) => Some(path.into()),
+        None => Some(
+            std::env::var_os("TORRENTX_CONFIG_DIR")
                 .map(PathBuf::from)
                 .or_else(|| std::env::home_dir().map(|home| home.join(".gemini/config")))?
                 .join("torrentx-warp.conf"),
-        };
-        Some(Arc::new(Self {
+        ),
+    }
+}
+
+impl SearchWarp {
+    pub(super) fn bundled() -> Option<Arc<Self>> {
+        let executable = runtime_program(&std::env::current_exe().ok()?, "wireproxy")?;
+        Some(Arc::new(Self::new(executable, profile_path()?)))
+    }
+
+    fn new(executable: PathBuf, profile: PathBuf) -> Self {
+        Self {
             executable,
             profile,
             state: Mutex::default(),
             #[cfg(test)]
             test_client: None,
-        }))
+        }
     }
 
     fn configured(&self) -> bool {
@@ -177,6 +188,51 @@ impl SearchWarp {
             client,
             _directory: directory,
         })
+    }
+}
+
+pub(crate) async fn verify_live(executable: &Path, profile: &Path) -> Result<(), &'static str> {
+    let mut tunnel = SearchWarp::new(executable.into(), profile.into());
+    let client = tunnel
+        .client()
+        .await
+        .ok_or("wireproxy could not start with this profile")?;
+    let verified = verify_trace(&client).await;
+    if let Some(mut running) = tunnel.state.get_mut().running.take() {
+        running
+            .child
+            .kill()
+            .await
+            .map_err(|_| "wireproxy did not stop after verification")?;
+    }
+    verified
+}
+
+async fn verify_trace(client: &Client) -> Result<(), &'static str> {
+    let mut response = client
+        .get("https://www.cloudflare.com/cdn-cgi/trace")
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| "Could not reach Cloudflare through wireproxy")?;
+    let mut trace = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Could not read Cloudflare's verification response")?
+    {
+        if trace.len() + chunk.len() > 16 * 1024 {
+            return Err("Cloudflare's verification response exceeded 16 KiB");
+        }
+        trace.extend_from_slice(&chunk);
+    }
+    if String::from_utf8_lossy(&trace)
+        .lines()
+        .any(|line| matches!(line, "warp=on" | "warp=plus"))
+    {
+        Ok(())
+    } else {
+        Err("Cloudflare did not confirm that this connection uses WARP")
     }
 }
 

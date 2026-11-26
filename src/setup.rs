@@ -16,6 +16,8 @@ use std::{
     process::Command,
 };
 
+pub mod warp;
+
 pub const SERVER_NAME: &str = "torrentx";
 /// Every skill setup installs starts with this; a `torrentx` folder whose
 /// SKILL.md does not belongs to someone else.
