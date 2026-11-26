@@ -46,7 +46,9 @@ When the anime or TV identity is ambiguous, use `media_identity` with action sea
 
 Use `monitor_list` for saved episode follow-ups and `monitor_check` for the current next episodes and watcher issues. Supply an exact chosen TVmaze ID plus tracked title and season if you need catalog air times. A listed air time is separate from release availability. You choose the sources and the release before any independent download action.
 
-Use `provider_library` with service torbox to look for an existing account transfer before adding anything new. Filter by name, exact info hash or readiness, then follow next_offset if useful. Select an exact transfer_id for provider_files. Account listings do not establish public cache or playback availability.
+For a title requested from TorBox cache, search relevant public sources first. Batch the matching search result indices and references with `torbox_cache`. It checks TorBox directly, without Torrentio, and adds nothing. Use `cache_status:cached` and the returned size to compare the results against the user's constraints. Treat `unknown` and `not_checkable` as unverified.
+
+Use `provider_library` for requests about the user's existing TorBox transfers. Filter by name, exact info hash or readiness, then follow `next_offset` if useful. Pass the chosen transfer ID to `provider_files`. Account readiness and shared cache are separate evidence.
 
 Without MCP, use the command line and pipe the request on stdin. Do not write request files.
 
@@ -80,8 +82,9 @@ On the command line every request carries `schema_version: 1` and `operation` (`
   A reference timeout permits at most one justified larger-deadline attempt for
   that exact file/stream. After that, stop and report unverified timing. Do not
   repeat the same extraction or raise its byte budget when time was the limit.
-- Report unavailable sources and result caps when they limit the search. Preserve
-  returned hashes and counts; do not add `+` to an exact seeder count.
+- Report unavailable sources and result caps when they limit the search. Keep
+  exact counts. Use torrent hashes and file checksums in tool calls and records,
+  and show them in chat only when the user asks for the exact hash.
 - Give whole-request elapsed time only from observed start/end timestamps. Tool
   durations alone omit agent time; if timing was not measured, say so.
 

@@ -32,7 +32,7 @@ def main():
         client.request('initialize', {'protocolVersion':'2025-06-18','capabilities':{},
                                       'clientInfo':{'name':'provider-library-verifier','version':'1'}})
         tools = {tool['name']: tool for tool in client.request('tools/list', {})['tools']}
-        assert len(tools) == 38 and tools['provider_library']['annotations']['readOnlyHint']
+        assert len(tools) == 39 and tools['provider_library']['annotations']['readOnlyHint']
         return client
 
     def call(client, tool, arguments, failed=False):

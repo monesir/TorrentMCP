@@ -28,3 +28,4 @@ mod season_audit;
 mod media_identity;
 mod episode_monitor_query;
 mod provider_library;
+mod torbox_cache;

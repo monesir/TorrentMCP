@@ -11,7 +11,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--expected-tools', type=int, default=38)
+    parser.add_argument('--expected-tools', type=int, default=39)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     loader = importlib.util.spec_from_file_location(

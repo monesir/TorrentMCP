@@ -1,6 +1,6 @@
 //! Discover existing account transfers. File selection remains a separate step.
 use reqwest::{
-    Client,
+    Client, RequestBuilder,
     header::{AUTHORIZATION, HeaderValue},
 };
 use serde::Deserialize;
@@ -68,11 +68,11 @@ impl Request {
     }
 }
 
-fn is_v1_hash(hash: &str) -> bool {
+pub(crate) fn is_v1_hash(hash: &str) -> bool {
     hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-async fn authorization() -> Result<HeaderValue, Error> {
+pub(crate) async fn authorization() -> Result<HeaderValue, Error> {
     let dir = std::env::var_os("TORRENTX_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|home| home.join(".gemini/config")))
@@ -115,7 +115,7 @@ async fn authorization() -> Result<HeaderValue, Error> {
     Ok(header)
 }
 
-fn http_client() -> Result<&'static Client, Error> {
+pub(crate) fn http_client() -> Result<&'static Client, Error> {
     static CLIENT: OnceLock<Result<Client, reqwest::Error>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
@@ -146,6 +146,14 @@ async fn page(
     if refresh {
         request = request.query(&[("bypass_cache", "true")]);
     }
+    match response_data(request).await? {
+        Value::Array(rows) if rows.len() <= limit => Ok(rows),
+        Value::Array(_) => Err("provider_page_limit_not_honored"),
+        _ => Err("provider_response_invalid"),
+    }
+}
+
+pub(crate) async fn response_data(request: RequestBuilder) -> Result<Value, Error> {
     let mut response = request.send().await.map_err(|error| {
         if error.is_timeout() {
             "provider_timeout"
@@ -183,11 +191,9 @@ async fn page(
     if value["success"] != true {
         return Err("provider_rejected");
     }
-    match value["data"].take() {
-        Value::Array(rows) if rows.len() <= limit => Ok(rows),
-        Value::Array(_) => Err("provider_page_limit_not_honored"),
-        _ => Err("provider_response_invalid"),
-    }
+    value.as_object_mut()
+        .and_then(|object| object.remove("data"))
+        .ok_or("provider_response_invalid")
 }
 
 fn transfer_id(value: &Value) -> Option<String> {

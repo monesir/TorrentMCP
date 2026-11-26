@@ -94,3 +94,16 @@ handling, pending/cache-miss cases and read-only status offline. Existing
 Real-Debrid regressions remain in `test_execution.py`. Paid-account end-to-end
 availability, quota and subscription behavior require a real user account;
 passing fixture tests does not establish those live properties.
+
+### Checking TorBox cache for search results
+
+Search the relevant sources first, then pass the matching result indices and
+references to `torbox_cache`. It extracts the v1 hash from the reference and
+checks up to 80 candidates in one batch via TorBox `checkcached`. Results
+identify each candidate by its search index and give the reported byte size
+when available. A failed request gives `unknown`; a reference without a
+known v1 hash gives `not_checkable`.
+
+`provider_library` is for existing transfers in the user's account.
+`torbox_cache` opens no transfer, resolves no download link and leaves the
+release and any later execution to the agent.

@@ -68,6 +68,10 @@ stream can enqueue it at the provider and requires explicit allow_provider_downl
 For an existing ready cloud transfer, provider_files lists exact files without adding anything. \
 Choose a file and use inspect_stream.provider_file to read it directly without Torrentio. \
 TorBox supports exact info_hash_v1 lookup in the existing library; never treat a library miss as permission to enqueue.\n\
+For a request to find a TorBox-cached release, search the relevant public sources first, then call torbox_cache in a batch \
+with the selected result indices and references. This uses TorBox checkcached directly, without Torrentio or account library lookup. \
+Only cached means TorBox reported a hit; unknown or not_checkable does not mean not cached. Use provider_library for tasks about \
+the user's existing transfers. Keep info hashes and file checksums in tool inputs and records, and show them in chat only when explicitly asked.\n\
 \n\
 If timing_status is unknown or reference sampling failed, report that subtitle timing is unverified. \
 Downloading, repairing encoding or seeing plausible timestamps never proves synchronization. \
@@ -330,6 +334,9 @@ impl Shared {
     }
 
     async fn call(&self, tool: &str, arguments: Value, cancel: CancellationToken) -> Value {
+        if tool == "torbox_cache" {
+            return native_result(crate::torbox_cache::call(arguments, cancel).await);
+        }
         if tool == crate::mcp_dashboard::NAME {
             return crate::mcp_dashboard::call(arguments).unwrap_or_else(tool_error);
         }
@@ -475,7 +482,7 @@ fn native_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
 }
 
-const TOOL_NAMES: [&str; 22] = [
+const TOOL_NAMES: [&str; 23] = [
     "find",
     "search",
     "torrent_files",
@@ -497,6 +504,7 @@ const TOOL_NAMES: [&str; 22] = [
     "monitor_list",
     "monitor_check",
     "provider_library",
+    "torbox_cache",
     crate::mcp_dashboard::NAME,
 ];
 
@@ -781,8 +789,14 @@ fn tools() -> Value {
     ]);
     result.as_array_mut().unwrap().push(json!({
         "name":"provider_library",
-        "description":"List and filter existing TorBox account transfers by case-insensitive name substring, exact v1 hash or ready status. Continue with next_offset. Results report account evidence and transfer IDs, without generating signed links or adding anything. Use provider_files with the exact chosen transfer ID to list its files.",
+        "description":"List or filter the user's existing TorBox account transfers when asked about their own library. Continue with next_offset. Reports account transfer IDs and readiness. To check whether a public search result is cached, use torbox_cache.",
         "inputSchema":crate::provider_library::schema(),
+        "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}
+    }));
+    result.as_array_mut().unwrap().push(json!({
+        "name":"torbox_cache",
+        "description":"Check TorBox public torrent cache for candidate releases already found by the agent. Pass each search result index and reference; the tool extracts the v1 hash and checks all unique hashes via the official checkcached endpoint. Returns availability and reported size by index, using the configured TorBox key. No Torrentio, account listing, adding torrents, or generating links. Use this for requests to find releases cached on TorBox.",
+        "inputSchema":crate::torbox_cache::schema(),
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}
     }));
     result.as_array_mut().unwrap().push(crate::mcp_dashboard::tool());
