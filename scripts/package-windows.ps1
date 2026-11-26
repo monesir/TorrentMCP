@@ -59,6 +59,14 @@ foreach ($notice in @('LICENSE', 'README.txt')) {
 }
 $probeVersion = & $FFprobePath -version
 if ($LASTEXITCODE -ne 0) { throw 'ffprobe runtime validation failed.' }
+$probeProtocols = & $FFprobePath -v error -protocols
+if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect ffprobe protocol support.' }
+$inputProtocols = (($probeProtocols -join "`n") -split '(?m)^Output:\s*$', 2)[0]
+foreach ($protocol in @('file', 'http', 'tcp', 'pipe')) {
+    if ($inputProtocols -notmatch "(?m)^\s*$protocol\s*$") {
+        throw "ffprobe is missing input protocol '$protocol'. Rebuild it with scripts/build-ffprobe.sh."
+    }
+}
 Push-Location -LiteralPath $workspaceRoot
 try {
     $env:TORRENT_SEARCH_TEST_PYTHON = $pythonExecutable
