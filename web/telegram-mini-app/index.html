@@ -14,6 +14,18 @@
  <a href="/" class="wordmark" dir="ltr" aria-label="TorrentX">Torrent<span>X</span></a>
  <h1>ابحث عن إصدار</h1>
 </header>
+<section id="devices" class="devices" aria-label="أجهزة التنزيل" hidden>
+ <label for="device">جهاز التنزيل</label>
+ <div class="device-line">
+  <select id="device" aria-describedby="device-status"></select>
+  <button id="pair-device" type="button">اربط جهاز</button>
+ </div>
+ <p id="device-status" class="specs" role="status"></p>
+ <div id="pair-details" hidden>
+  <p>أدخل هذا الرمز في TorrentX على جهازك. صالح لخمس دقائق.</p>
+  <output id="pair-code" dir="ltr"></output>
+ </div>
+</section>
 <form id="search">
  <label class="visually-hidden" for="query">اسم العمل</label>
  <div class="search-field">

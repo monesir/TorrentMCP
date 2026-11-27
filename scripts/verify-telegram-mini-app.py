@@ -2,7 +2,6 @@ import argparse
 import asyncio
 import hashlib
 import hmac
-import importlib.util
 import json
 from pathlib import Path
 import tempfile
@@ -13,10 +12,8 @@ from urllib.parse import urlencode
 from aiohttp import ClientTimeout
 from aiohttp.test_utils import TestClient, TestServer
 
-path = Path(__file__).resolve().parents[1] / "scripts/telegram-mini-app.py"
-spec = importlib.util.spec_from_file_location("mini_app", path)
-mini = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mini)
+import telegram_mini_app as mini
+
 TOKEN = "1234:test_token"
 URI = "magnet:?xt=urn:btih:" + "f" * 40
 

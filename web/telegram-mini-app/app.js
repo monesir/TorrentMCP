@@ -5,6 +5,11 @@ const status = document.querySelector("#status");
 const submit = document.querySelector("#search-button");
 const confirm = document.querySelector("#confirm");
 const pending = new Map();
+const devicePicker = document.querySelector("#device");
+const deviceStatus = document.querySelector("#device-status");
+let shared = false;
+let searching = false;
+let pairingTimer;
 const labels = {
  cached: "متوفر في كاش TorBox", not_cached: "غير مخزّن في TorBox",
  unknown: "الكاش غير متحقق", not_checkable: "الكاش غير قابل للتحقق",
@@ -18,7 +23,7 @@ const terminal = new Set(["completed", "failed", "cache_miss", "cancelled", "sub
 telegram?.ready();
 telegram?.expand();
 
-async function api(path, data) {
+async function request(path, data) {
  if (!telegram?.initData) throw new Error("افتح التطبيق من زر البوت داخل تيليجرام.");
  const response = await fetch(path, {
   method: data ? "POST" : "GET",
@@ -29,9 +34,89 @@ async function api(path, data) {
  if (response.status === 409) throw new Error("أكّد السماح بتجهيز النسخة على TorBox أولًا.");
  if (response.status === 429) throw new Error("فيه طلب قيد التنفيذ. جرّب بعد ما ينتهي.");
  if (response.status === 404) throw new Error("انتهت صلاحية الإصدار المختار. ابحث عنه مرة ثانية.");
+ if (response.status === 503) throw new Error("جهاز التنزيل غير متصل. افتح TorrentX على الجهاز.");
+ if (response.status === 504) throw new Error("انتهت مهلة الطلب على الجهاز.");
  if (!response.ok) throw new Error("تعذّر الاتصال بـTorrentX. تحقّق أن جهاز الـPC شغّال.");
  return response.json();
 }
+
+async function api(path, data) {
+ let result = await request(path, data);
+ while (result.pending) {
+  await new Promise(resolve => setTimeout(resolve, 1400));
+  result = await request("/api/jobs/" + result.pending);
+ }
+ if (result.error) {
+  const errors = {
+   choice_expired:"انتهت صلاحية الاختيار. ابحث مرة ثانية على نفس الجهاز.",
+   provider_confirmation_required:"أكّد تجهيز النسخة في TorBox أولًا.",
+   torrentx_unavailable:"تعذّر الوصول إلى TorrentX على الجهاز.",
+  };
+  throw new Error(errors[result.error] || "تعذّر تنفيذ الطلب على الجهاز.");
+ }
+ return result;
+}
+
+function updateSearchButton() {
+ submit.disabled = searching || (shared && !devicePicker.selectedOptions[0]?.dataset.online);
+}
+
+devicePicker.addEventListener("change", () => {
+ results.replaceChildren();
+ status.textContent = "";
+ updateSearchButton();
+});
+
+async function refreshDevices() {
+ if (!telegram?.initData) return;
+ try {
+  const response = await fetch("/api/devices", {"headers":{"X-Telegram-Init-Data":telegram.initData}});
+  if (response.status === 404) return; // Personal installation.
+  if (!response.ok) return;
+  const {devices} = await response.json();
+  if (!Array.isArray(devices)) return;
+  shared = true;
+  document.querySelector("#devices").hidden = false;
+  const previous = devicePicker.value;
+  devicePicker.replaceChildren();
+  for (const device of devices) {
+   const option = element("option", device.name + (device.online ? "" : " · غير متصل"));
+   option.value = device.id;
+   if (device.online) option.dataset.online = "yes";
+   devicePicker.append(option);
+  }
+  if (devices.some(device => device.id === previous)) devicePicker.value = previous;
+  else {
+   const online = devices.find(device => device.online);
+   if (online) devicePicker.value = online.id;
+  }
+  if (previous && previous !== devicePicker.value) results.replaceChildren();
+  deviceStatus.textContent = devices.length ? "" : "اربط جهازك حتى تبدأ البحث.";
+  updateSearchButton();
+ } catch {
+  if (shared) deviceStatus.textContent = "تعذّر تحديث الأجهزة.";
+ }
+}
+
+document.querySelector("#pair-device").addEventListener("click", async event => {
+ const button = event.currentTarget;
+ button.disabled = true;
+ try {
+  const result = await api("/api/pair-code", {});
+  document.querySelector("#pair-code").textContent = result.code.slice(0,5) + "-" + result.code.slice(5);
+  const details = document.querySelector("#pair-details");
+  details.hidden = false;
+  clearTimeout(pairingTimer);
+  pairingTimer = setTimeout(() => { details.hidden = true; }, result.expires_in * 1000);
+ } catch (error) {
+  deviceStatus.textContent = error.message;
+ } finally {
+  button.disabled = false;
+ }
+});
+
+refreshDevices();
+setInterval(refreshDevices, 5000);
 
 function element(tag, text, className) {
  const node = document.createElement(tag);
@@ -87,7 +172,7 @@ async function download(item, button, receipt) {
  button.disabled = true;
  receipt.textContent = "جارٍ إرسال الطلب…";
  try {
-  const response = await api("/api/download", {id:item.id, allow_provider_download:item.cache !== "cached"});
+  const response = await api("/api/download", {id:item.id, device:item.device, allow_provider_download:item.cache !== "cached"});
   renderReceipt(response, item, button, receipt);
  } catch (error) {
   receipt.textContent = error.message;
@@ -109,7 +194,7 @@ function renderReceipt(response, item, button, receipt) {
   setTimeout(async () => {
    if (!receipt.isConnected) return;
    try {
-    renderReceipt(await api("/api/download/" + item.id), item, button, receipt);
+    renderReceipt(await api("/api/download/" + item.id + (item.device ? "?device=" + encodeURIComponent(item.device) : "")), item, button, receipt);
    } catch {
     receipt.textContent += " · التحديث غير متاح";
    }
@@ -122,18 +207,21 @@ function renderReceipt(response, item, button, receipt) {
 form.addEventListener("submit", async event => {
  event.preventDefault();
  results.replaceChildren();
- submit.disabled = true;
+ searching = true;
+ updateSearchButton();
  status.textContent = "جارٍ البحث وفحص الكاش…";
- const data = Object.fromEntries(new FormData(form));
+ const device = shared ? devicePicker.value : undefined;
+ const data = {...Object.fromEntries(new FormData(form)), device};
  try {
   const report = await api("/api/search", data);
-  results.replaceChildren(...report.releases.map(release));
+  results.replaceChildren(...report.releases.map(item => release({...item, device})));
   status.textContent = report.releases.length
    ? String(report.releases.length) + " إصدار" + (report.partial ? " · بعض المصادر لم تستجب" : "")
    : report.failed ? "مصادر البحث لم تستجب. جرّب مرة ثانية." : "ما حصلنا إصدارات للاسم هذا.";
  } catch (error) {
   status.textContent = error.message;
  } finally {
-  submit.disabled = false;
+  searching = false;
+  updateSearchButton();
  }
 });

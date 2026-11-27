@@ -47,3 +47,12 @@ dialog { width: min(calc(100% - 2rem), 30rem); background: var(--surface); color
 dialog::backdrop { background: #000b; }
 dialog p { color: var(--dim); overflow-wrap: anywhere; }
 .actions { display: flex; gap: .6rem; }
+
+.devices { margin-block-end: 1rem; padding-block-end: .85rem; border-block-end: 1px solid var(--stroke); }
+.devices label { display: block; font-size: .9rem; margin-block-end: .4rem; }
+.device-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem; }
+.device-line select { width: 100%; padding: .45rem .65rem; border: 1px solid var(--stroke); border-radius: .45rem; color: var(--ink); background: var(--surface); font: inherit; }
+#device-status { margin-block-start: .4rem; }
+#pair-details { padding: .65rem .85rem; margin-block-start: .55rem; background: var(--surface); border-inline-start: 3px solid var(--tint); }
+#pair-details p { margin-block: 0 .4rem; color: var(--dim); font-size: .86rem; }
+#pair-code { display: inline-block; color: var(--tint); font: 700 1.35rem Consolas, monospace; letter-spacing: .13em; user-select: all; }
