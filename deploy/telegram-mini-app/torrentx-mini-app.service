@@ -1,0 +1,21 @@
+[Unit]
+Description=TorrentX shared Telegram Mini App
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=torrentx-mini-app
+WorkingDirectory=/opt/torrentx-mini-app/current
+Environment=PYTHONPATH=/opt/torrentx-mini-app/current/deps
+EnvironmentFile=/etc/torrentx-mini-app/bot.env
+ExecStart=/usr/bin/python3 -B scripts/telegram-mini-app-shared.py --state /var/lib/torrentx-mini-app/shared.sqlite
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

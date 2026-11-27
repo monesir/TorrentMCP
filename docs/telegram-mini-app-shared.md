@@ -33,3 +33,11 @@ python -B scripts/telegram-mini-app-device.py --origin https://mini.example.com 
 ## التحقق
 
 يشغّل scripts/verify-telegram-mini-app-shared.py حسابين وجهازين عبر HTTPS بشهادة اختبار. الخيار --trx يفحص البحث وكاش TorBox عبر TorrentX الفعلي. الخيار --download-fixture يرسل مقطعًا تجريبيًا مرخصًا إلى المحمّل الفعلي ويتحقق من بصمته. الاختبار التجريبي للتنزيل لا يضيف تورنتًا إلى TorBox.
+
+## نشر بوابة TorrentX
+
+عنوان البوابة هو https://torrentx.onsiyan.com. ملفات systemd وNginx ومواصفات تبعية Python موجودة في `deploy/telegram-mini-app`. مسار الإصدار النشط هو `/opt/torrentx-mini-app/current` ويشير إلى إصدار تحت `/opt/torrentx-mini-app/releases`. يحتوي الإصدار على `scripts/telegram-mini-app-shared.py` و`scripts/telegram_mini_app.py` و`web/telegram-mini-app`، وتوضع تبعيات Python في `deps`. البوابة وحدها تعمل أيضًا على Python 3.10 مع SQLite 3.35 أو أحدث. يظل Python 3.11 الحد الأدنى لموصل الجهاز.
+
+يقرأ systemd توكن البوت من `/etc/torrentx-mini-app/bot.env` بصلاحية قراءة للمالك root، ويحفظ قاعدة البيانات في `/var/lib/torrentx-mini-app`. يخدم Nginx شهادة Let's Encrypt، ويحوّل HTTP إلى HTTPS، ويبقي مسار التحقق `/.well-known/acme-challenge/` متاحًا لتجديد الشهادة عبر Certbot. يستقبل تطبيق البوابة الطلبات على واجهة loopback.
+
+بعد تثبيت الإصدار، تحقّق من وصول الصفحة وملفاتها على HTTPS ومن استجابة `/api/devices` بالرمز 401 عند غياب هوية Telegram. تحقّق من قيمة `getChatMenuButton` بعد تحديث الزر؛ يعرض Telegram زرًا خاصًا بالمحادثة إذا وُجد. يمكن ضبط الزر الافتراضي من BotFather عبر `/setmenubutton`.
