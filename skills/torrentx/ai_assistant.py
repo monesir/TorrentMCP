@@ -10,7 +10,7 @@ MAX_REQUEST_BYTES = 16 * 1024 * 1024
 
 
 def execute_user_action(text, debrid_mode="auto", allow_upscale=False):
-    """Compatibility adapter for the existing GUI/bots, never a prose intent parser."""
+    """Parse an explicit JSON request from the optional desktop window."""
     try:
         request = json.loads(text)
     except (ValueError, TypeError):
@@ -23,13 +23,8 @@ def execute_user_action(text, debrid_mode="auto", allow_upscale=False):
     return True, json.dumps(result, ensure_ascii=False)
 
 
-def query_ollama(prompt):
-    """Legacy bot import: the executor does not infer actions or issue chat claims."""
-    return execute_user_action(prompt)[1]
-
-
 def run_chat_gui():
-    """Optional UI/bot clients use the same contract as a shell agent."""
+    """Open the optional desktop window for the JSON executor."""
     import threading
     import tkinter as tk
     from tkinter import scrolledtext

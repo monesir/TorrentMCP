@@ -13,13 +13,6 @@ tools. MCP supplies `schema_version` and `operation`; omit them from tool
 arguments. Native `torrentx agent` keeps its original research operations.
 The Python JSON CLI below remains available without MCP.
 
-Optional Telegram/Discord adapters accept this same JSON contract. Their help
-does not promise natural-language search or automatic release selection. Install
-their separate dependencies in a virtual environment with
-`python -m pip install -r requirements-bots.txt` beside the skill, then run
-`run_all_bots.py` using that environment. `bot_config.json` follows
-`TORRENTX_CONFIG_DIR` (default `~/.gemini/config`); an existing file beside the
-bot scripts remains a read-only fallback until settings are saved to the profile.
 Updating one bot's settings preserves the other bot's settings and the legacy
 file. Callback tests use local fake messages; authenticating a real bot still
 requires its own configured token.
