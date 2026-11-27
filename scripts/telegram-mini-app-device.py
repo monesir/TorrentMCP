@@ -10,7 +10,7 @@ import re
 import ssl
 from urllib.parse import urlsplit
 
-from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, web
+from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, ThreadedResolver, web
 
 from telegram_mini_app import Choices, JOB_ID, MiniApp, ToolError, TorrentX
 
@@ -128,7 +128,9 @@ async def pair(http, origin, path, device_name):
 
 async def start(args, origin):
     tls = ssl.create_default_context(cafile=args.ca_file)
-    async with ClientSession(connector=TCPConnector(ssl=tls), timeout=ClientTimeout(total=12)) as http:
+    # Use system DNS so the connector follows the same Windows resolver as the OS.
+    connector = TCPConnector(ssl=tls, resolver=ThreadedResolver())
+    async with ClientSession(connector=connector, timeout=ClientTimeout(total=12)) as http:
         if args.pair:
             await pair(http, origin, args.state, args.name)
         config = settings(args.state)
