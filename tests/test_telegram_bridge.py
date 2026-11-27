@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -7,9 +8,8 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/torrentx"))
-from telegram_acp import AgentError, Antigravity, permission_outcome
+from telegram_agent import AgentError, Antigravity, TOKEN_ENV
 from telegram_bridge import Cursor, TelegramError, handle
-from telegram_mcp import allowed, filter_tools
 
 
 def update(update_id=41, sender=9, chat_type="private", text="حمّل الفيلم على البي سي"):
@@ -60,81 +60,51 @@ class BridgeTests(unittest.TestCase):
         handle(update(), {9}, self.cursor, self.agent, self.out)
         self.assertEqual(self.out.send.call_args.args[2], "النتيجة [رابط محجوب] و [بصمة محجوبة]")
 
-    def test_acp_approval_is_exact_and_limited_to_the_current_session(self):
-        request = {"sessionId":"current", "toolCall":{
-            "toolCallId":"tool-1", "kind":"other", "status":"pending", "name":"mcp_trx_telegram_download",
-        }, "options":[{"kind":"allow_always","optionId":"always"},{"kind":"allow_once","optionId":"once"}]}
-        self.assertEqual(permission_outcome(request, "current"), {"outcome":"selected","optionId":"once"})
-        self.assertEqual(permission_outcome(request, "other"), {"outcome":"cancelled"})
-        self.assertEqual(permission_outcome(request, None), {"outcome":"cancelled"})
-        for name in ("shell", "mcp_other_download", "mcp_trx_download", "mcp_trx_telegram_download_extra"):
-            request["toolCall"]["name"] = name
-            self.assertEqual(permission_outcome(request, "current"), {"outcome":"cancelled"})
+    def test_agent_preserves_user_messages_and_resumes_their_existing_session(self):
+        call = Antigravity(Path("agy.exe"), self.database.parent, 15, "test-model")
+        sessions = {}
+        sent = []
 
-    def test_session_mcp_exposes_and_forwards_only_the_scoped_tools(self):
-        core = {"name":"download","inputSchema":{"type":"object","required":["reference"]}}
-        reply = {"result":{"tools":[core,{"name":"play"},{"name":"storage"}]}}
-        self.assertEqual(filter_tools(reply)["result"]["tools"], [core])
-        self.assertTrue(allowed({"method":"tools/call","params":{"name":"download"}}))
-        self.assertFalse(allowed({"method":"tools/call","params":{"name":"play"}}))
-        self.assertFalse(allowed({"method":"tools/call","params":{"name":["download"]}}))
+        def complete(command, **options):
+            self.assertNotIn(TOKEN_ENV, options["env"])
+            self.assertNotIn("--mode", command)
+            settings = json.loads(command[command.index("--settings") + 1])
+            self.assertEqual(settings, {"permissions":{"allow":["mcp(trx/*)"]}})
+            request = json.loads(options["input"])
+            user_id = int(options["cwd"].name)
+            existing = command[command.index("--conversation") + 1] if "--conversation" in command else None
+            self.assertEqual(existing, sessions.get(user_id))
+            if not existing:
+                sessions[user_id] = str(uuid4())
+            text = request["message"]["content"]
+            sent.append(text)
+            result = {"status":"SUCCESS","conversation_id":sessions[user_id],"response":text}
+            options["stdout"].write(json.dumps({"event":"result","result":result}).encode() + b"\n")
+            return Mock(returncode=0)
 
-    def test_acp_reuses_users_session_and_resumes_it_after_restart(self):
-        clients = [Mock(), Mock()]
-        with patch("telegram_acp.AcpClient", side_effect=clients) as factory:
-            call = Antigravity(Path("agy.exe"), Path("torrentx.exe"), self.database.parent, 15)
-            methods = []
-
-            def respond(method, params, _deadline, chunks=None):
-                methods.append((method, params))
-                if method == "initialize":
-                    return {"protocolVersion": 1}
-                if method == "session/new":
-                    return {"sessionId": str(uuid4())}
-                if method == "session/prompt":
-                    current = json.loads(params["prompt"][0]["text"].splitlines()[-1])
-                    chunks.append(json.dumps({"request_id":current["request_id"],"reply":current["text"]}))
-                    return {"stopReason":"end_turn"}
-                return {}
-
-            for child in clients:
-                child.rpc.side_effect = respond
+        with patch.dict(os.environ, {TOKEN_ENV:"private"}), patch(
+            "telegram_agent.subprocess.run", side_effect=complete
+        ):
             self.assertEqual(call.ask(9, "ابحث", self.cursor), "ابحث")
-            session = self.cursor.session(9)
-            self.assertEqual(call.ask(9, "الخيار الثاني", self.cursor), "الخيار الثاني")
             self.assertEqual(call.ask(8, "طلب آخر", self.cursor), "طلب آخر")
-            self.assertNotEqual(session, self.cursor.session(8))
-            self.assertEqual(factory.call_count, 1)
-            call.close()
-            self.assertEqual(call.ask(9, "تحميل", Cursor(self.database)), "تحميل")
-            self.assertEqual(factory.call_count, 2)
-            self.assertEqual([p["sessionId"] for m,p in methods if m == "session/resume"], [session])
-            sent = [p["sessionId"] for m,p in methods if m == "session/prompt"]
-            self.assertEqual(sent, [session,session,self.cursor.session(8),session])
-            configured = [p for m,p in methods if m == "session/new"]
-            self.assertEqual(configured[0]["mcpServers"][0]["name"], "trx_telegram")
-            self.assertNotEqual(configured[0]["cwd"], configured[1]["cwd"])
+            self.assertEqual(call.ask(9, "الخيار الثاني", Cursor(self.database)), "الخيار الثاني")
+        self.assertNotEqual(self.cursor.session(9), self.cursor.session(8))
+        self.assertEqual(sent, ["ابحث", "طلب آخر", "الخيار الثاني"])
 
-    def test_acp_never_replays_when_answer_is_stale(self):
-        with patch("telegram_acp.AcpClient") as factory:
-            child = factory.return_value
-            methods = []
-            def respond(method, params, _deadline, chunks=None):
-                methods.append(method)
-                if method == "initialize":
-                    return {"protocolVersion":1}
-                if method == "session/new":
-                    return {"sessionId":str(uuid4())}
-                if method == "session/prompt":
-                    chunks.append('{"request_id":"stale","reply":"downloaded"}')
-                    return {"stopReason":"end_turn"}
-                return {}
-            child.rpc.side_effect = respond
-            client = Antigravity(Path("agy.exe"), Path("torrentx.exe"), self.database.parent, 15)
+    def test_agent_does_not_replay_an_empty_final_reply(self):
+        call = Antigravity(Path("agy.exe"), self.database.parent, 15)
+        session = str(uuid4())
+
+        def complete(_command, **options):
+            result = {"status":"SUCCESS","conversation_id":session,"response":""}
+            options["stdout"].write(json.dumps({"event":"result","result":result}).encode() + b"\n")
+            return Mock(returncode=0)
+
+        with patch("telegram_agent.subprocess.run", side_effect=complete) as runner:
             with self.assertRaises(AgentError):
-                client.ask(9, "حمّل الفيلم", self.cursor)
-            self.assertEqual(methods.count("session/prompt"), 1)
-            child.close.assert_called_once()
+                call.ask(9, "حمّل الفيلم", self.cursor)
+            runner.assert_called_once()
+        self.assertEqual(self.cursor.session(9), session)
 
 
 if __name__ == "__main__":

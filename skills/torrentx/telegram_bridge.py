@@ -15,7 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from telegram_acp import AgentError, Antigravity, TOKEN_ENV
+from telegram_agent import AgentError, Antigravity, TOKEN_ENV
 
 
 class TelegramError(RuntimeError):
@@ -140,7 +140,7 @@ def handle(update, allowed, cursor, agent, telegram):
     try:
         answer = agent.ask(chat, text, cursor)
     except AgentError as error:
-        print(f"Antigravity ACP: {error}", file=sys.stderr)
+        print(f"Antigravity: {error}", file=sys.stderr)
         answer = ("ما قدرت أتحقق من نتيجة الطلب. إذا كان تنزيلًا، تحقّق من حالته "
                   "قبل إعادة الطلب.")
     answer = re.sub(r"(?i)(?:https?://|magnet:\?)\S+", "[رابط محجوب]", answer)
@@ -170,7 +170,6 @@ def listen(telegram, allowed, cursor, agent):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--agy", required=True, type=Path, help="Absolute path to the Antigravity CLI")
-    parser.add_argument("--trx", required=True, type=Path, help="Absolute path to torrentx.exe")
     parser.add_argument("--workspace", required=True, type=Path, help="Dedicated Antigravity working directory")
     parser.add_argument("--state", required=True, type=Path, help="SQLite state file for this bot")
     parser.add_argument("--user-id", required=True, action="append", type=int, help="Allowed Telegram user ID")
@@ -180,11 +179,11 @@ def main(argv=None):
     token = os.environ.get(TOKEN_ENV, "")
     if not token:
         parser.error(f"Set {TOKEN_ENV} in the service environment.")
-    if any(not path.is_absolute() or not path.is_file() for path in (args.agy, args.trx)) or not args.workspace.is_dir():
-        parser.error("--agy and --trx must be absolute executable paths and --workspace an existing directory.")
+    if not args.agy.is_absolute() or not args.agy.is_file() or not args.workspace.is_dir():
+        parser.error("--agy must be an absolute executable path and --workspace an existing directory.")
     if any(user <= 0 for user in args.user_id) or not 15 <= args.timeout <= 900:
         parser.error("Provide positive --user-id values and a timeout in 15..900 seconds.")
-    agent = Antigravity(args.agy, args.trx, args.workspace.resolve(), args.timeout, args.model)
+    agent = Antigravity(args.agy, args.workspace.resolve(), args.timeout, args.model)
     try:
         listen(Telegram(token), set(args.user_id), Cursor(args.state), agent)
     except KeyboardInterrupt:
@@ -195,8 +194,6 @@ def main(argv=None):
     except ValueError:
         print("Invalid bridge configuration.", file=sys.stderr)
         return 1
-    finally:
-        agent.close()
 
 
 if __name__ == "__main__":
