@@ -91,15 +91,17 @@ class Cursor:
             db.execute("UPDATE cursor SET next_offset = 0 WHERE updated_at < ?", (int(time.time()) - 6 * 86400,))
             return db.execute("SELECT next_offset FROM cursor WHERE id = 1").fetchone()[0]
 
-    def claim(self, update_id):
+    def claim(self, update_id, *, reset_user=None):
         # Persist before dispatch. An interrupted download must not be
         # repeated because Telegram re-delivered an unacknowledged update.
         with closing(self.open()) as db, db:
-            return db.execute(
+            claimed = db.execute(
                 "UPDATE cursor SET next_offset = ?, updated_at = ? WHERE id = 1 AND next_offset <= ?",
                 (update_id + 1, int(time.time()), update_id),
             ).rowcount == 1
-
+            if claimed and reset_user is not None:
+                db.execute("DELETE FROM sessions WHERE user_id = ?", (reset_user,))
+            return claimed
 
     def session(self, user_id):
         with closing(self.open()) as db:
@@ -131,12 +133,16 @@ def private_request(update, allowed):
 
 
 def handle(update, allowed, cursor, agent, telegram):
-    if not cursor.claim(update["update_id"]):
-        return False
     request = private_request(update, allowed)
+    reset = request is not None and request[2].strip() == "/new"
+    if not cursor.claim(update["update_id"], reset_user=request[0] if reset else None):
+        return False
     if request is None:
         return False
     chat, message_id, text = request
+    if reset:
+        telegram.send(chat, message_id, "تم. رسالتك الجاية بتبدأ محادثة جديدة مع Antigravity.")
+        return True
     try:
         answer = agent.ask(chat, text, cursor)
     except AgentError as error:

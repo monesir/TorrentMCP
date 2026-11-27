@@ -43,6 +43,32 @@ class BridgeTests(unittest.TestCase):
         self.agent.ask.assert_not_called()
         self.out.send.assert_not_called()
 
+    def test_new_resets_only_the_senders_session_and_ignores_replays(self):
+        self.cursor.save_session(9, str(uuid4()))
+        other_session = str(uuid4())
+        self.cursor.save_session(8, other_session)
+        message = update(text="/new")
+        self.assertTrue(handle(message, {9, 8}, self.cursor, self.agent, self.out))
+        self.assertIsNone(Cursor(self.database).session(9))
+        self.assertEqual(self.cursor.session(8), other_session)
+        self.agent.ask.assert_not_called()
+        self.out.send.assert_called_once()
+        self.assertIn("محادثة جديدة", self.out.send.call_args.args[2])
+        next_session = str(uuid4())
+        self.cursor.save_session(9, next_session)
+        self.assertFalse(handle(message, {9, 8}, Cursor(self.database), self.agent, self.out))
+        self.assertEqual(self.cursor.session(9), next_session)
+
+    def test_new_from_group_or_unapproved_sender_does_not_reset_history(self):
+        original = str(uuid4())
+        self.cursor.save_session(9, original)
+        self.assertFalse(handle(update(sender=8, text="/new"), {9}, self.cursor, self.agent, self.out))
+        self.assertFalse(handle(update(42, chat_type="supergroup", text="/new"),
+                                {9}, self.cursor, self.agent, self.out))
+        self.assertEqual(self.cursor.session(9), original)
+        self.agent.ask.assert_not_called()
+        self.out.send.assert_not_called()
+
     def test_uncertain_reply_does_not_repeat_an_agent_action(self):
         self.out.send.side_effect = TelegramError()
         with self.assertRaises(TelegramError):
