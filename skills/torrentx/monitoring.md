@@ -1,6 +1,14 @@
 # Episode follow-up for an agent
 
 `series_monitor.py` stores tracking progress and prepares the next episode request.
+
+In MCP, use `monitor_manage` with the exact title and season. Actions are
+`add`, `update`, `pause`, `resume`, `record` and `refresh`. For a local
+download, pass the episode, download job and matching watcher job to
+`record`, then use `refresh` to save verified completion. For a completed
+remote download, pass the episode and download job. The tool verifies the
+remote receipt before advancing. Use `monitor_list` and `monitor_check`
+for read-only inspection.
 The agent researches the identity, searches chosen sources, selects the exact
 release/files and calls the independent download tools. `check` does not search
 the recent Real-Debrid library, pick a release, download subtitles or start a

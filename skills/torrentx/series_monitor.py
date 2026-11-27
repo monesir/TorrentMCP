@@ -167,6 +167,10 @@ def _job(identifier, operation):
 
 @locked_update
 def record_submission(title, season, episode, download_job_id, watch_job_id, replace_failed=False):
+    return _record_submission(title, season, episode, download_job_id, watch_job_id, replace_failed)
+
+
+def _record_submission(title, season, episode, download_job_id, watch_job_id, replace_failed):
     cfg = load_config()
     shows = [show for show in cfg.get('tracked_shows', [])
              if show.get('title', '').casefold() == title.strip().casefold() and show.get('season') == season]
@@ -227,6 +231,86 @@ def _refresh_progress(show):
                 completed_episodes=sorted(episode for episode in completed if episode > last),
                 pending_downloads=pending)
     return states
+
+
+def manage(request):
+    if request["action"] == "record" and "watch_job_id" not in request:
+        from execution import status
+        download = _job(request["download_job_id"], "download")
+        if not download.get("remote_host"):
+            raise ValueError("Local downloads require a matching watch_job_id")
+        completed = status({"job_id": request["download_job_id"]})
+        if completed.get("state") != "completed" or completed.get("completion_confirmed") is not True:
+            raise ValueError("Remote download completion has not been confirmed")
+        return _record_remote_progress(request)
+    return _manage(request)
+
+
+@locked_update
+def _record_remote_progress(request):
+    config = load_config()
+    matches = [item for item in config["tracked_shows"]
+               if item.get("title", "").strip().casefold() == request["title"].strip().casefold()
+               and item.get("season") == request["season"]]
+    if len(matches) != 1:
+        raise ValueError("Choose exactly one registered show and season")
+    show = matches[0]
+    episode = request["episode"]
+    first = int(show.get("last_downloaded_episode", 0)) + 1
+    if episode < first or episode in show.get("completed_episodes", []):
+        return {"state": "already_recorded", "episode": episode}
+    if episode >= first + int(show.get("episodes_per_drop", 1)):
+        raise ValueError("Episode is outside the currently requested release range")
+    if any(item["episode"] == episode for item in show.get("pending_downloads", [])):
+        raise ValueError("An existing watcher already tracks this episode")
+    job_id = request["download_job_id"]
+    if any(job_id in item.get("remote_episode_jobs", {}).values() for item in config["tracked_shows"]):
+        raise ValueError("This remote download already supports another recorded episode")
+    show.setdefault("remote_episode_jobs", {})[str(episode)] = job_id
+    show.setdefault("completed_episodes", []).append(episode)
+    _refresh_progress(show)
+    save_config(config)
+    return {"state": "completed", "episode": episode,
+            "next_expected_episode": show["next_expected_episode"], "completion_confirmed": True}
+
+
+@locked_update
+def _manage(request):
+    """Mutate one exact title and season while preserving tracker credentials."""
+    action = request["action"]
+    title = request["title"].strip()
+    season = request["season"]
+    if action == "record":
+        # record_submission also has a public, independently locked entry point.
+        return _record_submission(title, season, request["episode"], request["download_job_id"],
+                                  request["watch_job_id"], request.get("replace_failed", False))
+    config = load_config()
+    matches = [item for item in config["tracked_shows"]
+               if item.get("title", "").strip().casefold() == title.casefold() and item.get("season") == season]
+    if len(matches) > 1 or (action == "add" and matches) or (action != "add" and not matches):
+        raise ValueError("Select one existing follow-up, or add a title and season that are not tracked")
+    if action == "add":
+        last = request.get("current_episode", 0)
+        show = {"title": title, "season": season, "active": True,
+                "last_downloaded_episode": last, "next_expected_episode": last + 1,
+                "episodes_per_drop": 1, "source_type": "debrid"}
+        config["tracked_shows"].append(show)
+    else:
+        show = matches[0]
+    if action in ("add", "update"):
+        for key in ("quality", "source_type", "tracker_name", "episodes_per_drop", "air_day", "release_window"):
+            if key in request:
+                show[key] = request[key]
+        if show.get("source_type") not in ("private", "private_tracker"):
+            show.pop("tracker_name", None)
+    elif action in ("pause", "resume"):
+        show["active"] = action == "resume"
+    elif action == "refresh":
+        _refresh_progress(show)
+    save_config(config)
+    return {"state": "completed", "action": action,
+            "show": {key: show[key] for key in ("title", "season", "active", "last_downloaded_episode",
+                     "next_expected_episode", "episodes_per_drop", "quality", "source_type") if key in show}}
 
 
 def process_show_episode(show_entry):

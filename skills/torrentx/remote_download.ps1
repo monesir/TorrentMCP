@@ -50,22 +50,111 @@ function Get-DownloadEngine {
     @{ client = 'powershell' }
 }
 
-function Invoke-Download($engine, [string]$url, [string]$part) {
+function Get-HttpMetadata([string]$url) {
+    try {
+        $http = [Net.HttpWebRequest]::Create($url)
+        $http.Method = 'HEAD'
+        $http.Timeout = 5000
+        $response = $http.GetResponse()
+        try {
+            $tag = $response.Headers['ETag']
+            if ($tag -notmatch '^"[^\x00-\x1f"]*"$') { $tag = $null }
+            @{ etag=$tag; length=$response.ContentLength }
+        } finally { $response.Dispose() }
+    } catch { @{} }
+}
+
+function Read-PartialLength([string]$part) {
+    if ([IO.File]::Exists($part)) { return [int64](Get-Item -LiteralPath $part).Length }
+    return [int64]0
+}
+
+function Receive-WithPowerShell([string]$url, [string]$part, [string]$tag) {
+    $offset = Read-PartialLength $part
+    $http = [Net.HttpWebRequest]::Create($url)
+    $http.Timeout = 30000
+    $http.ReadWriteTimeout = 30000
+    if ($offset -gt 0) {
+        $http.AddRange($offset)
+        $http.Headers['If-Range'] = $tag
+    }
+    $response = $http.GetResponse()
+    try {
+        if ($offset -gt 0 -and ([int]$response.StatusCode -ne 206 -or
+            $response.Headers['Content-Range'] -notmatch ('^bytes ' + $offset + '-\d+/\d+$'))) {
+            throw 'Server did not accept the requested byte range'
+        }
+        if ($tag -and $response.Headers['ETag'] -cne $tag) { throw 'HTTP representation changed' }
+        $mode = if ($offset -gt 0) { [IO.FileMode]::Append } else { [IO.FileMode]::Create }
+        $file = [IO.File]::Open($part, $mode, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+        try {
+            $stream = $response.GetResponseStream()
+            try { $stream.CopyTo($file) } finally { $stream.Dispose() }
+        } finally { $file.Dispose() }
+        if ($response.ContentLength -ge 0 -and (Read-PartialLength $part) -ne ($offset + $response.ContentLength)) {
+            throw 'Incomplete HTTP response'
+        }
+    } finally { $response.Dispose() }
+}
+
+function Invoke-Download($engine, [string]$url, [string]$part, [string]$tag) {
     if ($engine.client -eq 'powershell') {
-        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $part
+        Receive-WithPowerShell $url $part $tag
         return
     }
     if ($engine.client -eq 'aria2') {
         # aria2 uses per-item paths for input-file URLs. The system resolver
         # handles the host's IPv4/IPv6 routing without an extra DNS client.
-        @($url, "  dir=$([IO.Path]::GetDirectoryName($part))", "  out=$([IO.Path]::GetFileName($part))") |
-            & $engine.executable --no-conf --async-dns=false --input-file=- --follow-torrent=false --follow-metalink=false --file-allocation=none --auto-file-renaming=false --allow-overwrite=false --max-tries=3 --timeout=30 --summary-interval=0 --console-log-level=error *> $null
+        $lines = @($url, "  dir=$([IO.Path]::GetDirectoryName($part))", "  out=$([IO.Path]::GetFileName($part))")
+        if ($tag) { $lines += "  header=If-Match: $tag" }
+        $lines | & $engine.executable --no-conf --async-dns=false --input-file=- --follow-torrent=false --follow-metalink=false --file-allocation=none --split=1 --continue=true --auto-file-renaming=false --allow-overwrite=false --max-tries=1 --timeout=30 --summary-interval=0 --console-log-level=error *> $null
     } else {
         # Prevent curl config syntax from interpreting URL characters.
         $escaped = $url.Replace('\','\\').Replace('"','\"')
-        "url = ""$escaped""" | & $engine.executable -q --config - --fail --silent --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --retry 2 --output $part *> $null
+        $config = @("url = ""$escaped""")
+        $options = @()
+        if ($tag) {
+            $escapedTag = $tag.Replace('\','\\').Replace('"','\"')
+            $config += "header = ""If-Match: $escapedTag"""
+        }
+        if ((Read-PartialLength $part) -gt 0) {
+            $options += @('--continue-at', '-')
+            if ($tag) { $config += "header = ""If-Range: $escapedTag""" }
+        }
+        $config | & $engine.executable -q --config - --fail --silent --location --proto '=https' --proto-redir '=https' --connect-timeout 15 @options --output $part *> $null
     }
     if ($LASTEXITCODE -ne 0) { throw 'The selected downloader reported failure' }
+}
+
+function Receive-File($engine, [string]$url, [string]$part, $metadata, [int64]$expected) {
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        if ($attempt -gt 0 -and (-not $metadata.etag -or $attempt -eq 2)) {
+            # Restart if the representation cannot be bound to a strong ETag,
+            # or the server rejected the previous attempt to resume by range.
+            [IO.File]::Delete($part)
+            [IO.File]::Delete("$part.aria2")
+        }
+        try {
+            Invoke-Download $engine $url $part $metadata.etag
+            $length = Read-PartialLength $part
+            if (-not [IO.File]::Exists($part) -or ($expected -gt 0 -and $length -ne $expected)) {
+                throw 'Downloaded size does not match'
+            }
+            return $length
+        } catch {
+            if ($attempt -eq 2) { throw }
+            Start-Sleep -Seconds 1
+        }
+    }
+}
+
+function Get-TransferBytes($result) {
+    $bytes = [int64]0
+    foreach ($item in $result.submissions) {
+        if ($item.state -eq 'completed') { $bytes += [int64]$item.size_bytes }
+        elseif ($item.state -eq 'downloading') { $bytes += Read-PartialLength "$($item.target_path).$JobId.part" }
+    }
+    return $bytes
 }
 
 if ($Action -eq 'status') {
@@ -86,6 +175,18 @@ if ($Action -eq 'status') {
             $result.state = 'failed'
             $result | Add-Member -NotePropertyName error -NotePropertyValue @{code='remote_worker_stopped';message='Remote worker exited without reporting completion'}
         }
+    }
+    if ($result.state -eq 'downloading') {
+        $before = Get-TransferBytes $result
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        Start-Sleep -Milliseconds 350
+        $latest = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
+        if ($latest.state -eq 'downloading') {
+            $now = Get-TransferBytes $latest
+            $latest | Add-Member -Force -NotePropertyName bytes_downloaded -NotePropertyValue $now
+            $latest | Add-Member -Force -NotePropertyName download_speed_bps -NotePropertyValue ([int64][Math]::Max(0, ($now - $before) / $timer.Elapsed.TotalSeconds))
+        }
+        $result = $latest
     }
     Output-Receipt $result
     return
@@ -147,7 +248,7 @@ if ($Action -eq 'submit') {
     return
 }
 
-$state = @{state='downloading';completion_confirmed=$false;process_id=$PID;submissions=@()}
+$state = @{state='downloading';completion_confirmed=$false;process_id=$PID;submissions=@();total_bytes=0}
 try {
     try { $request = [IO.File]::ReadAllText($inputPath) | ConvertFrom-Json }
     finally { [IO.File]::Delete($inputPath) }
@@ -156,21 +257,31 @@ try {
     [IO.Directory]::CreateDirectory($directory.path) | Out-Null
     $state.client = $engine.client
     foreach ($file in $request.files) {
+        if ($file.size_bytes -gt 0 -and $null -ne $state.total_bytes) { $state.total_bytes += [int64]$file.size_bytes }
+        else { $state.total_bytes = $null }
+    }
+    foreach ($file in $request.files) {
         $target = Join-Path $directory.path $file.name
         $part = "$target.$JobId.part"
         $item = @{filename=$file.name;target_path=$target;state='downloading';client=$engine.client}
         $state.submissions += $item
         Save-Receipt $state
         if (Test-Path -LiteralPath $target) { throw 'Destination exists' }
-        Invoke-Download $engine $file.url $part
-        $length = (Get-Item -LiteralPath $part).Length
-        if ($file.size_bytes -gt 0 -and $length -ne $file.size_bytes) { throw 'Downloaded size mismatch' }
+        $metadata = Get-HttpMetadata $file.url
+        $expected = if ($file.size_bytes -gt 0) { [int64]$file.size_bytes } else { [int64]$metadata.length }
+        if ($request.files.Count -eq 1 -and $expected -gt 0) {
+            $state.total_bytes = $expected
+            Save-Receipt $state
+        }
+        $length = Receive-File $engine $file.url $part $metadata $expected
         [IO.File]::Move($part, $target)
         $item.state = 'completed'
         $item.size_bytes = $length
     }
     $state.state = 'completed'
     $state.completion_confirmed = $true
+    $state.bytes_downloaded = Get-TransferBytes $state
+    $state.total_bytes = $state.bytes_downloaded
 } catch {
     if ($item -and $item.state -eq 'downloading') { $item.state = 'failed' }
     $state.state = 'failed'

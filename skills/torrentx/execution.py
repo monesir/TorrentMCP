@@ -9,6 +9,9 @@ from debrid_providers import SERVICES, ProviderError
 
 FIELDS = {
     "provider_files": ({"service", "transfer_id", "info_hash_v1"}, {"service"}),
+    "monitor_manage": ({"action", "title", "season", "current_episode", "quality", "source_type",
+                        "tracker_name", "episodes_per_drop", "air_day", "release_window",
+                        "episode", "download_job_id", "watch_job_id", "replace_failed"}, {"action", "title", "season"}),
     "storage": ({"action", "directories", "relative_directory", "size_bytes", "temporary_bytes", "reservation_id"}, set()),
     "subtitle_deduplicate": ({"paths"}, {"paths"}),
     "media_mux": ({"video_path", "subtitles", "output_path", "working_directories", "timeout_seconds", "on_insufficient_space"}, {"video_path", "subtitles", "output_path"}),
@@ -35,10 +38,32 @@ def validate(request):
         raise ValueError("Missing or unknown operation fields")
     if "allow_provider_download" in request and type(request["allow_provider_download"]) is not bool:
         raise ValueError("allow_provider_download must be boolean")
-    for key in required - {"reference", "subtitle", "offset_seconds", "paths", "subtitles", "expected_size_bytes"}:
+    for key in required - {"reference", "subtitle", "offset_seconds", "paths", "subtitles", "expected_size_bytes", "season"}:
         if not isinstance(request[key], str) or not request[key].strip():
             raise ValueError(key + " must be a nonempty string")
-    if operation == "provider_files":
+    if operation == "monitor_manage":
+        policies = {"quality", "source_type", "tracker_name", "episodes_per_drop", "air_day", "release_window"}
+        recording = {"episode", "download_job_id"}
+        fields = {"add": policies | {"current_episode"}, "update": policies,
+                  "pause": set(), "resume": set(), "refresh": set(),
+                  "record": recording | {"watch_job_id", "replace_failed"}}
+        action = request["action"]
+        if action not in fields or set(request) - (required | fields[action] | {"schema_version", "operation"}):
+            raise ValueError("Fields must match the monitor action")
+        if action == "record" and not recording <= set(request):
+            raise ValueError("Recording requires an episode and its download job")
+        for field in ("season", "current_episode", "episode", "episodes_per_drop"):
+            if field in request:
+                low, high = (1, 50) if field == "episodes_per_drop" else (0, 65535)
+                if type(request[field]) is not int or not low <= request[field] <= high:
+                    raise ValueError("Invalid " + field)
+        for field in ("title", "quality", "tracker_name", "air_day", "release_window"):
+            if field in request and (not isinstance(request[field], str) or not 1 <= len(request[field].strip()) <= 200
+                                     or any(ord(c) < 32 for c in request[field])):
+                raise ValueError("Invalid " + field)
+        if request.get("source_type", "debrid") not in ("debrid", "public", "private", "private_tracker"):
+            raise ValueError("Invalid episode source policy")
+    elif operation == "provider_files":
         from provider_stream import validate as validate_provider
         validate_provider({key:value for key,value in request.items() if key not in ('schema_version','operation')})
     elif operation in ("storage", "subtitle_deduplicate", "media_mux", "download_watch"):
@@ -149,7 +174,8 @@ def status(request):
         from remote_download import call
         live = call(result["remote_host"], "status", request["job_id"])
         return {**result, **live, "job_id": request["job_id"]}
-    if result.get("state") in ("waiting_provider", "needs_selection", "provider_ready", "cache_miss") and result.get("transfer_id"):
+    if (not result.get("remote_auto_wait") and result.get("state") in
+            ("waiting_provider", "needs_selection", "provider_ready", "cache_miss") and result.get("transfer_id")):
         import debrid_manager as manager
         from download_execution import read_transfer
         result = read_transfer(manager, result["transfer_id"], result.get("service", "realdebrid"))
@@ -163,7 +189,7 @@ def execute(request):
     identifier = None
     try:
         operation = validate(request)
-        if operation not in ("provider_files", "status", "subtitle_search", "subtitle_deduplicate"):
+        if operation not in ("provider_files", "status", "subtitle_search", "subtitle_deduplicate", "monitor_manage"):
             identifier = uuid.uuid4().hex
             record_path = config_dir() / "torrentx-execution" / (identifier + ".json")
             # Ensure the result store is writable before requesting an external action.
@@ -193,7 +219,10 @@ def execute(request):
             # Worker owns subsequent status writes. Do not overwrite its progress
             # with the parent's scheduled acknowledgement after it starts.
             return {"schema_version":1,"operation":operation,**result}
-        if operation == "provider_files":
+        if operation == "monitor_manage":
+            from series_monitor import manage
+            result = manage(request)
+        elif operation == "provider_files":
             from provider_stream import catalog
             import debrid_manager as manager
             result = catalog({key:value for key,value in request.items() if key not in ('schema_version','operation')}, manager)
@@ -214,6 +243,11 @@ def execute(request):
             import debrid_manager as manager
             from download_execution import submit
             result = submit(request, manager, identifier)
+            if (request.get("download", {}).get("remote_host") and result.get("state") == "waiting_provider"
+                    and result.get("service") == "torbox" and result.get("transfer_id")):
+                from remote_download import schedule_wait
+                result = schedule_wait(request, result, identifier, record_path)
+                return {"schema_version": 1, "operation": operation, **result}
         elif operation == "play":
             import debrid_manager as manager
             options = {key:request[key] for key in ("subtitle_paths", "title", "default_subtitle_path") if key in request}

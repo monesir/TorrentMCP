@@ -63,7 +63,8 @@ async fn read_in(directory: &Path, arguments: &Map<String, Value>) -> Option<Val
     if result.get("remote_host").is_some() && matches!(state, "submitted" | "submission_unknown") {
         return None;
     }
-    if matches!(
+    if result.get("remote_auto_wait").and_then(Value::as_bool) != Some(true)
+        && matches!(
         state,
         "waiting_provider" | "needs_selection" | "provider_ready" | "cache_miss"
     ) && result

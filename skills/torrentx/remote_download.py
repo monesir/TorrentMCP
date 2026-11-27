@@ -3,12 +3,15 @@ import base64
 import gzip
 from ipaddress import IPv6Address
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+import time
 from urllib.parse import unquote, urlsplit
 
-from runtime_config import safe_filename
+from runtime_config import config_dir, read_json, safe_filename, write_json
 
 
 def validate(alias, directory):
@@ -32,7 +35,15 @@ def validate(alias, directory):
 BOOTSTRAP = """
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
-$bytes=[Convert]::FromBase64String([Console]::ReadLine())
+$count=[int][Console]::ReadLine()
+if ($count -lt 1 -or $count -gt 20480) { throw 'Invalid request length' }
+$encoded=New-Object Text.StringBuilder
+for ($i=0; $i -lt $count; $i++) {
+    $line=[Console]::ReadLine()
+    if (-not $line) { throw 'Incomplete request' }
+    [void]$encoded.Append($line)
+}
+$bytes=[Convert]::FromBase64String($encoded.ToString())
 $memory=New-Object IO.MemoryStream(,$bytes)
 $gzip=New-Object IO.Compression.GzipStream($memory,[IO.Compression.CompressionMode]::Decompress)
 $reader=New-Object IO.StreamReader($gzip,[Text.Encoding]::UTF8)
@@ -46,22 +57,26 @@ def call(alias, action, job_id, request=None):
     script = Path(__file__).with_suffix(".ps1").read_text(encoding="utf-8")
     payload = base64.b64encode(gzip.compress(json.dumps(
         dict(script=script, action=action, job_id=job_id, request=request)
-    ).encode())).decode() + "\n"
+    ).encode())).decode()
+    # Short lines also work with Windows OpenSSH sessions launched via Git Bash.
+    chunks = [payload[index:index + 768] for index in range(0, len(payload), 768)]
+    payload = "\n".join([str(len(chunks)), *chunks, ""])
     encoded = base64.b64encode(BOOTSTRAP.encode("utf-16-le")).decode()
-    try:
-        response = subprocess.run(
-            ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-             "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", alias,
-             "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-            input=payload, encoding="utf-8", errors="replace", capture_output=True, timeout=25,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        if response.returncode == 0:
-            receipt = json.loads(response.stdout.lstrip("\ufeff"))
-            if isinstance(receipt, dict) and receipt.get("state"):
-                return receipt
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        pass
+    for timeout in (10, 15) if action == "preflight" else (25,):
+        try:
+            response = subprocess.run(
+                ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+                 "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", alias,
+                 "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                input=payload, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if response.returncode == 0:
+                receipt = json.loads(response.stdout.lstrip("\ufeff"))
+                if isinstance(receipt, dict) and receipt.get("state"):
+                    return receipt
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            pass
     if action == "status":
         return {"state": "remote_unreachable", "completion_confirmed": False}
     if action == "submit":
@@ -97,3 +112,75 @@ def submit(files, options, job_id):
     return {"remote_host": options["remote_host"], **call(
         options["remote_host"], "submit", job_id, {"directory": options["output_dir"], "files": batch},
     )}
+
+
+def schedule_wait(request, transfer, job_id, record_path):
+    """Hand an already added transfer to a detached local coordinator."""
+    from download_watch import LaunchUncertain, detached
+
+    options = request["download"]
+    pending = {**transfer, "job_id": job_id, "remote_host": options["remote_host"],
+               "remote_auto_wait": True, "monitoring": "remote_status",
+               "completion_confirmed": False, "deadline_at": time.time() + 24 * 3600}
+    # Persist a transfer ID and selection only. The original magnet and
+    # any temporary links are unnecessary for the handoff.
+    manifest = record_path.with_suffix(".remote-wait")
+    continued = {"reference": {"kind": "provider_transfer", "service": "torbox", "id": transfer["transfer_id"]},
+                 "selection": request.get("selection", {}), "download": options}
+    write_json(manifest, {"request": continued, "record_path": str(record_path.resolve()),
+                          "config": str(config_dir().resolve()), "pending": pending})
+    write_json(record_path, {"operation": "download", "result": pending})
+    bootstrap = ("import runpy,sys;from pathlib import Path;p=sys.argv[1];"
+                 "sys.path.insert(0,str(Path(p).parent));sys.argv=[p,sys.argv[2]];"
+                 "runpy.run_path(p,run_name='__main__')")
+    try:
+        detached([sys.executable, "-c", bootstrap, str(Path(__file__).resolve()), str(manifest.resolve())])
+    except LaunchUncertain:
+        return {**pending, "worker_acknowledgement": "unknown"}
+    except Exception:
+        manifest.unlink(missing_ok=True)
+        raise
+    return pending
+
+
+def wait_for_provider(manifest):
+    data = read_json(manifest)
+    os.environ["TORRENTX_CONFIG_DIR"] = data["config"]
+    record = Path(data["record_path"])
+    pending = data["pending"]
+    request = data["request"]
+    import debrid_manager as manager
+    from download_execution import ExecutionError, ProviderError, read_transfer, submit as execute_download
+
+    result = pending
+    failures = 0
+    try:
+        while time.time() < pending["deadline_at"]:
+            try:
+                transfer = read_transfer(manager, pending["transfer_id"], "torbox")
+                if transfer["state"] == "provider_ready":
+                    result = execute_download(request, manager, pending["job_id"])
+                    if result["state"] != "waiting_provider":
+                        break
+                failures = 0
+            except (ExecutionError, ProviderError):
+                failures += 1
+                if failures >= 3:
+                    raise
+                time.sleep(30)
+                continue
+            time.sleep(20)
+        else:
+            result = {"state": "failed", "error": {"code": "remote_provider_timeout"}}
+    except Exception:
+        result = {"state": "failed", "error": {"code": "remote_provider_handoff_failed"}}
+    finally:
+        # Preserve the original provider identity even when launching the
+        # remote worker failed, so recovery never needs a second magnet add.
+        finished = {**pending, **result, "remote_auto_wait": False}
+        write_json(record, {"operation": "download", "result": finished})
+        manifest.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    wait_for_provider(Path(sys.argv[1]))

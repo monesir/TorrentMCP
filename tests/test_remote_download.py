@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -15,6 +16,33 @@ import remote_download
 
 
 class RemoteDownloadTests(unittest.TestCase):
+    def test_waiting_torbox_resumes_same_job_and_transfer_without_magnet(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TORRENTX_CONFIG_DIR": directory}):
+            record = Path(directory) / "torrentx-execution" / ("b" * 32 + ".json")
+            options = {"remote_host": "my-host", "output_dir": r"E:\Movies"}
+            with patch("download_watch.detached", return_value=123):
+                pending = remote_download.schedule_wait(
+                    {"reference": {"kind": "magnet", "uri": "magnet:?private"}, "download": options},
+                    {"service": "torbox", "state": "waiting_provider", "transfer_id": "42"}, "b" * 32, record,
+                )
+            manifest = record.with_suffix(".remote-wait")
+            self.assertNotIn("magnet:", manifest.read_text())
+            self.assertTrue(pending["remote_auto_wait"])
+            self.assertGreater(pending["deadline_at"], time.time())
+            with patch("download_execution.read_transfer", side_effect=[
+                {"state": "waiting_provider"}, {"state": "provider_ready"}
+            ]), patch.object(remote_download.time, "sleep"), patch(
+                "download_execution.submit", return_value={"state": "submitted"}
+            ) as deliver:
+                remote_download.wait_for_provider(manifest)
+            self.assertEqual(deliver.call_args.args[0]["reference"],
+                             {"kind": "provider_transfer", "service": "torbox", "id": "42"})
+            self.assertEqual(deliver.call_args.args[2], "b" * 32)
+            final = json.loads(record.read_text())["result"]
+            self.assertEqual(final["state"], "submitted")
+            self.assertFalse(final["remote_auto_wait"])
+            self.assertFalse(manifest.exists())
+
     def test_ssh_destination_is_user_supplied_and_cannot_supply_options(self):
         for host in ("my-pc", "windows.example.test", "user@192.0.2.4", "user@2001:db8::4"):
             remote_download.validate(host, r"D:\Movies")
@@ -34,7 +62,9 @@ class RemoteDownloadTests(unittest.TestCase):
                 {"remote_host": "user@my-pc", "output_dir": r"E:\Movies"}, "a" * 32,
             )
         argv = run.call_args.args[0]
-        payload = json.loads(gzip.decompress(base64.b64decode(run.call_args.kwargs["input"])))
+        count, *chunks = run.call_args.kwargs["input"].splitlines()
+        self.assertEqual(int(count), len(chunks))
+        payload = json.loads(gzip.decompress(base64.b64decode("".join(chunks))))
         self.assertIn("user@my-pc", argv)
         self.assertNotIn(signed, " ".join(argv))
         self.assertEqual(payload["request"]["files"], [{"url": signed, "name": "Movie.mkv", "size_bytes": 123}])

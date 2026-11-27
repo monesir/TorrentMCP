@@ -19,7 +19,7 @@ torrentx searches torrent sites, lists the files inside a torrent, and reads a f
 
 ### Which interface
 
-Use the connected MCP tools directly. Start ordinary release discovery with `search`; list files, inspect streams or check subtitle timings only as the request needs. The server keeps sources loaded and one torrent session warm. Read this guide and the relevant domain guide once; inspect schemas only for the tool you need, and consult implementation code only to diagnose an actual tool defect.
+Use the connected MCP tools directly. For the usual request, start with `search` on relevant enabled sources, check the requested provider's cache, and compare candidates against the user's criteria. Treat the user's requested or saved subtitle language as part of choosing the release. When needed, verify embedded or sidecar subtitles on the selected file, or find external candidates for that release. Check timing if the user needs a compatible subtitle. Download or play only when requested. The server keeps sources loaded and one torrent session warm. Read the relevant domain guide once and inspect schemas only for the tools you need.
 
 If slow sources delay discovery, use search_start with the same criteria as search, then search_status to read completed sources. The agent decides when to use search_cancel. Use request_state to resume an explicit choice and check artifact hashes after a restart. Use subtitle_validate on a chosen local subtitle when structure, encoding or unusually short coverage is in doubt. Check timing separately against a chosen reference.
 
@@ -38,7 +38,7 @@ in chat.
 
 When the anime or TV identity is ambiguous, use `media_identity` with action search and choose the exact provider candidate. Then request details for aliases and numbering. Kitsu episode counts describe one catalog entry. Use TVmaze episode numbering only as sourced evidence, and confirm any numbering difference before selecting a release file.
 
-Use `monitor_list` for saved episode follow-ups and `monitor_check` for the current next episodes and watcher issues. Supply an exact chosen TVmaze ID plus tracked title and season if you need catalog air times. A listed air time is separate from release availability. You choose the sources and the release before any independent download action.
+Use `monitor_list` for saved episode follow-ups and `monitor_check` for the current next episodes and watcher issues. Use `monitor_manage` to add, update, pause, resume or record confirmed progress for an exact title and season. Supply an exact chosen TVmaze ID plus tracked title and season if you need catalog air times. A listed air time is separate from release availability. You choose the sources and the release before any independent download action.
 
 **Start with TorBox cache for release searches.** In the first `search` or
 `search_start` call, explicitly pass `cache:{"service":"torbox","mode":"prefer"}`.

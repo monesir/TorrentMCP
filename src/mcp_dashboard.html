@@ -232,13 +232,14 @@ const labels = {
   executing:"جارٍ الإرسال", submitted:"أُرسل إلى المحمّل", waiting_provider:"بانتظار المزوّد",
   provider_ready:"الملف جاهز لدى المزوّد", ready:"جاهز", needs_selection:"بانتظار اختيار الملف",
   cache_miss:"غير مخزّن لدى المزوّد", scheduled:"جُدولت المتابعة", already_scheduled:"المتابعة مجدولة",
-  waiting_download:"بانتظار اكتمال التنزيل", running:"جارٍ التنزيل", queued:"في الانتظار",
+  waiting_download:"بانتظار اكتمال التنزيل", running:"جارٍ التنزيل", downloading:"جارٍ التنزيل", queued:"في الانتظار",
+  remote_unreachable:"تعذّر الاتصال بجهاز التنزيل", submission_unknown:"بانتظار تأكيد الجهاز",
   pending:"قيد الانتظار", started:"بدأ التنزيل", download_completed:"اكتمل التنزيل",
   synchronizing:"جارٍ ضبط الترجمة", muxing:"جارٍ الدمج", needs_verification:"بانتظار التحقق من الترجمة",
   completed:"مكتمل", failed:"تعذّر الإكمال", expired:"انتهت المهلة", cancelled:"ملغى"
 };
 const active = new Set(["executing","submitted","waiting_provider","scheduled","waiting_download",
-  "running","queued","pending","started","download_completed","synchronizing","muxing"]);
+  "running","downloading","remote_unreachable","submission_unknown","queued","pending","started","download_completed","synchronizing","muxing"]);
 const stateLabel = code => Object.hasOwn(labels, code) ? labels[code] : "الحالة غير معروفة";
 const size = n => (n / 1073741824).toFixed(2) + " GiB";
 const measured = n => typeof n === "number" && Number.isFinite(n) && n >= 0;
@@ -352,7 +353,10 @@ async function poll(panel, version) {
     render(panel, data);
     if (shouldPoll(data)) pollTimer = setTimeout(() => poll(panel, version), 5000);
   } catch {
-    if (!closed && version === generation) pill($("status"), "تعذّر تحديث حالة التنزيل", "warn");
+    if (!closed && version === generation) {
+      pill($("status"), "تعذّر تحديث حالة التنزيل", "warn");
+      if (panel.report?.remote_host) pollTimer = setTimeout(() => poll(panel, version), 5000);
+    }
   }
 }
 window.addEventListener("message", event => {

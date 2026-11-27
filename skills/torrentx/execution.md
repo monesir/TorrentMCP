@@ -151,10 +151,13 @@ be installed on that device. An existing destination file is preserved.
 {"reference":{"kind":"provider_transfer","service":"torbox","id":"TRANSFER_ID"},"download":{"remote_host":"my-media-pc","output_dir":"E:\\Movies"}}
 ```
 
-Use `execution_status` with the returned `job_id` to check remote completion.
-For a provider that is still preparing an uncached transfer, the first call
-returns `waiting_provider`. Submit that same transfer ID once ready instead of
-adding the magnet again.
+Use `execution_status` with the returned `job_id` for remote bytes, total size
+when known, measured speed, and completion. An uncached TorBox transfer returns
+`waiting_provider` while a local worker waits up to 24 hours, then delivers the
+same selected files to the remote host without adding the magnet again.
+Transport interruptions are retried by the remote worker under the same job.
+A strong HTTP ETag and a supported byte range allow partial reuse. Otherwise
+the worker restarts the file safely. An existing destination is preserved.
 
 ### A selected magnet and exact files
 

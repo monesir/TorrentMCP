@@ -28,6 +28,7 @@ pub struct ExecutionBridge {
 
 pub const TOOLS: &[&str] = &[
     "provider_files",
+    "monitor_manage",
     "storage",
     "subtitle_deduplicate",
     "media_mux",
@@ -485,6 +486,12 @@ pub fn tools() -> Vec<Value> {
             vec!["service"],
         ),
         (
+            "monitor_manage",
+            "Add, update, pause or resume an exact tracked title and season. Record a local download with its watcher, or a completed remote download by its job ID. Refresh confirms watcher progress. No search or download is run.",
+            json!({"action":{"enum":["add","update","pause","resume","record","refresh"]},"title":{"type":"string","minLength":1,"maxLength":200},"season":{"type":"integer","minimum":0,"maximum":65535},"current_episode":{"type":"integer","minimum":0,"maximum":65535},"quality":{"type":"string"},"source_type":{"enum":["debrid","public","private","private_tracker"]},"tracker_name":{"type":"string"},"episodes_per_drop":{"type":"integer","minimum":1,"maximum":50},"air_day":{"type":"string"},"release_window":{"type":"string"},"episode":{"type":"integer","minimum":0,"maximum":65535},"download_job_id":{"type":"string","pattern":"^[a-f0-9]{32}$"},"watch_job_id":{"type":"string","pattern":"^[a-f0-9]{32}$"},"replace_failed":{"type":"boolean"}}),
+            vec!["action","title","season"],
+        ),
+        (
             "storage",
             "Plan or reserve disk space for files YOU already chose. Considers shared cross-process reservations on each volume; insufficient space is explicit. action=plan has no reservation, reserve returns reservation_id, release takes that ID. No search or download. Reservations require explicit release; use temporary_bytes for extra mux space.",
             json!({"action":{"type":"string","enum":["plan","reserve","release"],"default":"plan"},"directories":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":32,"description":"Existing absolute candidate directories; omitted scans fixed drives on Windows"},"relative_directory":{"type":"string","default":"Movies","description":"Agent-selected folder policy, e.g. Series/Title/Season 02"},"size_bytes":{"type":"integer","minimum":1},"temporary_bytes":{"type":"integer","minimum":0},"reservation_id":{"type":"string","pattern":"^[a-f0-9]{32}$"}}),
@@ -552,7 +559,7 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "execution_status",
-            "Read an execution job result and refresh pending provider metadata. Never submits a download. Desktop-client completion is not monitored.",
+            "Read an execution job result. Refreshes remote worker status, bytes and speed, or pending provider metadata. Remote TorBox jobs continue on their own after cloud readiness. Desktop-client completion is not monitored.",
             json!({"job_id":{"type":"string","pattern":"^[a-f0-9]{32}$"}}),
             vec!["job_id"],
         ),
