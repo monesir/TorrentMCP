@@ -20,6 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "verification/native-ports"
+LIMETORRENTS_FIXTURES = ROOT / "tests/fixtures/limetorrents"
 HASH = "1234567890abcdef1234567890abcdef12345678"
 MAGNET = f"magnet:?xt=urn:btih:{HASH}"
 TITLE = "Fixture 中文 ~ * | release"
@@ -324,7 +325,7 @@ class Replay(BaseHTTPRequestHandler):
                 payload = f'''<div class="{layout}"><div x-data="{{ showDetail: {detail} }}"><div class="relative"><a href="http://127.0.0.1:{self.server.server_port}/detail/fixture">result</a></div></div></div>'''.encode()
         elif self.source == "limetorrents":
             page = int(self.path.rstrip("/").rsplit("/", 1)[1])
-            payload = (ROOT / f"verification/limetorrents-benchmark/fixtures/nirvana-in-fire-{min(page, 2)}.html").read_bytes()
+            payload = (LIMETORRENTS_FIXTURES / f"nirvana-in-fire-{min(page, 2)}.html").read_bytes()
         elif self.path.endswith("/42/fixture"):
             payload = f'<a href="{MAGNET}">magnet</a>'.encode()
         else:
@@ -354,6 +355,7 @@ def main():
     parser.add_argument("--resolve-only", action="store_true")
     args = parser.parse_args()
     OUTPUT.mkdir(parents=True, exist_ok=True)
+    (ROOT / ".cache").mkdir(exist_ok=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Replay)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}"

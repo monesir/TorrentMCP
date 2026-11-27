@@ -397,7 +397,7 @@ mod tests {
     #[test]
     fn parses_captured_real_page_and_preserves_unknowns() {
         let html = include_str!(
-            "../../verification/limetorrents-benchmark/fixtures/nirvana-in-fire-1.html"
+            "../../tests/fixtures/limetorrents/nirvana-in-fire-1.html"
         );
         let descriptor = SourceDescriptor {
             id: "limetorrents".into(),

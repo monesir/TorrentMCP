@@ -1,4 +1,4 @@
-//! Controlled WAV containers exercise I/O contracts; real multi-track MKV evidence is in verification/.
+//! Controlled WAV containers exercise I/O contracts. See docs/verification.md for archived media evidence.
 use serde_json::json;
 use std::{path::PathBuf, sync::Arc};
 use tokio::{

@@ -619,7 +619,7 @@ mod tests {
     #[test]
     fn exports_actual_search_and_media_reports_without_mixing_bitrates() {
         let search: Value = serde_json::from_str(
-            include_str!("../verification/spiderman-brand-new-day-agent-response.json")
+            include_str!("../tests/fixtures/spiderman-brand-new-day-agent-response.json")
                 .trim_start_matches('\u{feff}'),
         )
         .unwrap();
@@ -627,7 +627,7 @@ mod tests {
         assert!(output.contains("XEBEC"));
         assert!(output.contains("مذكور في العنوان"));
         let smoke: Value = serde_json::from_str(
-            include_str!("../verification/media-0.3.0-portable-smoke.json")
+            include_str!("../tests/fixtures/media-0.3.0-portable-smoke.json")
                 .trim_start_matches('\u{feff}'),
         )
         .unwrap();

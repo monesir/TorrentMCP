@@ -145,6 +145,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\media-inspection.md') -Destination $bundleDocs.FullName
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\markdown-reports.md') -Destination $bundleDocs.FullName
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\native-sources.md') -Destination $bundleDocs.FullName
+    Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\verification.md') -Destination $bundleDocs.FullName
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\torrent-workflow.md') -Destination $bundleDocs.FullName
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\media-comparison.md') -Destination $bundleDocs.FullName
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\daemon.md') -Destination $bundleDocs.FullName
@@ -165,9 +166,6 @@ try {
     Copy-Item -LiteralPath (Join-Path $bundlePath 'resources') -Destination $bundleSource.FullName -Recurse
     foreach ($directory in @('docs','examples','licenses')) { Copy-Item -LiteralPath (Join-Path $workspaceRoot $directory) -Destination $bundleSource.FullName -Recurse }
     Copy-Item -LiteralPath (Join-Path $bundlePath 'skills') -Destination $bundleSource.FullName -Recurse
-    $sourceVerification = New-Item -ItemType Directory -Path (Join-Path $bundleSource.FullName 'verification\limetorrents-benchmark\fixtures')
-    Copy-Item -LiteralPath (Join-Path $workspaceRoot 'verification\limetorrents-benchmark\fixtures\nirvana-in-fire-1.html') -Destination $sourceVerification.FullName
-    foreach ($file in @('nirvana-in-fire-search.json','spiderman-brand-new-day-agent-response.json','media-0.3.0-portable-smoke.json')) { Copy-Item -LiteralPath (Join-Path $workspaceRoot "verification\$file") -Destination (Join-Path $bundleSource.FullName 'verification') }
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'licenses') -Destination $bundlePath -Recurse
 
     $cargoMetadataText = cargo metadata --locked --format-version 1

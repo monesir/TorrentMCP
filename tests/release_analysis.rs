@@ -291,7 +291,7 @@ fn preferences_rank_without_excluding_and_unknown_size_is_uncertain() {
 #[test]
 fn real_nirvana_report_separates_original_and_sequel_and_keeps_all_references() {
     let report: SearchReport = serde_json::from_str(
-        include_str!("../verification/nirvana-in-fire-search.json").trim_start_matches('\u{feff}'),
+        include_str!("fixtures/nirvana-in-fire-search.json").trim_start_matches('\u{feff}'),
     )
     .unwrap();
     assert_eq!(report.results.len(), 31);
