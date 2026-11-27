@@ -14,6 +14,8 @@
 npx torrentx-mcp setup
 ```
 
+لإعداد مزوّد الديبرد ومفتاحه والمشغّل والمحمّل المفضّلين، شغّل `torrentx setup --media`. [إعدادات الوسائط](docs/mcp.md#إعدادات-الديبرد-والمشغلات)
+
 ويعمل `bunx torrentx-mcp setup` بالطريقة نفسها. ودونهما نزّل الحزمة من [الإصدارات](https://github.com/monesir/TorrentMCP/releases).
 
 يعرض المثبّت خيار **تفعيل WARP للبحث**. بعد الموافقة على شروط Cloudflare، يسجّل جهازًا مجانيًا ويحفظ ملفه محليًا بعد التحقق من الاتصال. لتفعيله لاحقًا استخدم `torrentx setup --enable-warp`. [إعداد WARP](docs/native-sources.md#warp-لطلبات-البحث-العامة)

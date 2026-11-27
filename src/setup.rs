@@ -17,6 +17,7 @@ use std::{
 };
 
 pub mod warp;
+pub mod media;
 
 pub const SERVER_NAME: &str = "torrentx";
 /// Every skill setup installs starts with this; a `torrentx` folder whose

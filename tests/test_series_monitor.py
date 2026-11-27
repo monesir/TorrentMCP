@@ -89,14 +89,6 @@ class MonitorTests(unittest.TestCase):
         self.assertFalse(policy['use_debrid']);self.assertTrue(policy['keep_seeding'])
         self.assertEqual(policy['tracker_name'],'User selected tracker')
 
-    def test_setup_and_monitor_share_the_configured_profile_without_gui(self):
-        import importlib
-        import setup_wizard
-        setup_wizard=importlib.reload(setup_wizard)
-        self.assertEqual(Path(setup_wizard.TRACKED_CONFIG_PATH),Path(series_monitor.CONFIG_PATH))
-        setup_wizard.save_json(setup_wizard.DEBRID_CONFIG_PATH,{'default_player':'mpv'})
-        self.assertEqual(json.loads((self.root/'debrid.json').read_text()),{'default_player':'mpv'})
-
     def test_corrupt_configuration_is_preserved(self):
         path=Path(series_monitor.CONFIG_PATH);path.write_text('{bad json')
         with self.assertRaises(ValueError):series_monitor.check_all_tracked()

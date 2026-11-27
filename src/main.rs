@@ -136,6 +136,16 @@ enum Action {
             help = "Explicitly accept Cloudflare's WARP terms for registration"
         )]
         accept_warp_terms: bool,
+        #[arg(long, conflicts_with_all = ["clients", "yes", "no_skill", "remove", "enable_warp"], help = "Configure local debrid and media players without registering agents")]
+        media: bool,
+        #[arg(long, requires = "media", value_parser = torrent_search::setup::media::PROVIDERS)]
+        provider: Option<String>,
+        #[arg(long, requires = "media", value_parser = torrent_search::setup::media::PLAYERS)]
+        player: Option<String>,
+        #[arg(long, requires = "media", value_parser = torrent_search::setup::media::DOWNLOADERS)]
+        downloader: Option<String>,
+        #[arg(long, requires_all = ["media", "provider"], help = "Read the chosen provider key from stdin")]
+        key_stdin: bool,
     },
     /// Inspect or stop the running daemon.
     Daemon {
@@ -228,8 +238,21 @@ async fn execute(cli: Cli) -> Result<u8, SearchError> {
         remove,
         enable_warp,
         accept_warp_terms,
+        media,
+        provider,
+        player,
+        downloader,
+        key_stdin,
     } = &cli.command
     {
+        if *media {
+            return torrent_search::setup::media::configure(torrent_search::setup::media::Options {
+                provider: provider.clone(),
+                player: player.clone(),
+                downloader: downloader.clone(),
+                key_stdin: *key_stdin,
+            });
+        }
         return setup(clients, *yes, *no_skill, *remove, *enable_warp, *accept_warp_terms).await;
     }
     let executable = std::env::current_exe()?;
