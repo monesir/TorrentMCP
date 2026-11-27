@@ -1,0 +1,145 @@
+use super::*;
+
+#[test]
+fn native_compaction_keeps_evidence_selection_errors_and_track_identity() {
+    let media = json!({"schema_version":1,"format":{"name":"matroska",
+        "duration_seconds":10,"overall_bitrate_bps":{"value":100,"basis":"ffprobe_format"}},
+        "selection":{"selected_stream_indices":[3],"changes_applied":false},
+        "read_budget_bytes":4096,"read_requests":2,"inspection_scope":"bounded_header_probe",
+        "quality_anomaly_flags":[{"code":"vfr","state":"suspected"}],
+        "limitations":["visual_quality_not_measured"],"streams":[
+            {"index":3,"kind":"audio","language":"ja","channels":6,"codec":"dts",
+             "color_space":"bt709","dispositions":{"default":true,"forced":false},
+             "payload_size_bytes":{"value":0,"basis":"container_statistics_tag"},
+             "bitrate_bps":{"value":null,"basis":"unknown"},
+             "tags":{"NUMBER_OF_BYTES":"0","NUMBER_OF_FRAMES":"10","CUSTOM":"keep"}},
+            {"index":4,"kind":"subtitle","codec":"hdmv_pgs_subtitle","language":"ar",
+             "subtitle_format":"image","dispositions":{"forced":true}},
+            {"index":5,"kind":"attachment","tags":{"filename":"font.ttf"}}]});
+    let mut result = json!({"state":"completed","stream":{"file_id":"7","size_bytes":90},
+        "identity_evidence":"provider_manifest_not_content_hash","media":media,
+        "diagnostic":{"retryable":false},"error":{"code":"partial","message":"keep"}});
+    compact_native("inspect_stream", &mut result);
+    let compact = &result["media"];
+    for key in [
+        "selection",
+        "read_budget_bytes",
+        "read_requests",
+        "inspection_scope",
+        "quality_anomaly_flags",
+        "limitations",
+    ] {
+        assert_eq!(compact[key], media[key]);
+    }
+    assert_eq!(compact["attachments"], 1);
+    assert_eq!(compact["streams"][0]["payload_size_bytes"], 0);
+    assert_eq!(
+        compact["streams"][0]["measurement_basis"]["payload_size_bytes"],
+        "container_statistics_tag"
+    );
+    assert!(compact["streams"][0].get("bitrate_bps").is_none());
+    assert_eq!(compact["streams"][0]["tags"]["CUSTOM"], "keep");
+    assert_eq!(compact["streams"][0]["dispositions"], json!(["default"]));
+    assert_eq!(compact["streams"][1]["subtitle_format"], "image");
+    assert_eq!(result["stream"]["file_id"], "7");
+    assert_eq!(result["error"]["code"], "partial");
+    assert_eq!(result["diagnostic"]["retryable"], false);
+    let once = result.clone();
+    compact_native("inspect_stream", &mut result);
+    assert_eq!(result, once);
+}
+
+#[test]
+fn search_compaction_preserves_magnet_resolution_cache_and_conflicts() {
+    let uri = "magnet:?xt=urn:btih:0123456789012345678901234567890123456789&dn=Film+1080p&tr=udp%3A%2F%2Ftracker.invalid%3A80&ws=https%3A%2F%2Fseed.invalid%2F";
+    let reference = json!({"kind":"magnet","uri":uri,"info_hash_v1":"0123456789012345678901234567890123456789"});
+    let mut value = json!({"state":"completed","next_cursor":"a:2","retry_cursor":"a:1",
+        "result":{"partial":false,"source_failures":{"timeout":["x"]},"results":[
+            {"title":"Film 1080p","reference":reference,"size_bytes":0,"seeders":0,
+             "cache":{"state":"unknown","cached":false},"eligibility":"excluded",
+             "problems":["resolution: conflict"],"claimed":{"resolution":[720,1080]}}]}});
+    compact_native("search_page", &mut value);
+    let row = &value["result"]["results"][0];
+    let short = url::Url::parse(row["reference"]["uri"].as_str().unwrap()).unwrap();
+    assert!(!short.query_pairs().any(|(key, _)| key == "dn"));
+    assert_eq!(short.as_str(), uri.replace("&dn=Film+1080p", ""));
+    let original = url::Url::parse(uri).unwrap();
+    let expected: Vec<_> = original
+        .query_pairs()
+        .filter(|(key, _)| key != "dn")
+        .collect();
+    assert_eq!(short.query_pairs().collect::<Vec<_>>(), expected);
+    let _: crate::TorrentReference = serde_json::from_value(row["reference"].clone()).unwrap();
+    assert_eq!(row["cache"], json!({"state":"unknown","cached":false}));
+    assert_eq!(row["claimed"]["resolution"], json!([720, 1080]));
+    assert_eq!(value["next_cursor"], "a:2");
+    let once = value.clone();
+    compact_native("search_page", &mut value);
+    assert_eq!(value, once);
+}
+
+#[test]
+fn full_native_view_and_input_controls_are_lossless() {
+    let original =
+        json!({"state":"completed","media":{"streams":[{"tags":{"BPS":"10"}}]},"empty":null});
+    let reply = native_view_result("inspect_stream", original.clone(), View::Full);
+    assert_eq!(reply["structuredContent"], original);
+    assert_eq!(
+        serde_json::from_str::<Value>(reply["content"][0]["text"].as_str().unwrap()).unwrap(),
+        original
+    );
+    let (arguments, view) = take_view(json!({"cursor":"a:2","view":"compact"})).unwrap();
+    assert_eq!(arguments, json!({"cursor":"a:2"}));
+    assert!(view == View::Compact);
+    assert!(take_view(json!({"view":"wrong"})).is_err());
+    for name in [
+        "search_page",
+        "search_status",
+        "inspect_stream",
+        "provider_files",
+        "torrentio_streams",
+    ] {
+        let definitions = tools();
+        let tool = definitions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap();
+        assert_eq!(
+            tool["inputSchema"]["properties"]["view"]["enum"],
+            json!(["compact", "full"])
+        );
+    }
+}
+
+/// Feed identical saved real responses into the presentation layer, without any
+/// network requests. Used by scripts/measure-mcp-output.py for token accounting.
+#[test]
+#[ignore = "requires TORRENTX_OUTPUT_FIXTURES and TORRENTX_OUTPUT_SNAPSHOTS"]
+fn write_output_snapshots() {
+    let input = std::path::PathBuf::from(std::env::var("TORRENTX_OUTPUT_FIXTURES").unwrap());
+    let output = std::path::PathBuf::from(std::env::var("TORRENTX_OUTPUT_SNAPSHOTS").unwrap());
+    std::fs::create_dir_all(&output).unwrap();
+    for entry in std::fs::read_dir(input).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        let tool = path.file_stem().unwrap().to_str().unwrap();
+        let mut value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        if matches!(
+            tool,
+            "search" | "find" | "torrent_files" | "inspect_media" | "inspect_torrent"
+        ) {
+            compact_response(tool, &mut value, 200, 200);
+        } else {
+            compact_native(tool, &mut value);
+        }
+        std::fs::write(
+            output.join(path.file_name().unwrap()),
+            serde_json::to_vec(&value).unwrap(),
+        )
+        .unwrap();
+    }
+}

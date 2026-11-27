@@ -576,7 +576,7 @@ async fn dashboard_serves_one_resource_and_validates_display_inputs() {
 #[tokio::test]
 async fn progressive_search_routes_through_mcp_without_replacing_blocking_search() {
     let mut client = Client::start();
-    let (failed, start) = client.call(1, "search_start", json!({"search":{"query":"Shogun","sources":["fixture"]},"analysis":{"target":{"title":"Shogun"}},"max_results":2})).await;
+    let (failed, start) = client.call(1, "search_start", json!({"search":{"query":"Shogun","sources":["fixture"]},"analysis":{"target":{"title":"Shogun"}},"max_results":2,"view":"compact"})).await;
     assert!(!failed, "{start}");
     assert!(start["job_id"].is_string());
     let mut value = start.clone();
@@ -590,6 +590,15 @@ async fn progressive_search_routes_through_mcp_without_replacing_blocking_search
     assert_eq!(value["state"],"completed");
     assert_eq!(value["result"]["results"].as_array().unwrap().len(),2);
     assert_eq!(value["result"]["summary"]["total"],31);
+    let (failed, full) = client.call(100, "search_status", json!({"job_id":start["job_id"],"view":"full"})).await;
+    assert!(!failed, "{full}");
+    assert_eq!(full["result"]["results"].as_array().unwrap().len(), 2);
+    for (left, right) in value["result"]["results"].as_array().unwrap().iter()
+        .zip(full["result"]["results"].as_array().unwrap()) {
+        for key in ["title", "reference", "eligibility", "size_bytes", "seeders"] {
+            assert_eq!(left[key], right[key]);
+        }
+    }
     let (failed, _) = client.call(101,"search_status",json!({"job_id":"absent"})).await;
     assert!(failed);
     client.close().await;

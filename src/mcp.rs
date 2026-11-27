@@ -336,6 +336,17 @@ impl Shared {
     }
 
     async fn call(&self, tool: &str, arguments: Value, cancel: CancellationToken) -> Value {
+        // Presentation controls never reach the executor or change a page cursor.
+        let (arguments, native_view) = if matches!(tool,
+            "search_page" | "search_start" | "search_status" | "search_cancel" |
+            "inspect_stream" | "provider_files" | "torrentio_streams") {
+            match take_view(arguments) {
+                Ok(value) => value,
+                Err(error) => return tool_error(error),
+            }
+        } else {
+            (arguments, View::Full)
+        };
         if tool == "torbox_cache" {
             return native_result(crate::torbox_cache::call(arguments, cancel).await);
         }
@@ -361,7 +372,7 @@ impl Shared {
             return native_result(crate::subtitle_diagnostics::call(arguments, cancel).await);
         }
         if tool == "search_page" {
-            return native_result(self.pages.call(arguments, &self.sources, cancel).await);
+            return native_view_result(tool, self.pages.call(arguments, &self.sources, cancel).await, native_view);
         }
         if tool == "request_state" {
             return native_result(crate::request_state::call(arguments, cancel).await);
@@ -372,7 +383,7 @@ impl Shared {
                 "search_status" => self.searches.status(arguments, false),
                 _ => self.searches.status(arguments, true),
             };
-            return native_result(value);
+            return native_view_result(tool, value, native_view);
         }
         if tool == "prepare_subtitles" {
             let value = crate::subtitle_preparation::prepare(
@@ -392,6 +403,10 @@ impl Shared {
                 .execution
                 .call(tool, arguments, &self.ffprobe, cancel)
                 .await;
+            let mut value = value;
+            if native_view == View::Compact {
+                compact_native(tool, &mut value);
+            }
             let failed = matches!(
                 value["state"].as_str(),
                 Some("failed" | "cancelled" | "executor_timeout")
@@ -483,6 +498,36 @@ enum View {
     Full,
 }
 
+fn take_view(mut arguments: Value) -> Result<(Value, View), &'static str> {
+    let map = arguments.as_object_mut().ok_or("Tool arguments must be a JSON object")?;
+    let view = match map.remove("view") {
+        None => View::Compact,
+        Some(Value::String(value)) if value == "compact" => View::Compact,
+        Some(Value::String(value)) if value == "full" => View::Full,
+        Some(_) => return Err("view must be \"compact\" or \"full\""),
+    };
+    Ok((arguments, view))
+}
+
+fn native_view_result(tool: &str, mut value: Value, view: View) -> Value {
+    if view == View::Compact {
+        compact_native(tool, &mut value);
+    }
+    native_result(value)
+}
+
+fn compact_native(tool: &str, value: &mut Value) {
+    if tool == "inspect_stream" {
+        if let Some(media) = value.get_mut("media").filter(|m| !m.is_null()) {
+            *media = compact_media(media);
+        }
+    }
+    if matches!(tool, "search_page" | "search_status" | "search_cancel") {
+        compact_search_references(&mut value["result"]);
+    }
+    tidy(value);
+}
+
 fn result_reply(id: Value, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
@@ -530,7 +575,7 @@ const TOOL_NAMES: [&str; 24] = [
 fn tools() -> Value {
     let view = json!({
         "type": "string", "enum": ["compact", "full"],
-        "description": "compact (default) keeps verdicts, failures and references; full is the complete response with per-token evidence and is much larger."
+        "description": "compact (default) removes empty and repeated presentation data while retaining verdicts, failures, references and measurement sources. full retains all available tool details; it does not change the search or execution."
     });
     let max_results = json!({
         "type": "integer", "minimum": 1,
@@ -822,6 +867,12 @@ fn tools() -> Value {
     }));
     result.as_array_mut().unwrap().push(crate::mcp_dashboard::tool());
     result.as_array_mut().unwrap().extend(crate::execution::tools());
+    for tool in result.as_array_mut().unwrap() {
+        if matches!(tool["name"].as_str(), Some("search_page" | "search_start" |
+            "search_status" | "search_cancel" | "inspect_stream" | "provider_files" | "torrentio_streams")) {
+            tool["inputSchema"]["properties"]["view"] = view.clone();
+        }
+    }
     result
 }
 
@@ -853,6 +904,11 @@ fn compact_response(tool: &str, response: &mut Value, max_results: usize, max_fi
             }
             "inspect_media" => *result = compact_media(result),
             _ => {}
+        }
+        if tool == "search" {
+            compact_search_references(result);
+        } else if tool == "find" {
+            compact_search_references(&mut result["search"]);
         }
     }
     tidy(response);
@@ -979,6 +1035,32 @@ pub(crate) fn compact_search(report: &Value, max_results: usize) -> Value {
     compact
 }
 
+/// Magnet display names duplicate the title and are not needed for resolution.
+/// Keep every tracker and every non-display parameter; never shorten HTTP URLs.
+fn compact_search_references(report: &mut Value) {
+    if let Some(rows) = report["results"].as_array_mut() {
+        for row in rows {
+            let title = row["title"].as_str().unwrap_or("").to_owned();
+            let reference = &mut row["reference"];
+            if reference["kind"] != "magnet" { continue; }
+            let Some(uri) = reference["uri"].as_str() else { continue; };
+            let Ok(mut parsed) = url::Url::parse(uri) else { continue; };
+            if parsed.scheme() != "magnet" { continue; }
+            let query = parsed.query().unwrap_or("");
+            let pairs: Vec<&str> = query.split('&').filter(|pair| {
+                !url::form_urlencoded::parse(pair.as_bytes()).next()
+                    .is_some_and(|(key, value)| key == "dn" && value == title.as_str())
+            }).collect();
+            let shortened = pairs.join("&");
+            if shortened == query { continue; }
+            // Preserve raw encoding of all remaining parameters, including
+            // opaque web-seed URLs, rather than decoding/re-encoding them.
+            parsed.set_query(Some(&shortened));
+            reference["uri"] = json!(parsed.as_str());
+        }
+    }
+}
+
 /// Each candidate carries its own evidence: the streams read from its file and
 /// the conditions that file did not meet. A candidate whose file was not read
 /// gets no position, so nothing in the reply ranks what was never inspected.
@@ -1059,56 +1141,54 @@ fn compact_media(media: &Value) -> Value {
         .filter(|s| s["kind"] != "attachment")
         .map(compact_stream)
         .collect();
-    json!({
-        "attachments": (attachments > 0).then_some(attachments),
-        "inspection_cache": media["inspection_cache"],
-        "quality_anomaly_flags": media["quality_anomaly_flags"],
-        "probe_method": media["probe_method"],
-        "evidence_source": media["evidence_source"],
-        "read_bytes_charged": media["read_bytes_charged"],
-        "elapsed_ms": media["elapsed_ms"],
-        "limitations": media["limitations"],
-        "container": media["format"]["name"],
-        "duration_seconds": media["format"]["duration_seconds"],
-        "file_size_bytes": media["format"]["file_size_bytes"],
-        "overall_bitrate_bps": media["format"]["overall_bitrate_bps"]["value"],
-        "streams": streams,
-    })
+    let mut compact = media.clone();
+    let Some(fields) = compact.as_object_mut() else { return compact; };
+    if let Some(Value::Object(format)) = fields.remove("format") {
+        for (key, value) in format {
+            fields.insert(if key == "name" { "container".into() } else { key }, value);
+        }
+    }
+    fields.insert("streams".into(), json!(streams));
+    if attachments > 0 { fields.insert("attachments".into(), json!(attachments)); }
+    flatten_measurements(&mut compact);
+    tidy(&mut compact);
+    compact
 }
 
-/// The stream facts an agent compares; measured values lose their `basis`.
+/// Keep all normalized facts and their provenance, including uncommon fields.
 fn compact_stream(stream: &Value) -> Value {
-    let mut compact = Map::new();
-    for key in [
-        "index",
-        "kind",
-        "codec",
-        "profile",
-        "width",
-        "height",
-        "component_bit_depth",
-        "frame_rate",
-        "base_frame_rate",
-        "hdr_signals",
-        "sample_rate_hz",
-        "sample_bit_depth",
-        "channels",
-        "channel_layout",
-        "subtitle_format",
-        "language",
-        "title",
-        "bitrate_bps",
-        "payload_size_bytes",
-        "dispositions",
-    ] {
-        let value = &stream[key];
-        let value = match value.get("basis") {
-            Some(_) => value["value"].clone(),
-            None => value.clone(),
-        };
-        compact.insert(key.into(), value);
+    let mut compact = stream.clone();
+    if let Some(tags) = compact.get_mut("tags").and_then(Value::as_object_mut) {
+        // Normalized fields already contain these. Retain other tags (e.g.
+        // per-track duration/frame count), not just the ones known today.
+        tags.retain(|key, value| match key.as_str() {
+            "BPS" => value.as_str().and_then(|s| s.parse::<u64>().ok())
+                .is_none_or(|value| Some(value) != stream["bitrate_bps"]["value"].as_u64()),
+            "NUMBER_OF_BYTES" => value.as_str().and_then(|s| s.parse::<u64>().ok())
+                .is_none_or(|value| Some(value) != stream["payload_size_bytes"]["value"].as_u64()),
+            "title" | "language" => value != &stream[key],
+            "_STATISTICS_TAGS" | "_STATISTICS_WRITING_APP" | "_STATISTICS_WRITING_DATE_UTC" => false,
+            _ => true,
+        });
     }
-    Value::Object(compact)
+    flatten_measurements(&mut compact);
+    tidy(&mut compact);
+    compact
+}
+
+/// Retain the existing compact numeric fields, with their sources in one map.
+/// Unknown values stay absent; zero is a real value and must not disappear.
+fn flatten_measurements(value: &mut Value) {
+    let Some(fields) = value.as_object_mut() else { return; };
+    let mut bases = Map::new();
+    for (key, field) in fields.iter_mut() {
+        if field.as_object().is_some_and(|m| m.len() == 2)
+            && field["basis"].is_string() && !field["value"].is_null() {
+            bases.insert(key.clone(), field["basis"].clone());
+            *field = field["value"].clone();
+        }
+    }
+    if !bases.is_empty() { fields.insert("measurement_basis".into(), Value::Object(bases)); }
 }
 
 fn compact_torrent(torrent: &Value, max_files: usize) -> Value {
@@ -1144,11 +1224,10 @@ fn compact_torrent(torrent: &Value, max_files: usize) -> Value {
     compact
 }
 
-/// Drop nulls, empty lists and container tags; list only set dispositions.
+/// Drop empty fields and unknown measurements; list only set dispositions.
 fn tidy(value: &mut Value) {
     match value {
         Value::Object(map) => {
-            map.remove("tags");
             if let Some(Value::Object(dispositions)) = map.get("dispositions") {
                 let set: Vec<Value> = dispositions
                     .iter()
@@ -1162,6 +1241,8 @@ fn tidy(value: &mut Value) {
             }
             map.retain(|_, v| {
                 !(v.is_null()
+                    || (v.get("basis").and_then(Value::as_str) == Some("unknown")
+                        && v.get("value").is_none_or(Value::is_null))
                     || v.as_array().is_some_and(Vec::is_empty)
                     || v.as_object().is_some_and(Map::is_empty))
             });
@@ -1170,6 +1251,10 @@ fn tidy(value: &mut Value) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+#[path = "mcp/output_tests.rs"]
+mod output_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1200,7 +1285,7 @@ mod tests {
         tidy(&mut value);
         assert_eq!(
             value,
-            json!({"stream": {"codec": "hevc", "dispositions": ["default"]}, "zero": 0, "no": false})
+            json!({"stream": {"codec": "hevc", "tags": {"BPS": "1"}, "dispositions": ["default"]}, "zero": 0, "no": false})
         );
     }
 
@@ -1241,7 +1326,8 @@ mod tests {
         assert_eq!(
             read["verified"]["streams"],
             json!([{"index": 0, "kind": "video", "codec": "hevc", "height": 720,
-                    "component_bit_depth": 10}])
+                    "side_data":[1], "component_bit_depth": 10,
+                    "measurement_basis":{"component_bit_depth":"pixel_format"}}])
         );
         assert_eq!(
             read["unmet"],
@@ -1279,11 +1365,12 @@ mod tests {
         let inspections = &response["result"]["inspections"];
         assert_eq!(
             inspections[0]["media"],
-            json!({"attachments": 1, "container": "matroska", "file_size_bytes": 9, "overall_bitrate_bps": 5,
+            json!({"attachments": 1, "container": "matroska", "file_size_bytes": 9,
+                   "overall_bitrate_bps": 5, "measurement_basis":{"overall_bitrate_bps":"ffprobe_format"}, "read_requests":1,
                    "probe_method": "matroska_compact_headers", "evidence_source": "ffprobe_media_headers",
                    "read_bytes_charged": 4096, "elapsed_ms": 25, "limitations": ["visual_quality_not_measured"],
                    "streams": [{"index": 1, "kind": "audio", "codec": "aac",
-                                "sample_rate_hz": 48000}]})
+                                "sample_rate_hz": 48000, "color_space":"bt709"}]})
         );
         assert_eq!(inspections[1]["failure"]["code"], "probe_timeout");
     }
