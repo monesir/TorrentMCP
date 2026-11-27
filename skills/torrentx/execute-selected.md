@@ -4,6 +4,8 @@ The agent owns research, sources, identity, constraints, release comparison and 
 
 After selecting the exact release/files, call only the MCP operation the user needs: `download`, `play`, `subtitle_search`, `subtitle_download`, `subtitle_repair_encoding`, `subtitle_shift`, `subtitle_sync`, or `execution_status` (`status` in the JSON CLI). Each is independent; downloading does not implicitly play a video, fetch a subtitle, or synchronize one.
 
+When subtitles are requested or preferred, prepare them for that selected release while its download runs, or before calling `play`. Check the selected file's available tracks or search for an external match. If synchronization requires a file that is still downloading, wait for confirmed completion before using it as the reference.
+
 Read [the JSON execution contract](execution.md) before calling it. Prefer the independent MCP tool. Without MCP, use a UTF-8 request file and invoke the Python entry point **relative to this SKILL.md**, regardless of whether the skill is installed in Codex, Claude Code, or Antigravity:
 
 ```powershell
