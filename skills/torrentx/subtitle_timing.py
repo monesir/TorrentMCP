@@ -429,7 +429,7 @@ def _try_uniform_fps(subtitle_path, reference_path, output, deadline):
             'attempts':[{'tool':'torrentx_verified_affine','state':'completed','verification':verification}]}
 
 
-def synchronize(video_path, subtitle_path, output_path=None, *, reference_subtitle_path=None, reference_stream=None, tool="auto", timeout_seconds=540):
+def synchronize(video_path, subtitle_path, output_path=None, *, reference_subtitle_path=None, reference_stream=None, tool="auto", timeout_seconds=540, prior_sync_seconds=0):
     # Validate before discovering/running engines, including when none is present.
     request={'subtitle_path':subtitle_path,'tool':tool,'timeout_seconds':timeout_seconds}
     if video_path is not None:request['video_path']=video_path
@@ -437,7 +437,7 @@ def synchronize(video_path, subtitle_path, output_path=None, *, reference_subtit
     if reference_stream is not None:request['reference_stream']=reference_stream
     if output_path is not None:request['output_path']=output_path
     output=validate_fields(request)
-    deadline=time.monotonic()+timeout_seconds
+    deadline=time.monotonic()+timeout_seconds-prior_sync_seconds
     if tool == 'auto' and reference_subtitle_path:
         affine = _try_uniform_fps(subtitle_path, reference_subtitle_path, output, deadline)
         if affine is not None:

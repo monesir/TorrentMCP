@@ -164,28 +164,21 @@ async fn bounded_call(
     }
 }
 
-async fn prepare_candidate(
+async fn prepare_candidate<F: std::future::Future<Output = Value>>(
     candidate: SelectedSubtitle,
     request: &PrepareSubtitlesRequest,
     bridge: &ExecutionBridge,
     ffprobe: &Path,
     cancel: &CancellationToken,
     deadline: tokio::time::Instant,
+    download: &impl Fn(Value, CancellationToken, tokio::time::Instant) -> F,
 ) -> (Value, Option<SubtitleCandidate>) {
     let started = Instant::now();
     let mut arguments = json!({"subtitle":candidate.subtitle,"output_dir":request.output_dir,"basename":candidate.id});
     if let Some(member) = candidate.archive_member {
         arguments["archive_member"] = json!(member);
     }
-    let downloaded = bounded_call(
-        bridge,
-        "subtitle_download",
-        arguments,
-        ffprobe,
-        cancel,
-        deadline,
-    )
-    .await;
+    let downloaded = download(arguments, cancel.clone(), deadline).await;
     let mut result = json!({"id":candidate.id,"download":downloaded,"state":downloaded["state"]});
     let mut path = downloaded["files"]
         .as_array()
@@ -237,6 +230,32 @@ pub(crate) async fn prepare(
     pool: Option<&TorrentPool>,
     cancel: CancellationToken,
 ) -> Value {
+    let download = |arguments, cancel, deadline| async move {
+        bounded_call(
+            bridge,
+            "subtitle_download",
+            arguments,
+            ffprobe,
+            &cancel,
+            deadline,
+        )
+        .await
+    };
+    Box::pin(prepare_with_download(
+        arguments, bridge, ffprobe, runtime, pool, cancel, &download,
+    ))
+    .await
+}
+
+async fn prepare_with_download<F: std::future::Future<Output = Value>>(
+    arguments: Value,
+    bridge: &ExecutionBridge,
+    ffprobe: &Path,
+    runtime: &TorrentRuntime,
+    pool: Option<&TorrentPool>,
+    cancel: CancellationToken,
+    download: &impl Fn(Value, CancellationToken, tokio::time::Instant) -> F,
+) -> Value {
     let started = Instant::now();
     let request = match serde_json::from_value::<PrepareSubtitlesRequest>(arguments).and_then(
         |request| {
@@ -259,7 +278,10 @@ pub(crate) async fn prepare(
             async move {
                 (
                     index,
-                    prepare_candidate(candidate, request, bridge, ffprobe, cancel, deadline).await,
+                    prepare_candidate(
+                        candidate, request, bridge, ffprobe, cancel, deadline, download,
+                    )
+                    .await,
                 )
             }
         })
@@ -380,34 +402,36 @@ mod tests {
     #[tokio::test]
     async fn preserves_successful_files_and_archive_selection_when_another_candidate_fails() {
         let dir = tempfile::tempdir().unwrap();
-        let skill = dir.path().join("skill");
-        std::fs::create_dir(&skill).unwrap();
-        std::fs::write(skill.join("ai_assistant.py"),r#"
-import json,sys
-from pathlib import Path
-r=json.load(sys.stdin)
-assert r['operation']=='subtitle_download'
-choice=r['subtitle']['id']
-if choice=='zip': result={'state':'needs_selection','archive_members':[{'name':'E01.ass','size_bytes':50},{'name':'E02.ass','size_bytes':50}]}
-elif choice=='bad': result={'state':'failed','error':{'code':'source_unavailable'}}
-else:
- p=Path(r['output_dir'])/(r['basename']+'.srt');p.write_text('1\n00:00:01,000 --> 00:00:02,000\nChosen subtitle\n',encoding='utf-8')
- result={'state':'completed','files':[str(p)]}
-print(json.dumps(result))
-"#).unwrap();
         let bridge = ExecutionBridge {
-            python: "python".into(),
-            skill_directory: skill,
+            python: "missing-python".into(),
+            skill_directory: dir.path().into(),
+        };
+        let download = |request: Value, _: CancellationToken, _: tokio::time::Instant| async move {
+            match request["subtitle"]["id"].as_str().unwrap() {
+                "zip" => {
+                    json!({"state":"needs_selection","archive_members":[{"name":"E01.ass","size_bytes":50},{"name":"E02.ass","size_bytes":50}]})
+                }
+                "bad" => json!({"state":"failed","error":{"code":"source_unavailable"}}),
+                _ => {
+                    let folder = Path::new(request["output_dir"].as_str().unwrap());
+                    let file =
+                        folder.join(format!("{}.srt", request["basename"].as_str().unwrap()));
+                    std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nChosen subtitle\n")
+                        .unwrap();
+                    json!({"state":"completed","files":[file]})
+                }
+            }
         };
         let mut request = arguments(dir.path());
         request["candidates"] = json!([{"id":"good","subtitle":{"id":"good","provider":"subdl","download_url":"https://example.invalid/good"}},{"id":"zip","subtitle":{"id":"zip","provider":"subdl","download_url":"https://example.invalid/zip"}},{"id":"bad","subtitle":{"id":"bad","provider":"subdl","download_url":"https://example.invalid/bad"}}]);
-        let value = prepare(
+        let value = prepare_with_download(
             request,
             &bridge,
             Path::new("missing-ffprobe"),
             &TorrentRuntime::bundled(),
             None,
             CancellationToken::new(),
+            &download,
         )
         .await;
         assert_eq!(value["state"], "partial");

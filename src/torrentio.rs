@@ -10,7 +10,7 @@ use crate::{
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-const SERVICES: &[&str] = &[
+pub(crate) const SERVICES: &[&str] = &[
     "realdebrid",
     "premiumize",
     "alldebrid",

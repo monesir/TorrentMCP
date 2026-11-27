@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import json
+import os
 import sys
 from pathlib import Path
 from execution import execute, FIELDS
@@ -30,8 +31,12 @@ def main(argv=None):
             if not isinstance(request, dict) or request.get("operation", args.operation) != args.operation:
                 raise ValueError("CLI operation conflicts with request.operation")
             request["operation"] = args.operation
+        # The Rust bridge passes elapsed native preflight time via its private
+        # process environment. External JSON fields and standalone callers are unchanged.
+        prior_ms = os.environ.get("TORRENTX_BRIDGE_PRIOR_SYNC_MS", "")
+        prior_seconds = min(int(prior_ms), 600000) / 1000 if prior_ms.isascii() and prior_ms.isdigit() and len(prior_ms) <= 6 else 0
         with contextlib.redirect_stdout(sys.stderr):
-            result = execute(request)
+            result = execute(request, prior_sync_seconds=prior_seconds)
     except Exception as error:
         result = {"schema_version": 1, "operation": args.operation, "state": "failed",
                   "error": {"code": type(error).__name__, "message": str(error) if isinstance(error, (ValueError, OSError)) else type(error).__name__}}

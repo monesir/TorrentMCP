@@ -56,10 +56,12 @@ or Kitsu identity; `inspect_stream` probes one selected cloud stream. See
 [execution contract](../skills/torrentx/execution.md). The agent owns research,
 source/release selection and the final explanation.
 
-The bridge uses the bundled Python and adjacent `skills/torrentx` directory.
-Development can override `--python` and `TORRENTX_SKILL_DIR`. No Stremio install
-is required. Without a debrid account, Torrentio returns P2P results and does not
-provide cloud acceleration.
+On Windows, most MCP execution tools run in Rust. The bundled Python JSON
+executor handles SSH downloads, their live status and MCP follow-up management.
+Python also supports compatible search plugins. ffsubsync can also use Python if configured as a module. LAPSE, alass,
+FFmpeg and rqbit run as external programs. `--python` selects an interpreter,
+and `TORRENTX_SKILL_DIR` selects the skill directory. Torrentio works without a
+Stremio installation and returns P2P results when no debrid account is configured.
 
 [العربية](mcp.md)
 

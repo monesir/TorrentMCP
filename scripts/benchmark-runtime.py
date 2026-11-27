@@ -124,7 +124,7 @@ def main():
         return result.get('structuredContent') or json.loads(result['content'][0]['text'])
     native=no_python();assert native['state']=='completed' and native['completion_confirmed']
     store({'state':'waiting_provider','service':'torbox','transfer_id':'owned'})
-    fallback=no_python();assert fallback['state']=='failed' and fallback['error']['code']=='python_unavailable',fallback
+    refresh=no_python();assert refresh['state']=='failed' and refresh['error']['code']=='ProviderError' and refresh['error']['message']=='Provider API key is not configured',refresh
     summary=[]
     for operation,measurements in [('mcp_initialize_and_tools_list',boot)]+[(operation,[row for row in rows if row['operation']==operation]) for operation in sorted({row['operation'] for row in rows})]:
         values={version:[row['seconds'] for row in measurements if row['version']==version] for version in ['before','after']}
@@ -136,7 +136,7 @@ def main():
     audit={'success':True,'baseline_program_sha256':hashlib.sha256((BASELINE/'torrentx.exe').read_bytes()).hexdigest(),
         'current_program_sha256':after_sha256,'summary':summary,'boot_trials':boot,'operation_trials':rows,
         'status_protocol_parity_states':parity,'same_live_mcp_observed_all_state_updates':True,
-        'completed_status_works_without_python':True,'cloud_preparation_uses_existing_refresh':True,
+        'completed_status_works_without_python':True,'cloud_preparation_uses_native_refresh':True,
         'originals_preserved':True,'all_mcp_stopped':True,'network_host':'ssh pc',
         'external_network_or_account_actions':False,'scope':'Local operation overhead; no claim about search/CDN/swarm/model end-to-end speed'}
     (OUT/'audit.json').write_text(json.dumps(audit,ensure_ascii=False,indent=2),encoding='utf-8')

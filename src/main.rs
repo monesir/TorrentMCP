@@ -147,6 +147,12 @@ enum Action {
         #[arg(long, requires_all = ["media", "provider"], help = "Read the chosen provider key from stdin")]
         key_stdin: bool,
     },
+    /// Track episode completion and return plans for the agent.
+    #[cfg(windows)]
+    Monitor {
+        #[command(subcommand)]
+        command: torrent_search::execution::episode_monitor::MonitorCommand,
+    },
     /// Inspect or stop the running daemon.
     Daemon {
         #[command(subcommand)]
@@ -158,6 +164,19 @@ enum Action {
         input: PathBuf,
         #[arg(long)]
         output: Option<PathBuf>,
+    },
+    #[cfg(windows)]
+    #[command(hide = true)]
+    WatchWorker { job_id: String },
+    #[cfg(windows)]
+    #[command(hide = true)]
+    Aria2Worker {
+        profile: PathBuf,
+        proof_id: String,
+        target: PathBuf,
+        program: PathBuf,
+        #[arg(last = true)]
+        arguments: Vec<std::ffi::OsString>,
     },
     Sources,
     Search {
@@ -221,6 +240,24 @@ async fn main() -> ExitCode {
 }
 
 async fn execute(cli: Cli) -> Result<u8, SearchError> {
+    #[cfg(windows)]
+    if let Action::WatchWorker { job_id } = &cli.command {
+        Box::pin(torrent_search::execution::run_watch_worker(job_id)).await.map_err(SearchError::Runtime)?;
+        return Ok(0);
+    }
+    #[cfg(windows)]
+    if let Action::Monitor { command } = cli.command {
+        let result = torrent_search::execution::episode_monitor::execute(command)
+            .map_err(SearchError::Runtime)?;
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        return Ok(0);
+    }
+    #[cfg(windows)]
+    if let Action::Aria2Worker { profile, proof_id, target, program, arguments } = &cli.command {
+        torrent_search::execution::run_aria2_worker(profile, proof_id, target, program, arguments)
+            .map_err(SearchError::Runtime)?;
+        return Ok(0);
+    }
     if let Action::ExportMarkdown { input, output } = &cli.command {
         let bytes = read_report(Some(input))?;
         let report: serde_json::Value = serde_json::from_slice(&bytes)?;
@@ -400,6 +437,8 @@ async fn execute(cli: Cli) -> Result<u8, SearchError> {
         | Action::Daemon { .. } => {
             unreachable!("Handled before loading sources")
         }
+        #[cfg(windows)]
+        Action::WatchWorker { .. } | Action::Aria2Worker { .. } | Action::Monitor { .. } => unreachable!("Handled before loading sources"),
         Action::Sources => {
             let descriptors: Vec<_> = sources.iter().map(|source| source.descriptor()).collect();
             if cli.json {

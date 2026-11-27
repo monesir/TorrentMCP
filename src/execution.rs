@@ -1,5 +1,32 @@
-//! Bounded local Python bridge. Research and selection remain native/agent work.
+//! Execute only the operations explicitly selected by the agent.
+pub(crate) mod local_job;
 mod status;
+mod torrentio_registry;
+mod torrentio_discovery;
+mod subtitle_search;
+mod subtitle_download;
+mod local_paths;
+#[cfg(windows)]
+mod aria2_completion;
+#[cfg(windows)]
+pub use aria2_completion::run as run_aria2_worker;
+#[cfg(windows)]
+mod direct_download;
+#[cfg(windows)]
+mod playback;
+#[cfg(windows)]
+mod media_mux;
+#[cfg(windows)]
+mod windows_process;
+mod provider_files;
+#[cfg(windows)]
+mod storage;
+#[cfg(windows)]
+mod watch;
+#[cfg(windows)]
+pub use watch::run_worker as run_watch_worker;
+#[cfg(windows)]
+pub mod episode_monitor;
 use crate::{
     SearchError,
     media::{
@@ -9,11 +36,8 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    process::Stdio,
-    time::{Duration, Instant},
-};
+use std::{path::{Path, PathBuf}, time::Instant};
+use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -51,12 +75,24 @@ fn failure(code: &str, message: &str) -> Value {
 }
 
 impl ExecutionBridge {
-    async fn run(
+    #[cfg(any(test, not(windows)))]
+    async fn run_legacy_executor(
         &self,
         script: &str,
         request: Value,
         cancel: CancellationToken,
         seconds: u64,
+    ) -> Value {
+        self.run_executor(script, request, cancel, seconds, None).await
+    }
+
+    async fn run_executor(
+        &self,
+        script: &str,
+        request: Value,
+        cancel: CancellationToken,
+        seconds: u64,
+        profile: Option<&Path>,
     ) -> Value {
         let path = self.skill_directory.join(script);
         if !path.is_file() {
@@ -73,10 +109,14 @@ impl ExecutionBridge {
             .arg("import runpy,sys; from pathlib import Path; p=sys.argv[1]; sys.argv=[p]; sys.path.insert(0,str(Path(p).resolve().parent)); runpy.run_path(p,run_name='__main__')")
             .arg(&path)
             .env("PYTHONIOENCODING", "utf-8")
+            .env("TORRENTX_BRIDGE_PRIOR_SYNC_MS", "0")
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        if let Some(profile) = profile {
+            command.env("TORRENTX_CONFIG_DIR", profile);
+        }
         #[cfg(windows)]
         command.creation_flags(0x08000000);
         if cancel.is_cancelled() {
@@ -93,12 +133,7 @@ impl ExecutionBridge {
         };
         let mut stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
-        let response_limit =
-            if script == "torrentio.py" && request["operation"] == "torrentio_candidates" {
-                32 * 1024 * 1024
-            } else {
-                8 * 1024 * 1024
-            };
+        let response_limit = 8 * 1024 * 1024;
         let work = async {
             let payload = serde_json::to_vec(&request).map_err(std::io::Error::other)?;
             stdin.write_all(&payload).await?;
@@ -168,11 +203,30 @@ impl ExecutionBridge {
     pub async fn call(
         &self,
         tool: &str,
-        mut arguments: Value,
+        arguments: Value,
         ffprobe: &Path,
         cancel: CancellationToken,
     ) -> Value {
-        let Some(object) = arguments.as_object_mut() else {
+        self.call_with_stream_profile(tool,arguments,ffprobe,cancel,None).await
+    }
+
+    async fn run_compatible_operation(
+        &self,
+        operation: &str,
+        mut arguments: Value,
+        cancel: CancellationToken,
+        profile: Option<&Path>,
+    ) -> Value {
+        arguments["operation"] = json!(operation);
+        arguments["schema_version"] = json!(1);
+        self.run_executor("ai_assistant.py", arguments, cancel, 120, profile).await
+    }
+
+    async fn call_with_stream_profile(
+        &self, tool:&str, mut arguments:Value, ffprobe:&Path, cancel:CancellationToken,
+        stream_profile:Option<&Path>,
+    ) -> Value {
+        let Some(object) = arguments.as_object() else {
             return failure("invalid_request", "Arguments must be an object");
         };
         if object.contains_key("operation") || object.contains_key("schema_version") {
@@ -183,89 +237,135 @@ impl ExecutionBridge {
         }
         // Keep this optional I/O future off the shared dispatch frame, which
         // also sits inside deep CLI inspection futures on Windows's main stack.
-        if tool == "execution_status"
-            && let Some(result) = Box::pin(status::read(object, cancel.clone())).await
-        {
-            return result;
+        if tool == "execution_status" {
+            let receipt = Box::pin(status::read(object, stream_profile, cancel.clone())).await;
+            if status::requires_remote_poll(&receipt) {
+                return Box::pin(self.run_compatible_operation("status", arguments, cancel, stream_profile)).await;
+            }
+            return receipt;
+        }
+        #[cfg(windows)]
+        if tool == "storage" {
+            return Box::pin(storage::execute(arguments, cancel)).await;
+        }
+        #[cfg(windows)]
+        if tool == "download_watch" {
+            return Box::pin(watch::start(arguments, self.clone(), ffprobe.to_path_buf(),
+                stream_profile.map(Path::to_path_buf), cancel)).await;
+        }
+        if tool == "subtitle_shift" {
+            return crate::media::subtitles::execute_shift(arguments, cancel).await;
+        }
+        if let Some(operation) = match tool {
+            "subtitle_repair_encoding" => Some("subtitle_repair_encoding"),
+            "subtitle_deduplicate" => Some("subtitle_deduplicate"),
+            _ => None,
+        } {
+            return crate::media::subtitles::execute_local_text(operation, arguments, cancel).await;
+        }
+        if tool == "provider_files" {
+            return Box::pin(provider_files::catalog(arguments, cancel)).await;
         }
         if tool == "inspect_stream" {
-            return self.inspect(arguments, ffprobe, cancel).await;
+            return self.inspect(arguments, ffprobe, cancel,stream_profile).await;
         }
         if tool == "compare_stream_subtitles" {
             return self
-                .compare_stream_subtitles(arguments, ffprobe, cancel)
+                .compare_stream_subtitles(arguments, ffprobe, cancel,stream_profile)
                 .await;
         }
-        if tool == "torrentio_streams" && object.contains_key("filters") {
-            let filters = match crate::torrentio::TorrentioFilters::parse(
-                object.remove("filters").unwrap(),
-            ) {
+        if tool == "monitor_manage"
+            || (tool == "download" && arguments["download"].get("remote_host").is_some())
+        {
+            return Box::pin(self.run_compatible_operation(tool, arguments, cancel, stream_profile)).await;
+        }
+        #[cfg(windows)]
+        if tool == "download" {
+            return Box::pin(direct_download::download(&arguments, stream_profile, cancel)).await;
+        }
+        #[cfg(windows)]
+        if tool == "play" {
+            return Box::pin(playback::play(&arguments, stream_profile, cancel)).await;
+        }
+        #[cfg(windows)]
+        if tool == "media_mux" {
+            return Box::pin(media_mux::execute(arguments, ffprobe, &self.skill_directory, stream_profile, cancel)).await;
+        }
+        if tool == "subtitle_download" {
+            return Box::pin(subtitle_download::download(arguments, stream_profile, cancel)).await;
+        }
+        if tool == "subtitle_search" {
+            return Box::pin(subtitle_search::search(arguments, stream_profile, cancel)).await;
+        }
+        let object = arguments.as_object_mut().expect("validated arguments object");
+        if tool == "torrentio_streams" {
+            let filters = match object.remove("filters").map(crate::torrentio::TorrentioFilters::parse).transpose() {
                 Ok(value) => value,
                 Err(error) => return failure("invalid_request", &error.to_string()),
             };
-            let limit = match object.get("limit") {
-                None => 30,
-                Some(value) => match value.as_u64().filter(|n| (1..=200).contains(n)) {
-                    Some(n) => n as usize,
-                    None => return failure("invalid_request", "limit must be 1..200"),
-                },
+            let limit = match torrentio_discovery::limit(&arguments) {
+                Ok(limit) => limit,
+                Err((_, message)) if filters.is_some() => return failure("invalid_request", message),
+                Err(error) => return torrentio_registry::response(tool, Err(error)),
             };
-            object.insert("schema_version".into(), json!(1));
-            object.insert("operation".into(), json!("torrentio_candidates"));
-            let data = self
-                .run("torrentio.py", arguments, cancel.clone(), 120)
-                .await;
-            if data["state"] != "completed" {
-                return data;
-            }
-            let signal = cancel.clone();
-            let registration = match tokio::task::spawn_blocking(move || {
-                crate::torrentio::filter_candidates(data, filters, limit, signal)
-            })
-            .await
-            {
-                Ok(Ok(value)) => value,
-                _ if cancel.is_cancelled() => return json!({"state":"cancelled"}),
-                _ => {
-                    return failure(
-                        "filtering_failed",
-                        "Torrentio metadata could not be filtered; no stream was resolved",
-                    );
-                }
-            };
-            let mut result = self.run("torrentio.py", registration, cancel, 30).await;
-            result["operation"] = json!("torrentio_streams");
-            return result;
+            let data = Box::pin(torrentio_discovery::discover(arguments, filters.is_some(), stream_profile, &cancel)).await;
+            return self.finish_torrentio_discovery(data, filters, limit, cancel, stream_profile).await;
         }
-        object.insert("schema_version".into(), json!(1));
-        object.insert(
-            "operation".into(),
-            json!(if tool == "execution_status" {
-                "status"
-            } else {
-                tool
-            }),
-        );
-        let script = if tool == "torrentio_streams" {
-            "torrentio.py"
-        } else {
-            "ai_assistant.py"
-        };
-        let seconds = match tool {
-            "subtitle_sync" => 600,
-            "media_mux" => arguments["timeout_seconds"].as_u64().unwrap_or(300).min(1800) + 20,
-            _ => 120,
-        };
-        self.run(
-            script,
-            arguments,
-            cancel,
-            seconds,
-        )
-        .await
+        if tool == "subtitle_sync" {
+            let started = Instant::now();
+            if object.contains_key("reference_subtitle_path")
+                && let Some(result) = Box::pin(crate::media::subtitles::try_native_sync(object, &cancel)).await
+            {
+                return result;
+            }
+            let profile = stream_profile.map(Path::to_path_buf).or_else(status::config_directory);
+            return Box::pin(crate::media::subtitles::execute_sync(
+                arguments, &self.skill_directory, &self.python, profile, cancel, started.elapsed(),
+            )).await;
+        }
+        #[cfg(not(windows))]
+        if matches!(tool, "download" | "play" | "storage" | "media_mux" | "download_watch") {
+            object.insert("schema_version".into(), json!(1));
+            object.insert("operation".into(), json!(tool));
+            let seconds = match tool {
+                "media_mux" => arguments["timeout_seconds"].as_u64().unwrap_or(300).min(1800) + 20,
+                _ => 120,
+            };
+            return self.run_legacy_executor("ai_assistant.py", arguments, cancel, seconds).await;
+        }
+        failure("invalid_request", "Choose one supported operation")
     }
 
-    async fn inspect(&self, arguments: Value, ffprobe: &Path, cancel: CancellationToken) -> Value {
+    async fn finish_torrentio_discovery(
+        &self,
+        data: Value,
+        filters: Option<crate::torrentio::TorrentioFilters>,
+        limit: usize,
+        cancel: CancellationToken,
+        profile: Option<&Path>,
+    ) -> Value {
+        if data["state"] != "completed" {
+            return data;
+        }
+        let registration = if let Some(filters) = filters {
+            let signal = cancel.clone();
+            match tokio::task::spawn_blocking(move || crate::torrentio::filter_candidates(data, filters, limit, signal)).await {
+                Ok(Ok(value)) => value,
+                _ if cancel.is_cancelled() => return json!({"state":"cancelled"}),
+                _ => return failure("filtering_failed", "Torrentio metadata could not be filtered; no stream was resolved"),
+            }
+        } else {
+            let mut data = data;
+            let streams = data["streams"].take();
+            json!({"streams":streams, "metadata":{
+                "media_type":data["media_type"],"id":data["id"],"total":data["total"],
+                "skipped":data["skipped"],"limited":data["limited"]
+            }})
+        };
+        Box::pin(torrentio_registry::register(registration, cancel, profile.map(Path::to_path_buf))).await
+    }
+
+    async fn inspect(&self, arguments: Value, ffprobe: &Path, cancel: CancellationToken, stream_profile:Option<&Path>) -> Value {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Request {
@@ -300,82 +400,14 @@ impl ExecutionBridge {
             return failure("invalid_request", &error.to_string());
         }
         let provider_file = request.provider_file.is_some();
-        let (script, payload) = match request.provider_file {
-            Some(file) => ("provider_stream.py", json!({"schema_version":1,"operation":"resolve_provider_file","provider_file":file})),
-            None => ("torrentio.py", json!({"schema_version":1,"operation":"resolve_stream", "stream_id":request.stream_id,
-                "allow_provider_download":request.allow_provider_download})),
+        let resolved = if let Some(file) = request.provider_file {
+            Box::pin(provider_files::resolve(file, cancel.clone())).await
+        } else {
+            Box::pin(torrentio_registry::resolve(
+                request.stream_id.as_deref().unwrap_or_default(),request.allow_provider_download,
+                cancel.clone(),45,stream_profile)).await
         };
-        let mut resolved = self.run(script, payload, cancel.clone(), 45).await;
-        // Remove the private URL before creating any tool output, including failures.
-        let url = resolved
-            .as_object_mut()
-            .and_then(|o| o.remove("url"))
-            .and_then(|v| v.as_str().map(str::to_owned));
-        if resolved["state"] != "ready" {
-            return resolved;
-        }
-        let Some(url) = url else {
-            return failure(
-                "missing_stream_url",
-                "Provider returned no direct media URL",
-            );
-        };
-        let cache = provider_file
-            .then(|| {
-                InspectionCache::provider(
-                    resolved["_info_hash_v1"].as_str()?,
-                    &resolved["stream"],
-                    ffprobe,
-                )
-            })
-            .flatten();
-        let input = MediaInspectionRequest {
-            input: MediaInput::RemoteHttps {
-                url,
-                size_bytes: if provider_file { resolved["stream"]["size_bytes"].as_u64() } else { None },
-            },
-            limits: request.limits,
-            selection: request.selection,
-        };
-        let cached = match &cache {
-            Some(cache) if !cancel.is_cancelled() && input.validate().is_ok() => {
-                cache.lookup(&input.limits, &input.selection).await
-            }
-            _ => None,
-        };
-        let mut outcome = match cached {
-            Some(report) if !cancel.is_cancelled() => Ok(crate::media::InspectionOutcome {
-                report: Some(report),
-                failure_code: None,
-                diagnostic: None,
-            }),
-            _ => inspect_media(input, ffprobe, cancel.clone()).await,
-        };
-        if let Ok(outcome) = &mut outcome
-            && outcome.failure_code.is_none()
-            && let Some(media) = &mut outcome.report
-            && let Some(name) = resolved["stream"]["filename"].as_str()
-            && let Some(name) = Path::new(name).file_name().and_then(|name| name.to_str())
-        {
-            media.check_filename(name);
-        }
-        if let (Some(cache), Ok(outcome)) = (&cache, &outcome)
-            && !cancel.is_cancelled()
-        {
-            cache.save(outcome).await;
-        }
-        match outcome {
-            Ok(outcome) => json!({"schema_version":1,"operation":"inspect_stream",
-                "state": if outcome.report.is_none() {"failed"} else if outcome.failure_code.is_some() {"partial"} else {"completed"},
-                "stream":resolved["stream"], "media":outcome.report,
-                "failure_code":outcome.failure_code, "diagnostic":outcome.diagnostic,
-                "elapsed_ms":started.elapsed().as_millis(), "identity_evidence":if provider_file {"provider_manifest_not_content_hash"} else {"torrentio_reference_not_content_hash"}}),
-            Err(SearchError::InvalidRequest(message)) => failure("invalid_media_source", &message),
-            Err(_) => failure(
-                "inspection_failed",
-                "Media source or ffprobe failed; no verified stream result",
-            ),
-        }
+        finish_inspection(resolved, provider_file, request.limits, request.selection, ffprobe, cancel, started).await
     }
 
     async fn compare_stream_subtitles(
@@ -383,6 +415,7 @@ impl ExecutionBridge {
         mut arguments: Value,
         ffprobe: &Path,
         cancel: CancellationToken,
+        stream_profile:Option<&Path>,
     ) -> Value {
         let started = Instant::now();
         let object = arguments.as_object_mut().unwrap();
@@ -421,12 +454,9 @@ impl ExecutionBridge {
                 "Provide at least one existing local subtitle candidate before resolving a cloud stream",
             );
         }
-        let mut resolved = self.run(
-            "torrentio.py",
-            json!({"schema_version":1,"operation":"resolve_stream","stream_id":stream_id.unwrap(),"allow_provider_download":allowed}),
-            cancel.clone(),
-            request.limits.timeout_seconds,
-        ).await;
+        let token=stream_id.as_ref().and_then(Value::as_str).expect("validated stream ID");
+        let mut resolved=Box::pin(torrentio_registry::resolve(
+            token, allowed.as_bool().expect("validated permission"),cancel.clone(),request.limits.timeout_seconds,stream_profile)).await;
         let url = resolved
             .as_object_mut()
             .and_then(|o| o.remove("url"))
@@ -474,6 +504,84 @@ impl ExecutionBridge {
             ),
         }
     }
+}
+
+async fn finish_inspection(
+    mut resolved: Value, provider_file: bool, limits: MediaInspectionLimits, selection: StreamSelection,
+    ffprobe: &Path, cancel: CancellationToken, started: Instant,
+) -> Value {
+    // Remove the private URL before creating any tool output, including failures.
+    let info_hash = resolved.as_object_mut().and_then(|object| object.remove("_info_hash_v1"));
+    let url = resolved
+        .as_object_mut()
+        .and_then(|o| o.remove("url"))
+        .and_then(|v| v.as_str().map(str::to_owned));
+    if resolved["state"] != "ready" {
+        return resolved;
+    }
+    let Some(url) = url else {
+        return failure(
+            "missing_stream_url",
+            "Provider returned no direct media URL",
+        );
+    };
+    let cache = provider_file
+        .then(|| {
+            InspectionCache::provider(
+                info_hash.as_ref()?.as_str()?,
+                &resolved["stream"],
+                ffprobe,
+            )
+        })
+        .flatten();
+    let input = MediaInspectionRequest {
+        input: MediaInput::RemoteHttps {
+            url,
+            size_bytes: if provider_file { resolved["stream"]["size_bytes"].as_u64() } else { None },
+        },
+        limits,
+        selection,
+    };
+    let cached = match &cache {
+        Some(cache) if !cancel.is_cancelled() && input.validate().is_ok() => {
+            cache.lookup(&input.limits, &input.selection).await
+        }
+        _ => None,
+    };
+    let mut outcome = match cached {
+        Some(report) if !cancel.is_cancelled() => Ok(crate::media::InspectionOutcome {
+            report: Some(report),
+            failure_code: None,
+            diagnostic: None,
+        }),
+        _ => inspect_media(input, ffprobe, cancel.clone()).await,
+    };
+    if let Ok(outcome) = &mut outcome
+        && outcome.failure_code.is_none()
+        && let Some(media) = &mut outcome.report
+        && let Some(name) = resolved["stream"]["filename"].as_str()
+        && let Some(name) = Path::new(name).file_name().and_then(|name| name.to_str())
+    {
+        media.check_filename(name);
+    }
+    if let (Some(cache), Ok(outcome)) = (&cache, &outcome)
+        && !cancel.is_cancelled()
+    {
+        cache.save(outcome).await;
+    }
+    match outcome {
+        Ok(outcome) => json!({"schema_version":1,"operation":"inspect_stream",
+            "state": if outcome.report.is_none() {"failed"} else if outcome.failure_code.is_some() {"partial"} else {"completed"},
+            "stream":resolved["stream"], "media":outcome.report,
+            "failure_code":outcome.failure_code, "diagnostic":outcome.diagnostic,
+            "elapsed_ms":started.elapsed().as_millis(), "identity_evidence":if provider_file {"provider_manifest_not_content_hash"} else {"torrentio_reference_not_content_hash"}}),
+        Err(SearchError::InvalidRequest(message)) => failure("invalid_media_source", &message),
+        Err(_) => failure(
+            "inspection_failed",
+            "Media source or ffprobe failed; no verified stream result",
+        ),
+    }
+
 }
 
 pub fn tools() -> Vec<Value> {
@@ -638,11 +746,11 @@ mod tests {
         );
         std::fs::write(directory.path().join("sibling.py"), "value = 42\n").unwrap();
         let result = bridge
-            .call(
-                "execution_status",
-                json!({"job_id":"a".repeat(32)}),
-                Path::new("missing"),
+            .run_legacy_executor(
+                "ai_assistant.py",
+                json!({"schema_version":1,"operation":"status","job_id":"a".repeat(32)}),
                 CancellationToken::new(),
+                10,
             )
             .await;
         assert_eq!(
@@ -652,25 +760,78 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn subtitle_comparison_validates_before_resolving_and_keeps_urls_private() {
+    async fn remote_download_live_status_and_monitor_use_the_configured_executor() {
         let (directory, bridge) = fixture(
-            "torrentio.py",
-            "import json,sys\nr=json.load(sys.stdin)\nprint(json.dumps({'state':'needs_provider_resolution','allowed':r['allow_provider_download'],'url':'https://private.invalid/secret'}))\n",
+            "ai_assistant.py",
+            "import json,os,sys\nr=json.load(sys.stdin)\nprint(json.dumps({'state':'completed','request':r,'profile':os.environ['TORRENTX_CONFIG_DIR']}))\n",
         );
+        let profile = directory.path().join("profile");
+        let job = "a".repeat(32);
+        let record = profile.join("torrentx-execution").join(format!("{job}.json"));
+        local_job::write_record(
+            &record,
+            &json!({"operation":"download","result":{"state":"submitted","remote_host":"media-host"}}),
+        ).unwrap();
+        for (tool, operation, mut request) in [
+            ("download", "download", json!({"download":{"remote_host":"media-host"}})),
+            ("execution_status", "status", json!({"job_id":job})),
+            ("monitor_manage", "monitor_manage", json!({"action":"pause","title":"Example","season":1})),
+        ] {
+            let result = bridge.call_with_stream_profile(
+                tool, request.clone(), Path::new("unused"), CancellationToken::new(), Some(&profile),
+            ).await;
+            request["schema_version"] = json!(1);
+            request["operation"] = json!(operation);
+            assert_eq!(result["request"], request);
+            assert_eq!(Path::new(result["profile"].as_str().unwrap()), profile);
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_status_is_reported_with_no_interpreter() {
+        let directory = tempfile::tempdir().unwrap();
+        let bridge = ExecutionBridge {
+            python: directory.path().join("absent-python.exe"),
+            skill_directory: directory.path().into(),
+        };
+        let result = bridge
+            .call_with_stream_profile(
+                "execution_status",
+                json!({"job_id":"a".repeat(32)}),
+                Path::new("unused"),
+                CancellationToken::new(),
+                Some(directory.path()),
+            )
+            .await;
+        assert_eq!(
+            result,
+            json!({"schema_version":1,"operation":"status","state":"failed",
+                   "error":{"code":"ValueError","message":"Unknown job_id"}})
+        );
+    }
+
+    #[tokio::test]
+    async fn subtitle_comparison_validates_before_resolving_and_keeps_urls_private() {
+        let (directory, bridge) = fixture("torrentio.py","raise AssertionError('native registry must not use Python')");
+        let profile=directory.path().join("profile");
+        let record=profile.join("torrentx-streams").join(format!("{}.json", "a".repeat(32)));
+        local_job::write_record(&record,&json!({"expires_at":9_999_999_999_u64,
+            "url":"https://torrentio.strem.fun/resolve/torbox/private-key/hash/null/1/example.mkv",
+            "stream":{"stream_id":"a".repeat(32),"transport":"debrid","cache_status":"claimed_cached"}})).unwrap();
         let candidate = directory.path().join("local.srt");
         std::fs::write(&candidate, "1\n00:00:01,000 --> 00:00:02,000\nText\n").unwrap();
         let valid = json!({"stream_id":"a".repeat(32),"stream_index":1,"candidates":[{"id":"chosen","path":candidate}]});
         let result = bridge
-            .call(
+            .call_with_stream_profile(
                 "compare_stream_subtitles",
                 valid.clone(),
                 Path::new("missing"),
                 CancellationToken::new(),
+                Some(&profile),
             )
             .await;
         assert_eq!(result["state"], "needs_provider_resolution");
-        assert_eq!(result["allowed"], false);
-        assert!(!result.to_string().contains("private.invalid"));
+        assert!(!result.to_string().contains("private-key"));
         for (key, value) in [
             ("source", json!({})),
             ("allow_provider_download", json!("true")),
@@ -680,11 +841,12 @@ mod tests {
             let mut invalid = valid.clone();
             invalid[key] = value;
             let result = bridge
-                .call(
+                .call_with_stream_profile(
                     "compare_stream_subtitles",
                     invalid,
                     Path::new("missing"),
                     CancellationToken::new(),
+                Some(&profile),
                 )
                 .await;
             assert_eq!(result["state"], "failed", "{result}");
@@ -693,26 +855,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn filtered_discovery_uses_the_real_python_bridge_and_registers_only_selected_streams() {
-        let (directory, bridge) = fixture(
-            "torrentio.py",
-            include_str!("../skills/torrentx/torrentio.py"),
-        );
+    async fn filtered_discovery_registers_only_selected_streams() {
+        let (directory, bridge) = fixture("torrentio.py", "raise AssertionError('discovery must not use Python')");
         let config = directory.path().join("profile");
-        let runtime = format!(
-            "import os\nos.environ['TORRENTX_CONFIG_DIR']={}\n{}",
-            json!(config),
-            include_str!("../skills/torrentx/runtime_config.py")
-        );
-        std::fs::write(directory.path().join("runtime_config.py"), runtime).unwrap();
         let raw = |cached: bool, index: u64, size: u64| json!({"name":if cached{"[TB+] Torrentio 4k"}else{"[TB download] Torrentio 4k"},"title":"Film 2160p BluRay REMUX","behaviorHints":{"videoSize":size,"filename":"film.mkv"},"url":format!("https://torrentio.strem.fun/resolve/torbox/private-key/{}/null/{index}/film.mkv","a".repeat(40))});
-        let body=json!({"streams":[raw(false,1,90_000_000_000),raw(true,2,10_000_000_000),raw(true,3,25_000_000_000),raw(true,4,30_000_000_000)]}).to_string();
-        let mock = format!(
-            "class Response:\n status_code=200\n def __enter__(self): return self\n def __exit__(self,*args): pass\n def iter_content(self,n): yield {}.encode('utf-8')\nclass Session:\n def get(self,*args,**kwargs): return Response()\n",
-            json!(body)
-        );
-        std::fs::write(directory.path().join("requests.py"), mock).unwrap();
-        let value=bridge.call("torrentio_streams",json!({"media_type":"movie","id":"tt123","limit":1,"filters":{"cached_only":true,"services":["torbox"],"formats":["remux"],"release_sources":["bluray"],"size":{"gt":"20GB"}}}),Path::new("missing-ffprobe"),CancellationToken::new()).await;
+        let body = json!({"streams":[raw(false,1,90_000_000_000),raw(true,2,10_000_000_000),raw(true,3,25_000_000_000),raw(true,4,30_000_000_000)]});
+        let request = json!({"media_type":"movie","id":"tt123","limit":1});
+        let cancel = CancellationToken::new();
+        let data = torrentio_discovery::Discovery::prepare(&request, &config).unwrap().parse(body, true, &cancel).unwrap();
+        let filters = crate::torrentio::TorrentioFilters::parse(json!({"cached_only":true,"services":["torbox"],"formats":["remux"],"release_sources":["bluray"],"size":{"gt":"20GB"}})).unwrap();
+        let value = bridge.finish_torrentio_discovery(data, Some(filters), 1, cancel, Some(&config)).await;
         assert_eq!(value["state"], "completed", "{value}");
         assert_eq!(value["operation"], "torrentio_streams");
         assert_eq!(value["streams"][0]["file_index"], 3);
@@ -732,18 +884,23 @@ mod tests {
 
     #[tokio::test]
     async fn provider_file_inspection_redacts_urls_and_waits_without_probing() {
-        let (_directory, bridge) = fixture("provider_stream.py", "import json,sys\nr=json.load(sys.stdin)\nassert r['operation']=='resolve_provider_file'\nprint(json.dumps({'state':'waiting_provider','url':'https://private.invalid/token=secret','cloud_download_started':False}))\n");
-        let result=bridge.call("inspect_stream",json!({"provider_file":{"service":"torbox","transfer_id":"7","file_id":"1"}}),Path::new("must-not-run"),CancellationToken::new()).await;
+        let result=finish_inspection(
+            json!({"state":"waiting_provider","url":"https://private.invalid/token=secret","cloud_download_started":false}),
+            true, MediaInspectionLimits::default(), StreamSelection::default(),Path::new("must-not-run"),
+            CancellationToken::new(),Instant::now()).await;
         assert_eq!(result["state"],"waiting_provider");
         assert!(!result.to_string().contains("secret"));
-        let result=bridge.call("inspect_stream",json!({"stream_id":"a".repeat(32),"provider_file":{"service":"torbox"}}),Path::new("must-not-run"),CancellationToken::new()).await;
+        let (_directory, bridge) = fixture("provider_stream.py", "raise AssertionError('should not run')");
+        let result=bridge.call("inspect_stream",json!({"stream_id":"a".repeat(32),"provider_file":{"service":"alldebrid"}}),Path::new("must-not-run"),CancellationToken::new()).await;
         assert_eq!(result["error"]["code"],"invalid_request");
     }
 
     #[tokio::test]
     async fn direct_provider_file_uses_the_same_public_https_reader_boundary() {
-        let (_directory, bridge) = fixture("provider_stream.py", "import json\nprint(json.dumps({'state':'ready','url':'https://127.0.0.1/private?token=secret','stream':{'size_bytes':100}}))\n");
-        let result=bridge.call("inspect_stream",json!({"provider_file":{"service":"torbox","transfer_id":"7","file_id":"1"}}),Path::new("must-not-run"),CancellationToken::new()).await;
+        let result=finish_inspection(
+            json!({"state":"ready","url":"https://127.0.0.1/private?token=secret","stream":{"size_bytes":100}}),
+            true,MediaInspectionLimits::default(),StreamSelection::default(),Path::new("must-not-run"),
+            CancellationToken::new(),Instant::now()).await;
         assert_eq!(result["error"]["code"],"invalid_media_source");
         assert!(!result.to_string().contains("secret"));
         assert!(!result.to_string().contains("127.0.0.1"));
@@ -761,18 +918,10 @@ mod tests {
 
     #[tokio::test]
     async fn metadata_failures_and_private_urls_do_not_leak_into_tool_output() {
-        let (_directory, bridge) = fixture(
-            "torrentio.py",
-            "import json\nprint(json.dumps({'state':'ready','url':'https://127.0.0.1/private?token=secret','stream':{'info_hash_v1':'a'*40}}))\n",
-        );
-        let result = bridge
-            .call(
-                "inspect_stream",
-                json!({"stream_id":"a".repeat(32),"allow_provider_download":true}),
-                Path::new("missing"),
-                CancellationToken::new(),
-            )
-            .await;
+        let result=finish_inspection(
+            json!({"state":"ready","url":"https://127.0.0.1/private?token=secret","stream":{"info_hash_v1":"a".repeat(40)}}),
+            false,MediaInspectionLimits::default(),StreamSelection::default(),Path::new("missing"),
+            CancellationToken::new(),Instant::now()).await;
         assert_eq!(result["state"], "failed");
         assert_eq!(result["error"]["code"], "invalid_media_source");
         assert!(!result.to_string().contains("token=secret"));
@@ -784,12 +933,7 @@ mod tests {
         let (_directory, bridge) =
             fixture("ai_assistant.py", "print('secret=private invalid JSON')\n");
         let result = bridge
-            .call(
-                "execution_status",
-                json!({"job_id":"a".repeat(32)}),
-                Path::new("missing"),
-                CancellationToken::new(),
-            )
+            .run_legacy_executor("ai_assistant.py", json!({}), CancellationToken::new(), 10)
             .await;
         assert_eq!(result["error"]["code"], "executor_protocol_failed");
         assert!(!result.to_string().contains("secret=private"));
@@ -807,7 +951,7 @@ mod tests {
             let task_bridge = bridge.clone();
             let task =
                 tokio::spawn(
-                    async move { task_bridge.run("torrentio.py", json!({}), token, 1).await },
+                    async move { task_bridge.run_legacy_executor("torrentio.py", json!({}), token, 1).await },
                 );
             if cancelled {
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -856,7 +1000,7 @@ mod tests {
             let child_bridge = bridge.clone();
             let task = tokio::spawn(async move {
                 child_bridge
-                    .run(
+                    .run_legacy_executor(
                         "ai_assistant.py",
                         json!({"operation":"subtitle_sync"}),
                         cancel,

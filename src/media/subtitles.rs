@@ -1,12 +1,31 @@
 //! Bounded subtitle discovery, indexed text extraction and reference sampling.
+mod affine;
+pub(crate) mod document;
+mod local_text;
 mod extract;
 mod indexed_text;
 mod matching;
 mod matroska;
+mod shift;
+mod sync_engines;
+mod synchronization;
 mod text;
 mod tracks;
 pub use extract::{SubtitleExtractRequest, extract_schema, extract_subtitle};
 pub use tracks::{SubtitleTracksRequest, list_tracks, tracks_schema};
+pub(crate) use affine::try_sync as try_native_sync;
+pub(crate) use local_text::execute as execute_local_text;
+pub(crate) use local_text::diagnose as diagnose_encoding;
+pub(crate) use shift::execute as execute_shift;
+pub(crate) use synchronization::execute as execute_sync;
+#[cfg(windows)]
+pub(crate) use synchronization::validate_watch_sync;
+
+pub(crate) fn validate_mux_file(path: &std::path::Path) -> Result<(), String> {
+    let format = document::extension(path).ok_or("Choose a supported text subtitle")?;
+    let (text, _) = document::read(path)?;
+    document::ordered_cues(&text, format).map(|_| ())
+}
 
 use super::{MediaInput, MediaInspectionLimits, MediaInspectionRequest, gateway::ReadGateway};
 use crate::{

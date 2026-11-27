@@ -51,7 +51,7 @@
 
 إضافة إلى أدوات البحث والفحص الأصلية، يعرض الخادم الآن أوامر التنفيذ المستقلة `download` و`play` و`subtitle_search` و`subtitle_download` و`subtitle_sync` و`execution_status`. البحث والاختيار والتقرير مسؤولية الإيجنت. جلب نسخ Torrentio متاح عبر `torrentio_streams`، وفحص النسخة المحددة عبر `inspect_stream`؛ راجع [إعداد Torrentio وحدوده](../skills/torrentx/torrentio.md) و[عقد التنفيذ](../skills/torrentx/execution.md).
 
-يستخدم الجسر Python المضمّن ومجلد `skills/torrentx` المجاور للتنفيذي. عند التطوير يمكن تحديد `--python`، ويغيّر `TORRENTX_SKILL_DIR` مكان ملفات المهارة. لا يلزم تثبيت Stremio. بدون حساب ديبرد تبقى نتائج Torrentio من نوع P2P، ولا يتوفر التسريع السحابي.
+تعمل أغلب أدوات التنفيذ في MCP على Windows عبر Rust. يستخدم تنزيل SSH وحالته المباشرة وإدارة المتابعات منفّذ JSON المضمّن عبر Python. تستخدمه أيضًا بعض إضافات البحث. يحتاج ffsubsync إلى Python إذا شُغّل كوحدة بدل ملف تنفيذي. يبقى LAPSE وalass وFFmpeg وrqbit برامج خارجية. يمكن تغيير مسار Python عبر `--python` ومجلد المهارة عبر `TORRENTX_SKILL_DIR`. يعمل Torrentio دون تثبيت Stremio. بدون حساب ديبرد تبقى نتائج Torrentio من نوع P2P.
 
 [English](mcp.en.md)
 
