@@ -1,6 +1,7 @@
 //! Execute only the operations explicitly selected by the agent.
 pub(crate) mod local_job;
 mod status;
+mod tv_playback;
 mod torrentio_registry;
 mod torrentio_discovery;
 mod subtitle_search;
@@ -68,6 +69,7 @@ pub const TOOLS: &[&str] = &[
     "torrentio_streams",
     "inspect_stream",
     "compare_stream_subtitles",
+    "play_on_tv",
 ];
 
 fn failure(code: &str, message: &str) -> Value {
@@ -262,6 +264,9 @@ impl ExecutionBridge {
             _ => None,
         } {
             return crate::media::subtitles::execute_local_text(operation, arguments, cancel).await;
+        }
+        if tool == "play_on_tv" {
+            return Box::pin(tv_playback::execute(arguments, stream_profile, cancel)).await;
         }
         if tool == "provider_files" {
             return Box::pin(provider_files::catalog(arguments, cancel)).await;
@@ -703,6 +708,29 @@ pub fn tools() -> Vec<Value> {
             vec!["stream_id", "stream_index", "candidates"],
         ),
     ];
+    definitions.push((
+        "play_on_tv",
+        "List paired TVs, queue one explicitly requested playback session or read its state. Use an exact ready provider file, Torrentio stream ID or direct HTTPS media URL. Optionally pass the chosen subtitle as an HTTPS URL or local UTF-8 SRT/VTT/ASS file. queued is not playing. Never start a cloud download.",
+        json!({
+            "action":{"type":"string","enum":["play","status","list_devices"]},
+            "device_id":{"type":"string","description":"Exact device ID from list_devices"},
+            "session_id":{"type":"string","description":"Exact session ID from play"},
+            "title":{"type":"string","maxLength":200},
+            "provider_file":{"type":"object","properties":{
+                "service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},
+                "transfer_id":{"type":"string"},"file_id":{"type":"string"}},
+                "required":["service","transfer_id","file_id"],"additionalProperties":false},
+            "stream_id":{"type":"string","description":"Exact Torrentio stream ID"},
+            "direct_url":{"type":"string","description":"Ready HTTPS media link, reachable from the television"},
+            "start_ms":{"type":"integer","minimum":0},
+            "subtitles":{"type":"array","maxItems":4,"items":{
+                "type":"object","properties":{"id":{"type":"string"},"language":{"type":"string"},
+                "format":{"type":"string","enum":["srt","vtt","ass"]},"default":{"type":"boolean"},
+                "url":{"type":"string"},"path":{"type":"string","description":"Explicit local UTF-8 subtitle to send to the relay"}},
+                "required":["id","language","format"],"additionalProperties":false}}
+        }),
+        vec!["action"],
+    ));
     definitions.drain(..).map(|(name, description, properties, required)| {
         let mut definition = json!({
         "name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
