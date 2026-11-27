@@ -21,7 +21,6 @@ python .\skills\torrentx\ai_assistant.py download --request .\download-request.j
 
 [عقد JSON والأمثلة والقيود](skills/torrentx/execution.md) هو مرجع الحقول. استخدم مسار المهارة الذي قرأه الإيجنت فعليًا؛ لا تفترض مسار Antigravity عند الاستخدام في Codex أو Claude Code. لا تضع كلام المستخدم في سطر PowerShell.
 
-الواجهة الاختيارية تعمل بالأمر `python .\skills\torrentx\ai_assistant.py --gui`، وتقبل طلب JSON نفسه. والبوتات تمرر JSON إلى المنفّذ؛ الرسائل الطبيعية تعيد needs_agent_decision ولا تبدأ البحث أو التنزيل تلقائيًا. ملكية البوت وتشغيل WMI بقيَا على سلوك النسخة الأساسية.
 
 submitted يعني إقرار محمّل التنزيل باستلام الطلب، وليس انتهاءه. provider_ready يعني جاهزية الملف في السحابة. جودة الإصدار وأصالته تُناقشان اعتمادًا على أدلة البحث والفحص؛ لا يولّد المنفّذ تقرير جودة ولا يصف نسخة مجهولة بأنها Studio Master.
 

@@ -57,14 +57,6 @@ class ExecutionTests(unittest.TestCase):
                          self.subtitles.sync_subtitle_with_autosubsync):
             callback.assert_not_called()
 
-    def test_prose_never_selects_an_action(self):
-        for prose in ("Lord of the Rings via rd", "وش أفضل فلم في 2024؟", "حمل موسم كامل", "Star Wars Paramount ara",
-                      "$(Write-Output malicious)", "شغل آخر ملف", "لا تحمل أي شيء"):
-            with self.subTest(prose=prose):
-                _, output = ai_assistant.execute_user_action(prose)
-                self.assertEqual(json.loads(output)["state"], "needs_agent_decision")
-        self.assert_no_side_effects()
-
     def test_subtitle_shift_is_an_independent_action(self):
         source=Path(self.temp.name)/"chosen.srt"
         source.write_text("1\n00:00:10,000 --> 00:00:12,000\nترجمة\n",encoding="utf-8")

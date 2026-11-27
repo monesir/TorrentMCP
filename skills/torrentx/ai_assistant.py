@@ -9,61 +9,11 @@ from execution import execute, FIELDS
 MAX_REQUEST_BYTES = 16 * 1024 * 1024
 
 
-def execute_user_action(text, debrid_mode="auto", allow_upscale=False):
-    """Parse an explicit JSON request from the optional desktop window."""
-    try:
-        request = json.loads(text)
-    except (ValueError, TypeError):
-        result = {"schema_version": 1, "operation": None, "state": "needs_agent_decision",
-                  "message": "Research and select the release with torrentx tools, then supply one explicit JSON execution request.",
-                  "operations": list(FIELDS)}
-    else:
-        with contextlib.redirect_stdout(sys.stderr):
-            result = execute(request)
-    return True, json.dumps(result, ensure_ascii=False)
-
-
-def run_chat_gui():
-    """Open the optional desktop window for the JSON executor."""
-    import threading
-    import tkinter as tk
-    from tkinter import scrolledtext
-    root = tk.Tk()
-    root.title("TorrentX — JSON execution")
-    root.geometry("780x650")
-    tk.Label(root, text="Paste one agent-selected JSON request. Search and inspection stay with torrentx.", wraplength=740).pack(pady=10)
-    request_box = scrolledtext.ScrolledText(root, height=13)
-    request_box.pack(fill="both", expand=True, padx=12)
-    request_box.insert("1.0", json.dumps({"schema_version": 1, "operation": "status", "job_id": "replace-with-returned-job-id"}, indent=2))
-    result_box = scrolledtext.ScrolledText(root, height=13, state="disabled")
-    result_box.pack(fill="both", expand=True, padx=12, pady=10)
-    def completed(text):
-        result_box.configure(state="normal")
-        result_box.delete("1.0", tk.END)
-        result_box.insert(tk.END, text)
-        result_box.configure(state="disabled")
-        button.configure(state="normal")
-    def run():
-        payload = request_box.get("1.0", tk.END)
-        button.configure(state="disabled")
-        def worker():
-            result = execute_user_action(payload)[1]
-            root.after(0, completed, result)
-        threading.Thread(target=worker, daemon=True).start()
-    button = tk.Button(root, text="Execute this operation", command=run)
-    button.pack(pady=8)
-    root.mainloop()
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", nargs="?", choices=list(FIELDS))
     parser.add_argument("--request", default="-", help="UTF-8 JSON path, or - for stdin (default)")
-    parser.add_argument("--gui", "-g", action="store_true")
     args = parser.parse_args(argv)
-    if args.gui:
-        run_chat_gui()
-        return 0
     try:
         if args.request == "-":
             if sys.stdin.isatty():
