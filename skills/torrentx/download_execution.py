@@ -60,14 +60,29 @@ def choose_client(manager, configured, kind):
     return config.get("default_downloader", "aria2")
 
 
-def submit(request, manager):
+def submit(request, manager, job_id=None):
     reference = request["reference"]
     options = request.get("download", {})
     selection = request.get("selection", {})
     kind = reference["kind"]
+    remote = options.get("remote_host")
+    if remote:
+        from remote_download import preflight, submit as remote_submit
+        check = preflight(options, job_id)
+        if check["state"] != "remote_ready":
+            return check
+    def deliver(files):
+        if remote:
+            return remote_submit(files, options, job_id)
+        client = choose_client(manager, options.get("client", "auto"), "https")
+        return launch(files, client, options.get("output_dir"), manager)
+
     service = options.get("service", "auto")
     if service == "auto":
-        service = manager.load_config().get("default_service", "none") if kind == "magnet" else "none"
+        if kind == "magnet":
+            service = "torbox" if remote else manager.load_config().get("default_service", "none")
+        else:
+            service = "none"
     if kind == "provider_transfer":
         service = reference.get("service", "realdebrid")
     if service not in ("none", *SERVICES):
@@ -86,8 +101,10 @@ def submit(request, manager):
                 return {**public, "state":"needs_selection"}
             files = adapter.links(str(identifier), chosen)
             require(len(files) == len(chosen), "Provider returned incomplete file links")
-            client = choose_client(manager, options.get("client", "auto"), "https")
-            return {**public, **launch(files, client, options.get("output_dir"), manager)}
+            if remote:
+                sizes = {PurePosixPath(file["path"]).name: file.get("size_bytes") for file in chosen}
+                files = [{**file, "size_bytes": sizes.get(file.get("name"))} for file in files]
+            return {**public, **deliver(files)}
         except (ProviderError, ExecutionError) as error:
             # An add may already have succeeded. Preserve its provider identity
             # so a transient status/link failure never forces a duplicate add.
@@ -135,9 +152,9 @@ def submit(request, manager):
             resolved = checked(manager.api_request("unrestrict/link", data={"link": selected_by_id[file["id"]]}, method="POST"))
             if not isinstance(resolved.get("download"), str) or not resolved["download"].startswith("https://"):
                 raise ExecutionError("The provider returned no HTTPS download link")
-            files.append({"url": resolved["download"], "name": PurePosixPath(file["path"]).name})
-    client = choose_client(manager, options.get("client", "auto"), "https")
-    return launch(files, client, options.get("output_dir"), manager)
+            files.append({"url": resolved["download"], "name": PurePosixPath(file["path"]).name,
+                          "size_bytes": file.get("bytes")})
+    return deliver(files)
 
 
 def launch(files, client, output_dir, manager):

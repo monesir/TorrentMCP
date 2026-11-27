@@ -79,7 +79,7 @@ def validate(request):
         if selection.get("paths") and (selection.get("all_media") or len(set(selection["paths"])) != len(selection["paths"])):
             raise ValueError("Conflicting or duplicate file selection")
         options = request.get("download", {})
-        if not isinstance(options, dict) or set(options) - {"service", "client", "output_dir"}:
+        if not isinstance(options, dict) or set(options) - {"service", "client", "output_dir", "remote_host"}:
             raise ValueError("Invalid download fields")
         if options.get("service", "auto") not in ("auto", "none", *SERVICES) or options.get("client", "auto") not in ("auto", "aria2", "qbittorrent", "idm", "fdm"):
             raise ValueError("Unsupported download service/client")
@@ -87,6 +87,13 @@ def validate(request):
             raise ValueError("A direct link already identifies its file and does not use cloud selection/service")
         if kind == "provider_transfer" and options.get("service", "auto") not in ("auto", reference.get("service", "realdebrid")):
             raise ValueError("Provider transfer identity conflicts with download.service")
+        if "remote_host" in options:
+            from remote_download import validate as validate_remote
+            validate_remote(options["remote_host"], options.get("output_dir"))
+            if options.get("client", "auto") != "auto":
+                raise ValueError("Remote downloads automatically select aria2, curl or PowerShell")
+            if kind == "magnet" and options.get("service") == "none":
+                raise ValueError("Remote delivery of a magnet requires a local debrid provider")
         for key, value in (("output_dir", options.get("output_dir")), ("filename", request.get("filename"))):
             if value is not None and (not isinstance(value, str) or not value.strip() or any(c in value for c in "\r\n\x00")):
                 raise ValueError("Invalid " + key)
@@ -138,6 +145,10 @@ def status(request):
         raise ValueError("Unknown job_id")
     record = read_json(path)
     result = record["result"]
+    if result.get("remote_host") and result.get("state") in ("submitted", "submission_unknown"):
+        from remote_download import call
+        live = call(result["remote_host"], "status", request["job_id"])
+        return {**result, **live, "job_id": request["job_id"]}
     if result.get("state") in ("waiting_provider", "needs_selection", "provider_ready", "cache_miss") and result.get("transfer_id"):
         import debrid_manager as manager
         from download_execution import read_transfer
@@ -202,7 +213,7 @@ def execute(request):
         elif operation == "download":
             import debrid_manager as manager
             from download_execution import submit
-            result = submit(request, manager)
+            result = submit(request, manager, identifier)
         elif operation == "play":
             import debrid_manager as manager
             options = {key:request[key] for key in ("subtitle_paths", "title", "default_subtitle_path") if key in request}

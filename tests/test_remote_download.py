@@ -1,0 +1,73 @@
+import base64
+import gzip
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "torrentx"))
+import execution
+import remote_download
+
+
+class RemoteDownloadTests(unittest.TestCase):
+    def test_ssh_destination_is_user_supplied_and_cannot_supply_options(self):
+        for host in ("my-pc", "windows.example.test", "user@192.0.2.4", "user@2001:db8::4"):
+            remote_download.validate(host, r"D:\Movies")
+        for host in ("-oProxyCommand=bad", "a b", "@pc", "u@a@pc", "pc;bad"):
+            with self.assertRaises(ValueError):
+                remote_download.validate(host, r"D:\Movies")
+        with self.assertRaises(ValueError):
+            remote_download.validate("my-pc", r"\Movies")
+
+    def test_signed_url_only_travels_in_ssh_stdin(self):
+        signed = "https://example.test/video?signature=private-value"
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 0, '{"state":"submitted"}', "",
+        )) as run:
+            reply = remote_download.submit(
+                [{"url": signed, "name": "Movie.mkv", "size_bytes": 123}],
+                {"remote_host": "user@my-pc", "output_dir": r"E:\Movies"}, "a" * 32,
+            )
+        argv = run.call_args.args[0]
+        payload = json.loads(gzip.decompress(base64.b64decode(run.call_args.kwargs["input"])))
+        self.assertIn("user@my-pc", argv)
+        self.assertNotIn(signed, " ".join(argv))
+        self.assertEqual(payload["request"]["files"], [{"url": signed, "name": "Movie.mkv", "size_bytes": 123}])
+        self.assertNotIn(signed, json.dumps(reply))
+
+    def test_magnet_defaults_to_local_torbox_and_refreshes_remote_status(self):
+        film = {"id": "5", "path": "Film.mkv", "size_bytes": 20}
+        provider = Mock()
+        provider.add.return_value = "42"
+        provider.status.return_value = {
+            "service": "torbox", "state": "provider_ready", "transfer_id": "42", "files": [film],
+        }
+        provider.links.return_value = [{"url": "https://example.test/signed", "name": "Film.mkv"}]
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TORRENTX_CONFIG_DIR": directory}), \
+             patch("download_execution.provider", return_value=provider) as adapter, \
+             patch.object(remote_download, "call", side_effect=[
+                 {"state": "remote_ready"}, {"state": "submitted", "completion_confirmed": False},
+                 {"state": "completed", "completion_confirmed": True},
+             ]) as ssh:
+            submitted = execution.execute({
+                "schema_version": 1, "operation": "download",
+                "reference": {"kind": "magnet", "uri": "magnet:?xt=urn:btih:" + "a" * 40},
+                "download": {"remote_host": "my-host", "output_dir": r"E:\Movies"},
+            })
+            self.assertEqual(submitted["state"], "submitted")
+            completed = execution.execute({
+                "schema_version": 1, "operation": "status", "job_id": submitted["job_id"],
+            })
+        self.assertEqual(adapter.call_args.args[0], "torbox")
+        self.assertEqual([call.args[1] for call in ssh.call_args_list], ["preflight", "submit", "status"])
+        self.assertEqual(ssh.call_args_list[1].args[3]["files"][0]["size_bytes"], 20)
+        self.assertTrue(completed["completion_confirmed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

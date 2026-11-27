@@ -523,7 +523,7 @@ pub fn tools() -> Vec<Value> {
         (
             "download",
             "Submit only the chosen reference to a downloader. No search, inspection, playback or subtitles. torrentio_stream uses an opaque stream ID; resolving may enqueue at the provider. submitted is not completed.",
-            json!({"reference":reference,"selection":{"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"}},"all_media":{"type":"boolean"}},"additionalProperties":false},"download":{"type":"object","properties":{"service":{"type":"string","enum":["auto","none","realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},"client":{"type":"string","enum":["auto","aria2","qbittorrent","idm","fdm"]},"output_dir":{"type":"string"}},"additionalProperties":false},"filename":{"type":"string"},"allow_provider_download":{"type":"boolean","default":false}}),
+            json!({"reference":reference,"selection":{"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"}},"all_media":{"type":"boolean"}},"additionalProperties":false},"download":{"type":"object","properties":{"service":{"type":"string","enum":["auto","none","realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},"client":{"type":"string","enum":["auto","aria2","qbittorrent","idm","fdm"]},"output_dir":{"type":"string"},"remote_host":{"type":"string","description":"Trusted Windows SSH alias, for example pc. Supply an absolute output_dir on that device. TorBox resolution stays local; remote downloader is automatic."}},"additionalProperties":false},"filename":{"type":"string"},"allow_provider_download":{"type":"boolean","default":false}}),
             vec!["reference"],
         ),
         (

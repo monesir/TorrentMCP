@@ -243,4 +243,11 @@ Keep what the web told you apart from what torrentx verified, and say which is w
 
 ## 4. Execute an agent-selected action (optional)
 
+For "download on another device", call `download` with the chosen release,
+`download.remote_host` set to the user's SSH destination, and an absolute
+`download.output_dir` on that device. Use the destination the user gave.
+TorBox credentials stay on the current machine. The tool picks aria2, curl or
+PowerShell on the remote device; do not install tools there. Use the returned
+job ID with `execution_status` to verify transfer completion.
+
 After choosing the exact release and file, use only the independent operation the user needs. Read [the execution workflow](execute-selected.md) for download, playback, subtitle selection, synchronization, status and the standalone fallback. Validate the operation state before reporting it. Downloads need an explicit request.

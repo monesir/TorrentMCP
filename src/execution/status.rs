@@ -60,6 +60,9 @@ async fn read_in(directory: &Path, arguments: &Map<String, Value>) -> Option<Val
     let record: Value = serde_json::from_slice(bytes).ok()?;
     let mut result = record.get("result")?.as_object()?.clone();
     let state = result.get("state")?.as_str()?;
+    if result.get("remote_host").is_some() && matches!(state, "submitted" | "submission_unknown") {
+        return None;
+    }
     if matches!(
         state,
         "waiting_provider" | "needs_selection" | "provider_ready" | "cache_miss"
@@ -95,6 +98,19 @@ mod tests {
         )
         .unwrap();
         path
+    }
+
+    #[tokio::test]
+    async fn submitted_remote_jobs_require_live_status() {
+        let dir = tempfile::tempdir().unwrap();
+        for state in ["submitted", "submission_unknown"] {
+            store(dir.path(), json!({"state":state,"remote_host":"media-host"}));
+            assert!(
+                read_in(dir.path(), &arguments(&"a".repeat(32)))
+                    .await
+                    .is_none()
+            );
+        }
     }
 
     #[tokio::test]

@@ -133,6 +133,29 @@ transfer ID is a local opaque source identity. See
 `auto` delegates a P2P magnet to qBittorrent, and a direct URL to the configured
 downloader. Missing executables are a backend failure, never proof of download.
 
+### Download to another Windows device
+
+Call `download` once with the selected reference and `download.remote_host`.
+Use the SSH alias, hostname or IP of the requested device, optionally with
+`user@`, and set an absolute `download.output_dir` on that device. The host
+must already accept non-interactive SSH from this computer and have a trusted
+host key. Custom SSH ports and identities can be set in the user's SSH config.
+
+For a magnet, remote delivery defaults to TorBox using the local key. An
+existing TorBox transfer or a selected HTTPS link also works. TorrentX sends
+only the selected HTTPS file links and destination over SSH. The remote worker
+uses aria2 if available, then curl, then Windows PowerShell. Nothing needs to
+be installed on that device. An existing destination file is preserved.
+
+```json
+{"reference":{"kind":"provider_transfer","service":"torbox","id":"TRANSFER_ID"},"download":{"remote_host":"my-media-pc","output_dir":"E:\\Movies"}}
+```
+
+Use `execution_status` with the returned `job_id` to check remote completion.
+For a provider that is still preparing an uncached transfer, the first call
+returns `waiting_provider`. Submit that same transfer ID once ready instead of
+adding the magnet again.
+
 ### A selected magnet and exact files
 
 ```json
