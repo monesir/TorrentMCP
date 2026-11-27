@@ -26,6 +26,9 @@ npx torrentx-mcp setup
 Run `torrentx setup --media` to choose the debrid provider, enter its key
 with hidden input, and set the preferred player or direct-link downloader.
 
+From a source checkout, `npm run setup -- --yes` and `install.ps1 -Yes`
+use the same launcher and release manifest as the npm package.
+
 (`bunx torrentx-mcp setup` works the same.) Without them, from a [release](https://github.com/monesir/TorrentMCP/releases):
 
 1. Unzip `torrentx-<version>-windows-x64.zip`, for example into `%LOCALAPPDATA%\torrentx`. The bundle carries its own Python and ffprobe; nothing else needs installing. Keep `torrentx.exe`, `resources`, `runtime` and `skills` together.

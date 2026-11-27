@@ -20,7 +20,7 @@ npx torrentx-mcp setup
 
 يعرض المثبّت خيار **تفعيل WARP للبحث**. بعد الموافقة على شروط Cloudflare، يسجّل جهازًا مجانيًا ويحفظ ملفه محليًا بعد التحقق من الاتصال. لتفعيله لاحقًا استخدم `torrentx setup --enable-warp`. [إعداد WARP](docs/native-sources.md#warp-لطلبات-البحث-العامة)
 
-من نسخة المصدر، `node bin/setup.js --yes` و`powershell -File install.ps1 -Yes` يستخدمان مثبت الإصدار المثبت بالبصمة نفسه. لتسجيل حزمة تطوير مبنية محليًا استخدم `powershell -File install.ps1 -BundlePath 'D:\TorrentX\portable' -Yes`. المثبت لا يستبدل مهارتك بنسخة من فرع مستودع آخر؛ إصدار التنزيل محدد في `npm/release.json` وقد يسبق تغييرات التطوير المحلية. الحزم الحالية لـWindows x64 فقط.
+من نسخة المصدر، يشغّل `npm run setup -- --yes` و`powershell -File install.ps1 -Yes` نفس مشغّل حزمة npm. أمر `node bin/setup.js --yes` يظل متاحًا للتوافق. إصدار التنزيل وبصمته محددان في `npm/release.json`. لتسجيل حزمة تطوير مبنية محليًا اختر `powershell -File install.ps1 -BundlePath 'D:\TorrentX\portable' -Yes`. الحزم الحالية لـWindows x64 فقط.
 
 ## الاستخدام من الحزمة المحمولة
 

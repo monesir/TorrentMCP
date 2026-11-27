@@ -10,10 +10,28 @@ import subprocess
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class InstallerMetadataTests(unittest.TestCase):
+    def test_source_and_published_package_match_the_native_release(self):
+        root = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))
+        package = json.loads((ROOT / 'npm/package.json').read_text(encoding='utf-8'))
+        release = json.loads((ROOT / 'npm/release.json').read_text(encoding='utf-8'))
+        native = tomllib.loads((ROOT / 'Cargo.toml').read_text(encoding='utf-8'))['package']
+        self.assertTrue(root['private'])
+        self.assertEqual(root['version'], package['version'])
+        self.assertEqual(package['version'], release['version'])
+        self.assertEqual(release['version'], native['version'])
+        self.assertEqual(root['repository']['url'], package['repository']['url'])
+        self.assertEqual(root['homepage'], package['homepage'])
+        self.assertEqual(root['bugs']['url'], package['bugs'])
+        repo = package['repository']['url'].removeprefix('git+').removesuffix('.git')
+        self.assertEqual(release['url'], f"{repo}/releases/download/v{release['version']}/{release['folder']}.zip")
 
 
 @unittest.skipUnless(os.name == 'nt' and shutil.which('node'), 'Windows and Node.js required')
@@ -27,7 +45,12 @@ class InstallerTests(unittest.TestCase):
     def fake_launcher(self):
         destination = self.root/'npm/bin/torrentx.js'
         destination.parent.mkdir(parents=True)
-        destination.write_text('console.log(JSON.stringify(process.argv.slice(2))); process.exit(Number(process.env.FIXTURE_EXIT || 0));')
+        destination.write_text(
+            'function run(args) { console.log(JSON.stringify(args)); '
+            'process.exit(Number(process.env.FIXTURE_EXIT || 0)); }\n'
+            'if (require.main === module) run(process.argv.slice(2));\n'
+            'module.exports = { run };\n'
+        )
 
     def test_root_entry_forwards_setup_arguments_and_exit_code(self):
         self.fake_launcher()
@@ -39,6 +62,17 @@ class InstallerTests(unittest.TestCase):
                                     env=dict(os.environ,FIXTURE_EXIT='23'),timeout=10)
             self.assertEqual(result.returncode,23)
             self.assertEqual(json.loads(result.stdout),expected)
+
+    @unittest.skipUnless(shutil.which('npm.cmd'), 'npm is required')
+    def test_root_npm_script_forwards_arguments_to_the_published_launcher(self):
+        self.fake_launcher()
+        shutil.copy2(ROOT/'package.json', self.root/'package.json')
+        result = subprocess.run(
+            [shutil.which('npm.cmd'), '--silent', 'run', 'setup', '--', '--media', '--player', 'mpv'],
+            cwd=self.root, capture_output=True, text=True, timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), ['setup', '--media', '--player', 'mpv'])
 
     def test_powershell_propagates_failure_without_false_success(self):
         self.fake_launcher()

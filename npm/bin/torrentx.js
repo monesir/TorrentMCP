@@ -70,9 +70,9 @@ async function install() {
   }
 }
 
-async function main() {
+async function main(args) {
   if (!fs.existsSync(exe)) await install();
-  const child = spawn(exe, process.argv.slice(2), { stdio: "inherit", windowsHide: false });
+  const child = spawn(exe, args, { stdio: "inherit", windowsHide: false });
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => child.kill(signal));
   }
@@ -80,4 +80,9 @@ async function main() {
   child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
 }
 
-main().catch((error) => fail(error.message));
+function run(args) {
+  return main(args).catch((error) => fail(error.message));
+}
+
+if (require.main === module) run(process.argv.slice(2));
+module.exports = { run };

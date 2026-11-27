@@ -1,18 +1,14 @@
 {
   "name": "torrentx",
-  "version": "1.0.0",
-  "description": "AI-powered media engine & Antigravity skill for movies, series, and anime.",
-  "main": "bin/setup.js",
-  "bin": {
-    "torrentx": "bin/setup.js",
-    "torrentx-setup": "bin/setup.js"
-  },
+  "version": "0.8.7",
+  "private": true,
+  "description": "TorrentMCP source checkout and Windows installer entry point.",
   "scripts": {
-    "setup": "node bin/setup.js"
+    "setup": "node npm/bin/torrentx.js setup"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/9jfcc/TorrentX.git"
+    "url": "git+https://github.com/monesir/TorrentMCP.git"
   },
   "keywords": [
     "antigravity",
@@ -23,10 +19,9 @@
     "subtitles",
     "mcp"
   ],
-  "author": "9jfcc",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/9jfcc/TorrentX/issues"
+    "url": "https://github.com/monesir/TorrentMCP/issues"
   },
-  "homepage": "https://github.com/9jfcc/TorrentX#readme"
+  "homepage": "https://github.com/monesir/TorrentMCP#readme"
 }
