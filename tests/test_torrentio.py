@@ -63,6 +63,8 @@ class TorrentioTests(unittest.TestCase):
                 self.config("debrid.json", {"default_service": service, "services": {service: {"api_key": SECRET}}})
                 result = self.listing()
                 self.assertEqual(result["state"], "completed")
+                self.assertEqual(self.session.get.call_args.kwargs["headers"],
+                                 {"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
                 self.assertIn(f"/{service}={SECRET}/stream/anime/kitsu:123:2.json", self.session.get.call_args.args[0])
                 self.assertNotIn(SECRET, json.dumps(result))
 
@@ -78,6 +80,8 @@ class TorrentioTests(unittest.TestCase):
         self.assertEqual(stream["file_index"], 5)
         self.assertEqual(stream["reference"]["info_hash_v1"], HASH)
         self.assertFalse(result["verified_streams"])
+        self.assertEqual(self.session.get.call_args.kwargs["headers"],
+                         {"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
         self.assertEqual(self.call("resolve_stream", stream_id=stream["stream_id"])["state"], "p2p_required")
         self.assertIn("/stream/anime/", self.session.get.call_args.args[0])
 

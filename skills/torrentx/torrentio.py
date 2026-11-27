@@ -14,6 +14,8 @@ from runtime_config import config_dir, read_json, write_json
 
 HOST = "torrentio.strem.fun"
 DEFAULT_MANIFEST = "https://torrentio.strem.fun/manifest.json"
+# Torrentio listing endpoints reject the default python-requests User-Agent.
+LISTING_HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 SERVICES = {"realdebrid", "premiumize", "alldebrid", "debridlink", "easydebrid", "offcloud", "torbox", "putio", "highway"}
 SUBTITLE_EXTENSIONS = {"srt", "ass", "ssa", "vtt"}
 
@@ -71,7 +73,8 @@ def request(session, url, json_response=False):
     # No redirects: an error can redirect to a small placeholder video rather than
     # the requested media. Do not download that video and report it as the release.
     try:
-        with session.get(url, timeout=(10, 30), allow_redirects=False, stream=True) as response:
+        headers = LISTING_HEADERS if json_response else None
+        with session.get(url, headers=headers, timeout=(10, 30), allow_redirects=False, stream=True) as response:
             if not json_response:
                 if response.status_code not in (301, 302, 303, 307, 308):
                     raise TorrentioError("Torrentio returned no direct stream redirect")
