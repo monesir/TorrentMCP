@@ -55,4 +55,3 @@ dialog p { color: var(--dim); overflow-wrap: anywhere; }
 #device-status { margin-block-start: .4rem; }
 #pair-details { padding: .65rem .85rem; margin-block-start: .55rem; background: var(--surface); border-inline-start: 3px solid var(--tint); }
 #pair-details p { margin-block: 0 .4rem; color: var(--dim); font-size: .86rem; }
-#pair-code { display: inline-block; color: var(--tint); font: 700 1.35rem Consolas, monospace; letter-spacing: .13em; user-select: all; }

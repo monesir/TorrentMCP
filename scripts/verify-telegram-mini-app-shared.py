@@ -1,5 +1,6 @@
 """Verify shared Telegram search and download routing on one TLS origin."""
 import argparse
+from contextlib import closing
 import asyncio
 import hashlib
 import hmac
@@ -93,7 +94,7 @@ async def verify(args, folder):
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(args.cert, args.key)
     trust = ssl.create_default_context(cafile=args.cert)
-    gateway = gateway_module.Gateway(TOKEN, folder / "central.sqlite")
+    gateway = gateway_module.Gateway(TOKEN, folder / "central.sqlite", "torrentx_test_bot")
     server = TestServer(gateway_module.make_app(gateway), scheme="https")
     await server.start_server(ssl=tls)
     try:
@@ -112,6 +113,35 @@ async def verify(args, folder):
                 await request("POST", "/device/pair", data=data, expected=403)
                 return identity
             first, second = await pair(18, "PC one"), await pair(29, "PC two")
+            bridge = {"Authorization":"Bearer " + hashlib.sha256(
+                ("torrentx-telegram-link-v1:" + TOKEN).encode("ascii")).hexdigest()}
+            secret = "A" * 43
+            started = await request("POST", "/device/link/start", data={"name":"New PC","token":secret}, expected=201)
+            ticket = started["id"]
+            assert started["url"] == "https://t.me/torrentx_test_bot?start=link_" + ticket
+            poll = {"id":ticket, "token":secret}
+            approve = {"id":ticket, "owner":37}
+            await request("POST", "/device/link/finish", data=poll, expected=202)
+            await request("POST", "/bot/link/approve", data=approve, expected=401)
+            await request("POST", "/bot/link/approve", bridge, approve, expected=404)
+            preview = await request("POST", "/bot/link/preview", bridge, approve)
+            assert preview == {"name":"New PC","approved":False}
+            await request("POST", "/bot/link/approve", bridge, {**approve,"owner":29}, expected=404)
+            await request("POST", "/device/link/finish", data={**poll,"token":"B"*43}, expected=404)
+            await request("POST", "/device/link/finish", data=poll, expected=202)
+            assert await request("POST", "/bot/link/approve", bridge, approve) == {"approved":True}
+            linked = await request("POST", "/device/link/finish", data=poll)
+            assert linked == await request("POST", "/device/link/finish", data=poll)
+            new_pc = linked["device_id"]
+            await request("POST", "/device/heartbeat", {"Authorization":"Bearer " + secret})
+            assert [d["id"] for d in (await request("GET", "/api/devices", auth(37)))["devices"]] == [new_pc]
+            await request("DELETE", "/api/devices/" + new_pc, auth(37))
+            await request("POST", "/device/link/finish", data=poll, expected=404)
+            expired = await request("POST", "/device/link/start", data={"name":"Expired","token":"C"*43}, expected=201)
+            with closing(gateway.open()) as db, db:
+                db.execute("UPDATE device_links SET expires=0 WHERE id=?", (expired["id"],))
+            await request("POST", "/bot/link/preview", bridge, {**approve,"id":expired["id"]}, expected=404)
+
             pc, other = first["device_id"], second["device_id"]
             assert [device["id"] for device in (await request("GET","/api/devices",auth(18)))["devices"]] == [pc]
             assert [device["id"] for device in (await request("GET","/api/devices",auth(29)))["devices"]] == [other]
@@ -162,7 +192,7 @@ async def verify(args, folder):
             await request("DELETE",f"/api/devices/{pc}",auth(29),expected=404)
             await request("DELETE",f"/api/devices/{pc}",auth(18))
             await request("POST","/device/heartbeat",first_worker.header,expected=401)
-            print(json.dumps({"https":True,"single_use_pair_codes":True,"accounts_isolated":True,
+            print(json.dumps({"https":True,"bot_approval_link":True,"legacy_pairing":True,"accounts_isolated":True,
                               "download_submissions":1,"download_status":receipt["state"],"revoked":True}))
     finally:
         await server.close()

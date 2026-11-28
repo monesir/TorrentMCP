@@ -18,12 +18,11 @@
  <label for="device">جهاز التنزيل</label>
  <div class="device-line">
   <select id="device" aria-describedby="device-status"></select>
-  <button id="pair-device" type="button">اربط جهاز</button>
+  <button id="pair-device" type="button" aria-controls="pair-details" aria-expanded="false">اربط جهاز</button>
  </div>
  <p id="device-status" class="specs" role="status"></p>
  <div id="pair-details" hidden>
-  <p>أدخل هذا الرمز في TorrentX على جهازك. صالح لخمس دقائق.</p>
-  <output id="pair-code" dir="ltr"></output>
+  <p>ابدأ الربط من TorrentX على جهاز التنزيل، ثم اضغط «موافقة» في البوت. يظهر الجهاز هنا بعد ربطه.</p>
  </div>
 </section>
 <form id="search">

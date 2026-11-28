@@ -1,6 +1,7 @@
 """Run the private TorrentX Telegram bridge using the Antigravity CLI."""
 import argparse
 from contextlib import closing
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import re
 import sqlite3
 import sys
 import time
+from urllib.parse import urlsplit
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -55,7 +57,7 @@ class Telegram:
 
     def updates(self, offset):
         batch = self.call("getUpdates", {"offset": offset, "timeout": 25, "limit": 10,
-                                        "allowed_updates": ["message"]}, timeout=35)
+                                        "allowed_updates": ["message", "callback_query"]}, timeout=35)
         if not isinstance(batch, list):
             raise TelegramError()
         return sorted(
@@ -64,10 +66,43 @@ class Telegram:
             key=lambda item: item["update_id"],
         )
 
-    def send(self, chat, message_id, text):
-        self.call("sendMessage", {"chat_id": chat, "text": text,
-                                  "reply_parameters": {"message_id": message_id, "allow_sending_without_reply": True},
-                                  "link_preview_options": {"is_disabled": True}})
+    def send(self, chat, message_id, text, *, approve=None):
+        payload = {"chat_id": chat, "text": text,
+                   "reply_parameters": {"message_id": message_id, "allow_sending_without_reply": True},
+                   "link_preview_options": {"is_disabled": True}}
+        if approve is not None:
+            payload["reply_markup"] = {"inline_keyboard":[[{"text":"موافقة", "callback_data":f"link_{approve}"}]]}
+        self.call("sendMessage", payload)
+
+    def acknowledge_link(self, callback, text):
+        self.call("answerCallbackQuery", {"callback_query_id":callback, "text":text, "show_alert":True})
+
+
+class PairingGateway:
+    def __init__(self, origin, token):
+        url = urlsplit(origin)
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.password is not None or url.path or url.query or url.fragment):
+            raise ValueError("Pairing gateway must be an HTTPS origin")
+        self.origin = origin
+        self.key = hashlib.sha256(("torrentx-telegram-link-v1:" + token).encode("ascii")).hexdigest()
+        self.opener = build_opener(NoRedirect())
+
+    def link(self, action, identifier, user):
+        request = Request(f"{self.origin}/bot/link/{action}",
+                          data=json.dumps({"id":identifier, "owner":user}).encode("ascii"),
+                          headers={"Content-Type":"application/json", "Authorization":f"Bearer {self.key}"})
+        try:
+            with self.opener.open(request, timeout=8) as response:
+                result = json.loads(response.read(4096))
+            if isinstance(result, dict):
+                return 200, result
+        except HTTPError as error:
+            with error:
+                return (error.code if error.code in (404, 409) else 503), {}
+        except (OSError, ValueError):
+            pass
+        return 503, {}
 
 
 class Cursor:
@@ -113,7 +148,7 @@ class Cursor:
             db.execute("INSERT INTO sessions (user_id, session_id) VALUES (?, ?)", (user_id, session_id))
 
 
-def private_request(update, allowed):
+def private_request(update, allowed=None):
     message = update.get("message")
     if not isinstance(message, dict):
         return None
@@ -122,7 +157,8 @@ def private_request(update, allowed):
     if not isinstance(sender, dict) or not isinstance(chat, dict):
         return None
     sender_id, chat_id = sender.get("id"), chat.get("id")
-    if (type(sender_id) is not int or sender_id not in allowed or sender.get("is_bot")
+    if (type(sender_id) is not int or sender_id <= 0 or (allowed is not None and sender_id not in allowed)
+            or sender.get("is_bot")
             or chat.get("type") != "private" or type(chat_id) is not int or chat_id != sender_id):
         return None
     text, message_id = message.get("text"), message.get("message_id")
@@ -132,11 +168,58 @@ def private_request(update, allowed):
     return chat_id, message_id, text
 
 
-def handle(update, allowed, cursor, agent, telegram):
-    request = private_request(update, allowed)
+def pairing_callback(update):
+    callback = update.get("callback_query")
+    if not isinstance(callback, dict):
+        return None
+    data, identifier = callback.get("data"), callback.get("id")
+    match = re.fullmatch(r"link_([a-zA-Z0-9_-]{32})", data) if isinstance(data, str) else None
+    if not match or not isinstance(identifier, str) or not identifier:
+        return None
+    sender, message = callback.get("from"), callback.get("message")
+    if not isinstance(sender, dict) or not isinstance(message, dict):
+        return None
+    chat, user = message.get("chat"), sender.get("id")
+    if (type(user) is not int or user <= 0 or sender.get("is_bot")
+            or not isinstance(chat, dict) or chat.get("type") != "private" or chat.get("id") != user):
+        return None
+    return identifier, match[1], user
+
+
+def handle(update, allowed, cursor, agent, telegram, pairing=None):
+    request = private_request(update)
+    match = re.fullmatch(r"/start link_([a-zA-Z0-9_-]{32})", request[2]) if request else None
+    callback = pairing_callback(update)
+    if request is not None and request[0] not in allowed and match is None:
+        request = None
     reset = request is not None and request[2].strip() == "/new"
     if not cursor.claim(update["update_id"], reset_user=request[0] if reset else None):
         return False
+    if pairing is not None and callback is not None:
+        identifier, link, user = callback
+        code, result = pairing.link("approve", link, user)
+        message = ("تمت الموافقة. سيظهر الجهاز في تطبيق TorrentX." if code == 200 and result.get("approved")
+                   else "حسابك وصل للحد الأقصى من الأجهزة." if code == 409
+                   else "انتهى الطلب. ابدأ ربطًا جديدًا من جهازك." if code == 404
+                   else "تعذر الاتصال الآن. اضغط موافقة مرة أخرى.")
+        telegram.acknowledge_link(identifier, message)
+        return True
+    if match is not None:
+        if pairing is None:
+            return False
+        chat, message_id, _ = request
+        code, result = pairing.link("preview", match[1], chat)
+        name = result.get("name")
+        if code == 200 and isinstance(name, str) and result.get("approved"):
+            telegram.send(chat, message_id, "سبق أن وافقت على ربط هذا الجهاز.")
+        elif code == 200 and isinstance(name, str):
+            telegram.send(chat, message_id, f"تبي تربط جهاز «{name}» بحسابك؟ إذا بدأت الطلب من هذا الجهاز، اضغط موافقة.",
+                          approve=match[1])
+        elif code == 404:
+            telegram.send(chat, message_id, "انتهى طلب الربط. ابدأ ربطًا جديدًا من جهازك.")
+        else:
+            telegram.send(chat, message_id, "تعذر الاتصال بالبوابة. افتح رابط الربط مرة أخرى.")
+        return True
     if request is None:
         return False
     chat, message_id, text = request
@@ -155,7 +238,7 @@ def handle(update, allowed, cursor, agent, telegram):
     return True
 
 
-def listen(telegram, allowed, cursor, agent):
+def listen(telegram, allowed, cursor, agent, pairing=None):
     while True:
         try:
             updates = telegram.updates(cursor.offset())
@@ -167,7 +250,7 @@ def listen(telegram, allowed, cursor, agent):
             continue
         for update in updates:
             try:
-                handle(update, allowed, cursor, agent, telegram)
+                handle(update, allowed, cursor, agent, telegram, pairing)
             except TelegramError:
                 # The reply could already have reached Telegram.
                 print("تعذر تأكيد إرسال الرد. طلب الإيجنت لن يتكرر.", file=sys.stderr)
@@ -181,6 +264,7 @@ def main(argv=None):
     parser.add_argument("--user-id", required=True, action="append", type=int, help="Allowed Telegram user ID")
     parser.add_argument("--timeout", default=180, type=int, help="Agent deadline in seconds")
     parser.add_argument("--model", help="Optional Antigravity model identifier")
+    parser.add_argument("--pairing-origin", help="Shared HTTPS gateway that handles device approval")
     args = parser.parse_args(argv)
     token = os.environ.get(TOKEN_ENV, "")
     if not token:
@@ -191,7 +275,8 @@ def main(argv=None):
         parser.error("Provide positive --user-id values and a timeout in 15..900 seconds.")
     agent = Antigravity(args.agy, args.workspace.resolve(), args.timeout, args.model)
     try:
-        listen(Telegram(token), set(args.user_id), Cursor(args.state), agent)
+        pairing = PairingGateway(args.pairing_origin, token) if args.pairing_origin else None
+        listen(Telegram(token), set(args.user_id), Cursor(args.state), agent, pairing)
     except KeyboardInterrupt:
         return 0
     except TelegramError as error:

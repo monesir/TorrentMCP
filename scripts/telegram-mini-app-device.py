@@ -2,13 +2,14 @@
 import argparse
 import asyncio
 from contextlib import suppress
-from getpass import getpass
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import ssl
 from urllib.parse import urlsplit
+import webbrowser
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, ThreadedResolver, web
 
@@ -109,21 +110,50 @@ def settings(path):
     return data
 
 
-async def pair(http, origin, path, device_name):
+async def pair(http, origin, path, device_name, open_browser):
     if path.exists():
-        raise GatewayError("This state file is already paired. Use a different state file to pair again.")
-    code = await asyncio.to_thread(getpass, "Pairing code from Telegram: ")
+        raise GatewayError("This device is already paired. Start it without --pair.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_urlsafe(32)
     try:
-        async with http.post(origin + "/device/pair", json={"code":code,"name":device_name},
+        async with http.post(origin + "/device/link/start", json={"name":device_name,"token":token},
                              allow_redirects=False) as response:
             if response.status != 201:
-                raise GatewayError("Pairing failed. Create a new code in the Mini App.")
-            data = await response.json()
+                raise GatewayError("The gateway could not create a Telegram approval link")
+            link = await response.json()
+        identifier, url, lifetime = link.get("id"), link.get("url"), link.get("expires_in")
+        if (not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32}", identifier)
+                or not isinstance(url, str) or not re.fullmatch(
+                    r"https://t[.]me/[A-Za-z0-9_]{5,32}[?]start=link_" + re.escape(identifier), url)
+                or type(lifetime) is not int or not 1 <= lifetime <= 1200):
+            raise GatewayError("The gateway returned an invalid Telegram approval link")
     except (ClientError, TimeoutError, ValueError):
         raise GatewayError("Could not reach the HTTPS gateway") from None
+    print("Open this link in Telegram and press Approve:", url, flush=True)
+    if open_browser:
+        with suppress(webbrowser.Error, OSError):
+            await asyncio.to_thread(webbrowser.open, url)
+    deadline = asyncio.get_running_loop().time() + lifetime
+    while asyncio.get_running_loop().time() < deadline:
+        try:
+            async with http.post(origin + "/device/link/finish", json={"id":identifier,"token":token},
+                                 allow_redirects=False) as response:
+                if response.status in (404, 409):
+                    raise GatewayError("The pairing link expired or the account has no free device slots")
+                if response.status == 200:
+                    result = await response.json()
+                    device_id = result.get("device_id")
+                    if not isinstance(device_id, str) or not JOB_ID.fullmatch(device_id):
+                        raise GatewayError("The gateway returned an invalid device ID")
+                    break
+        except (ClientError, TimeoutError, ValueError):
+            pass
+        await asyncio.sleep(2)
+    else:
+        raise GatewayError("Telegram approval expired. Run --pair again for a new link.")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as output:
-        json.dump({"origin":origin,"device_id":data["device_id"],"device_token":data["device_token"]}, output)
+        json.dump({"origin":origin,"device_id":device_id,"device_token":token}, output)
 
 
 async def start(args, origin):
@@ -132,7 +162,7 @@ async def start(args, origin):
     connector = TCPConnector(ssl=tls, resolver=ThreadedResolver())
     async with ClientSession(connector=connector, timeout=ClientTimeout(total=12)) as http:
         if args.pair:
-            await pair(http, origin, args.state, args.name)
+            await pair(http, origin, args.state, args.name, not args.no_browser)
         config = settings(args.state)
         if config.get("origin") != origin:
             raise GatewayError("This device was paired with a different HTTPS gateway")
@@ -154,7 +184,8 @@ def main():
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--download-client", choices=("aria2", "idm", "fdm", "qbittorrent"),
                         help="Override the TorrentX download client for this device")
-    parser.add_argument("--pair", action="store_true")
+    parser.add_argument("--pair", action="store_true", help="Pair this device by approving its link in Telegram")
+    parser.add_argument("--no-browser", action="store_true", help="Print the link without opening a browser")
     parser.add_argument("--name", default="My PC")
     parser.add_argument("--ca-file", type=Path, help="Optional trusted CA PEM for a private test gateway")
     args = parser.parse_args()

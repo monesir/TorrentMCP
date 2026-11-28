@@ -9,7 +9,6 @@ const devicePicker = document.querySelector("#device");
 const deviceStatus = document.querySelector("#device-status");
 let shared = false;
 let searching = false;
-let pairingTimer;
 const labels = {
  cached: "متوفر في كاش TorBox", not_cached: "غير مخزّن في TorBox",
  unknown: "الكاش غير متحقق", not_checkable: "الكاش غير قابل للتحقق",
@@ -98,21 +97,10 @@ async function refreshDevices() {
  }
 }
 
-document.querySelector("#pair-device").addEventListener("click", async event => {
- const button = event.currentTarget;
- button.disabled = true;
- try {
-  const result = await api("/api/pair-code", {});
-  document.querySelector("#pair-code").textContent = result.code.slice(0,5) + "-" + result.code.slice(5);
-  const details = document.querySelector("#pair-details");
-  details.hidden = false;
-  clearTimeout(pairingTimer);
-  pairingTimer = setTimeout(() => { details.hidden = true; }, result.expires_in * 1000);
- } catch (error) {
-  deviceStatus.textContent = error.message;
- } finally {
-  button.disabled = false;
- }
+document.querySelector("#pair-device").addEventListener("click", () => {
+ const details = document.querySelector("#pair-details");
+ details.hidden = !details.hidden;
+ document.querySelector("#pair-device").setAttribute("aria-expanded", String(!details.hidden));
 });
 
 refreshDevices();

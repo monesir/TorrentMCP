@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,9 @@ from telegram_mini_app import JOB_ID, TOKEN, body, frontend, private_responses, 
 PAIR_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 PAIR_PATTERN = re.compile(f"[{PAIR_ALPHABET}]{{10}}")
 CREDENTIAL = re.compile(r"[a-zA-Z0-9_-]{43}")
+LINK_TTL = 20 * 60
+LINK_ID = re.compile(r"[a-zA-Z0-9_-]{32}")
+BOT_USERNAME = re.compile(r"[A-Za-z0-9_]{5,32}")
 JOB_DEADLINE = 320
 
 
@@ -36,13 +40,20 @@ def https_origin(raw):
 
 
 class Gateway:
-    def __init__(self, token, path):
+    def __init__(self, token, path, bot_username=None):
         self.token = token
         self.path = path
+        self.bot_username = bot_username
+        self.bridge_key = digest("torrentx-telegram-link-v1:" + token)
         with closing(self.open()) as db, db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS pair_codes (
                     owner INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL, expires INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS device_links (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, digest TEXT UNIQUE NOT NULL,
+                    expires INTEGER NOT NULL, owner INTEGER, approved INTEGER NOT NULL DEFAULT 0,
+                    device_id TEXT
                 );
                 CREATE TABLE IF NOT EXISTS devices (
                     id TEXT PRIMARY KEY, owner INTEGER NOT NULL, name TEXT NOT NULL,
@@ -111,6 +122,89 @@ class Gateway:
             identifier, token = secrets.token_hex(16), secrets.token_urlsafe(32)
             db.execute("INSERT INTO devices VALUES (?,?,?,?,?)", (identifier, owner, name.strip(), digest(token), now))
         return web.json_response({"device_id":identifier,"device_token":token}, status=201)
+
+    async def start_link(self, request):
+        if not self.bot_username:
+            raise web.HTTPNotFound()
+        data = await body(request)
+        name, token = data.get("name"), data.get("token")
+        if (not isinstance(token, str) or not CREDENTIAL.fullmatch(token)
+                or not isinstance(name, str) or not 1 <= len(name.strip()) <= 64
+                or not name.isprintable()):
+            raise web.HTTPBadRequest()
+        identifier = secrets.token_urlsafe(24)
+        now = int(time.time())
+        with closing(self.open()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM device_links WHERE expires<=?", (now,))
+            if db.execute("SELECT count(*) FROM device_links WHERE device_id IS NULL").fetchone()[0] >= 2048:
+                raise web.HTTPTooManyRequests()
+            if db.execute("SELECT 1 FROM device_links WHERE digest=?", (digest(token),)).fetchone():
+                raise web.HTTPConflict()
+            db.execute("INSERT INTO device_links (id,name,digest,expires) VALUES (?,?,?,?)",
+                       (identifier, name.strip(), digest(token), now + LINK_TTL))
+        return web.json_response({"id":identifier, "expires_in":LINK_TTL,
+                                  "url":f"https://t.me/{self.bot_username}?start=link_{identifier}"}, status=201)
+
+    async def bot_link(self, request):
+        auth = request.headers.get("Authorization", "")
+        if not hmac.compare_digest(auth.encode(), f"Bearer {self.bridge_key}".encode()):
+            raise web.HTTPUnauthorized()
+        data = await body(request)
+        identifier, owner = data.get("id"), data.get("owner")
+        action = request.match_info["action"]
+        if (not isinstance(identifier, str) or not LINK_ID.fullmatch(identifier)
+                or type(owner) is not int or not 0 < owner < 2**63):
+            raise web.HTTPBadRequest()
+        with closing(self.open()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM device_links WHERE id=? AND expires>?",
+                             (identifier, int(time.time()))).fetchone()
+            if row is None or row["owner"] not in (None, owner):
+                raise web.HTTPNotFound()
+            if action == "preview":
+                if row["owner"] is None:
+                    db.execute("UPDATE device_links SET owner=? WHERE id=?", (owner, identifier))
+                return web.json_response({"name":row["name"], "approved":bool(row["approved"])})
+            if row["owner"] != owner:
+                raise web.HTTPNotFound()
+            if not row["approved"]:
+                existing = db.execute("SELECT count(*) FROM devices WHERE owner=?", (owner,)).fetchone()[0]
+                reserved = db.execute("SELECT count(*) FROM device_links WHERE owner=? AND approved=1 "
+                                      "AND device_id IS NULL AND expires>?",
+                                      (owner, int(time.time()))).fetchone()[0]
+                if existing + reserved >= 8:
+                    raise web.HTTPConflict()
+                db.execute("UPDATE device_links SET approved=1 WHERE id=?", (identifier,))
+        return web.json_response({"approved":True})
+
+    async def finish_link(self, request):
+        data = await body(request)
+        identifier, token = data.get("id"), data.get("token")
+        if (not isinstance(identifier, str) or not LINK_ID.fullmatch(identifier)
+                or not isinstance(token, str) or not CREDENTIAL.fullmatch(token)):
+            raise web.HTTPBadRequest()
+        credential = digest(token)
+        now = int(time.time())
+        with closing(self.open()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM device_links WHERE id=? AND digest=? AND expires>?",
+                             (identifier, credential, now)).fetchone()
+            if row is None:
+                raise web.HTTPNotFound()
+            if not row["approved"]:
+                return web.json_response({"state":"pending"}, status=202)
+            device = row["device_id"]
+            if device is None:
+                if db.execute("SELECT count(*) FROM devices WHERE owner=?", (row["owner"],)).fetchone()[0] >= 8:
+                    raise web.HTTPConflict()
+                device = secrets.token_hex(16)
+                db.execute("INSERT INTO devices VALUES (?,?,?,?,?)",
+                           (device, row["owner"], row["name"], credential, now))
+                db.execute("UPDATE device_links SET device_id=? WHERE id=?", (device, identifier))
+            elif not db.execute("SELECT 1 FROM devices WHERE id=? AND digest=?", (device, credential)).fetchone():
+                raise web.HTTPNotFound()
+        return web.json_response({"state":"linked", "device_id":device})
 
     async def devices(self, request):
         owner = self.account(request)
@@ -239,6 +333,8 @@ def make_app(gateway):
         web.get("/", frontend), web.get(r"/{name:app\.js|style\.css}", frontend),
         web.get("/api/devices", gateway.devices), web.delete("/api/devices/{id}", gateway.revoke),
         web.post("/api/pair-code", gateway.pair_code),
+        web.post("/device/link/start", gateway.start_link), web.post("/device/link/finish", gateway.finish_link),
+        web.post(r"/bot/link/{action:preview|approve}", gateway.bot_link),
         web.post("/api/search", gateway.search), web.post("/api/download", gateway.download),
         web.get("/api/download/{id}", gateway.status), web.get("/api/jobs/{id}", gateway.job),
         web.post("/device/pair", gateway.pair), web.post("/device/take", gateway.take),
@@ -253,6 +349,8 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", type=Path)
+    parser.add_argument("--bot-username", default=os.environ.get("TORRENTX_TELEGRAM_BOT_USERNAME"),
+                        help="Telegram bot username used for approval links")
     parser.add_argument("--origin")
     parser.add_argument("--register-menu", action="store_true", help="Set the default menu of the existing bot")
     parser.add_argument("--bind", default="127.0.0.1")
@@ -271,6 +369,8 @@ def main():
         except (OSError, RuntimeError, ValueError, TimeoutError):
             parser.exit(1, "Could not confirm the Telegram menu update\n")
         return
+    if args.bot_username and not BOT_USERNAME.fullmatch(args.bot_username):
+        parser.error("Provide the bot username without @")
     if not args.state:
         parser.error("Provide --state")
     if bool(args.cert) != bool(args.key) or (not args.cert and args.bind not in ("127.0.0.1", "::1", "localhost")):
@@ -279,7 +379,7 @@ def main():
     if args.cert:
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(args.cert, args.key)
-    web.run_app(make_app(Gateway(token, args.state)), host=args.bind, port=args.port, ssl_context=tls, access_log=None)
+    web.run_app(make_app(Gateway(token, args.state, args.bot_username)), host=args.bind, port=args.port, ssl_context=tls, access_log=None)
 
 
 if __name__ == "__main__":

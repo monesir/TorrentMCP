@@ -43,6 +43,28 @@ class BridgeTests(unittest.TestCase):
         self.agent.ask.assert_not_called()
         self.out.send.assert_not_called()
 
+    def test_device_approval_in_private_chat_is_separate_from_agent_access(self):
+        ticket = "a" * 32
+        pairing = Mock()
+        pairing.link.side_effect = [(200, {"name":"PC"}), (200, {"approved":True})]
+        message = update(sender=7, text=f"/start link_{ticket}")
+        self.assertTrue(handle(message, {9}, self.cursor, self.agent, self.out, pairing))
+        pairing.link.assert_called_once_with("preview", ticket, 7)
+        self.assertEqual(self.out.send.call_args.kwargs, {"approve":ticket})
+
+        callback = {"update_id":42, "callback_query":{
+            "id":"tap", "data":f"link_{ticket}", "from":{"id":7},
+            "message":{"chat":{"type":"private", "id":8}},
+        }}
+        self.assertFalse(handle(callback, {9}, self.cursor, self.agent, self.out, pairing))
+        callback["update_id"] = 43
+        callback["callback_query"]["message"]["chat"]["id"] = 7
+        self.assertTrue(handle(callback, {9}, self.cursor, self.agent, self.out, pairing))
+        pairing.link.assert_called_with("approve", ticket, 7)
+        self.assertIn("تمت الموافقة", self.out.acknowledge_link.call_args.args[1])
+        self.assertFalse(handle(update(44, sender=7), {9}, self.cursor, self.agent, self.out, pairing))
+        self.agent.ask.assert_not_called()
+
     def test_new_resets_only_the_senders_session_and_ignores_replays(self):
         self.cursor.save_session(9, str(uuid4()))
         other_session = str(uuid4())
