@@ -40,14 +40,30 @@ When the anime or TV identity is ambiguous, use `media_identity` with action sea
 
 Use `monitor_list` for saved episode follow-ups and `monitor_check` for the current next episodes and watcher issues. Use `monitor_manage` to add, update, pause, resume or record confirmed progress for an exact title and season. Supply an exact chosen TVmaze ID plus tracked title and season if you need catalog air times. A listed air time is separate from release availability. You choose the sources and the release before any independent download action.
 
-**Start with TorBox cache for release searches.** In the first `search` or
-`search_start` call, explicitly pass `cache:{"service":"torbox","mode":"prefer"}`.
-Use `"mode":"only"` when the user asks for cached releases. Apply hard
-release constraints first. If a search reply lacks cache evidence, batch its
-references with `torbox_cache` before ranking. Both routes query TorBox directly.
-Use `off` only if asked to skip cache. If both routes are missing from `trx`,
-report that the loaded server cannot verify cache. Unknown or unchecked results
-remain unverified. Torrentio and the account library are separate routes.
+### User preferences
+
+Read `%LOCALAPPDATA%/TorrentX/preferences.json` on the agent host once per request
+that uses release search or changes a preference. The file is optional and
+contains data only, for example
+`{"cache_mode":"prefer","rank_by":"quality"}`. Supported values are
+`prefer`, `only`, and `off` for `cache_mode`, and `quality` and `size`
+for `rank_by`. Defaults are `prefer` and `quality`. Ignore unknown or invalid
+values when reading. The current request takes precedence.
+
+When the user expresses a lasting preference, merge the relevant field into
+the existing JSON object or create the file and its parent directory if absent.
+Preserve other fields and leave malformed files intact. Save no credentials
+or task-specific choices. For example, “دايم فضّل الكاش” saves
+`"cache_mode":"prefer"`; “هالمرة أبي كاش فقط” applies `only` to this request.
+
+In the first `search` or `search_start` call, pass
+`cache:{"service":"torbox","mode":"prefer"}` with the effective cache mode.
+Apply hard release constraints first. When cache is enabled and results lack
+cache evidence, batch their references with `torbox_cache` before ranking.
+In `only` mode, keep confirmed cached results only. Unknown or unchecked
+results remain unverified. Both routes query TorBox directly. If neither
+route is available, report that the loaded server cannot verify cache.
+Torrentio and the account library are separate routes.
 
 Use `provider_library` for requests about the user's existing TorBox transfers. Filter by name, exact info hash or readiness, then follow `next_offset` if useful. Pass the chosen transfer ID to `provider_files`. Account readiness and shared cache are separate evidence.
 
@@ -70,8 +86,9 @@ once that those are release names. Keep specs in labeled groups, in this order:
 reported. Omit counts below 10 for confirmed cached candidates only.
 Show one size in decimal GB only (bytes / 1,000,000,000),
 e.g. `58.99 GB`. Convert binary units correctly before displaying them.
-After hard requirements, put confirmed cached releases first, then rank each
-group by the user's priority (quality by default, smallest first if requested).
+After hard requirements, put confirmed cached releases first when using
+`cache_mode:prefer`. Rank each group by the effective priority (`quality` or
+smallest first for `size`).
 Start with the result that matters, including TorBox cache when confirmed.
 Use رأيي as a two- to five-word verdict, e.g. «أقوى مرشح للجودة»، «أفضل توازن»،
 «أخف نسخة»، «أفضل خيار IMAX»، or «بديل قريب». Pick the label from the
