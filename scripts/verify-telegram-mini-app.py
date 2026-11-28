@@ -99,9 +99,18 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(name, "download")
         self.assertEqual(args["reference"]["uri"], URI + "&dn=Sintel")
         self.assertTrue(args["allow_provider_download"])
-        self.assertEqual(args["download"]["service"], "torbox")
+        self.assertEqual(args["download"], {"service":"torbox"})
         response = await self.client.get(f"/api/download/{choice}", headers=self.auth)
         self.assertEqual((await response.json())["state"], "completed")
+
+    async def test_device_download_uses_configured_client_and_directory(self):
+        choice = (await self.search())[0]["id"]
+        app = mini.MiniApp(TOKEN, 17, mini.Choices(self.state), self.trx,
+                           self.state.parent, download_client="aria2")
+        receipt = await app.submit_choice(17, {"id":choice})
+        self.assertEqual(receipt["state"], "submitted")
+        self.assertEqual(self.trx.calls[-1][1]["download"],
+                         {"service":"torbox","client":"aria2","output_dir":str(self.state.parent)})
 
     async def test_cached_download_does_not_allow_a_provider_cache_miss(self):
         choice = (await self.search())[0]["id"]
@@ -130,12 +139,13 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         self.trx.call = provider
         choices = mini.Choices(self.state)
         choices.receipt(choice, {"state":"waiting_provider","job_id":"b" * 32})
-        app = mini.MiniApp(TOKEN, 17, choices, self.trx)
+        app = mini.MiniApp(TOKEN, 17, choices, self.trx, download_client="aria2")
         await app.resume_ready()
         await app.resume_ready()
         self.assertEqual(len(self.calls), 2)
         self.assertEqual(self.calls[1][1]["reference"],
                          {"kind":"provider_transfer","id":"315","service":"torbox"})
+        self.assertEqual(self.calls[1][1]["download"], {"service":"torbox","client":"aria2"})
         self.assertEqual(choices.status(choice, 17), {"state":"submitted","job_id":"d" * 32})
 
 

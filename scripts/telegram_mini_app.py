@@ -212,14 +212,23 @@ def public_receipt(value):
 
 
 class MiniApp:
-    def __init__(self, token, owner, choices, trx, output_dir=None):
+    def __init__(self, token, owner, choices, trx, output_dir=None, *, download_client=None):
         self.token = token
         self.owner = owner
         self.choices = choices
         self.trx = trx
         self.output_dir = output_dir
+        self.download_client = download_client
         self.searching = False
         self.submitting = False
+
+    def download_options(self):
+        options = {"service":"torbox"}
+        if self.output_dir:
+            options["output_dir"] = str(self.output_dir)
+        if self.download_client:
+            options["client"] = self.download_client
+        return options
 
     def authorize(self, request):
         current = telegram_user(request.headers.get("X-Telegram-Init-Data"), self.token, time.time())
@@ -305,11 +314,8 @@ class MiniApp:
             except ToolError:
                 receipt = {"state":"failed"}
             else:
-                options = {"service":"torbox"}
-                if self.output_dir:
-                    options["output_dir"] = str(self.output_dir)
                 try:
-                    result = await self.trx.call("download", {"reference":magnet, "download":options,
+                    result = await self.trx.call("download", {"reference":magnet, "download":self.download_options(),
                                                               "allow_provider_download":allow})
                     receipt = public_receipt(result)
                 except ToolError:
@@ -338,13 +344,10 @@ class MiniApp:
                     continue
                 if not self.choices.claim_resume(identifier, stored):
                     continue
-                options = {"service":"torbox"}
-                if self.output_dir:
-                    options["output_dir"] = str(self.output_dir)
                 try:
                     result = await self.trx.call("download", {
                         "reference":{"kind":"provider_transfer","id":transfer,"service":"torbox"},
-                        "download":options,
+                        "download":self.download_options(),
                     })
                     receipt = public_receipt(result)
                     if receipt["state"] == "waiting_provider":

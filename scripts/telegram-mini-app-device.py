@@ -137,7 +137,8 @@ async def start(args, origin):
         if config.get("origin") != origin:
             raise GatewayError("This device was paired with a different HTTPS gateway")
         choices = Choices(args.state.with_suffix(".choices.sqlite"))
-        mini = MiniApp("", LOCAL_OWNER, choices, TorrentX(args.trx), args.output_dir)
+        mini = MiniApp("", LOCAL_OWNER, choices, TorrentX(args.trx), args.output_dir,
+                       download_client=args.download_client)
         worker = Worker(http, origin, config["device_token"], mini)
         if not await worker.post("/device/heartbeat"):
             raise GatewayError("Could not connect to the HTTPS gateway")
@@ -151,6 +152,8 @@ def main():
     parser.add_argument("--state", type=Path, required=True, help="Private local device settings file")
     parser.add_argument("--trx", type=Path, required=True, help="Absolute path to torrentx.exe")
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--download-client", choices=("aria2", "idm", "fdm", "qbittorrent"),
+                        help="Override the TorrentX download client for this device")
     parser.add_argument("--pair", action="store_true")
     parser.add_argument("--name", default="My PC")
     parser.add_argument("--ca-file", type=Path, help="Optional trusted CA PEM for a private test gateway")
