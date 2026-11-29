@@ -131,9 +131,19 @@ fn inspect(args: Value, cancel: &CancellationToken) -> Result<Value, String> {
     let first = cues.first().map(|c| c.start);
     let last = cues.iter().map(|c| c.end).max_by(f64::total_cmp);
     let mut overlap = 0;
+    let mut duplicate = 0;
+    let mut longest_internal_gap: Option<f64> = None;
+    let mut exact_cues = std::collections::HashSet::new();
     let mut active = 0.0;
     let mut union_end = 0.0;
     for cue in &cues {
+        if !exact_cues.insert((cue.start.to_bits(), cue.end.to_bits(), &cue.style, &cue.text)) {
+            duplicate += 1;
+        }
+        if union_end > 0.0 && cue.start > union_end {
+            let gap = cue.start - union_end;
+            longest_internal_gap = Some(longest_internal_gap.map_or(gap, |old| old.max(gap)));
+        }
         if cue.start < union_end {
             overlap += 1;
         }
@@ -152,6 +162,9 @@ fn inspect(args: Value, cancel: &CancellationToken) -> Result<Value, String> {
     }
     if overlap > 0 {
         issues.push("overlap_requires_context");
+    }
+    if duplicate > 0 {
+        issues.push("exact_duplicate_cues");
     }
     if empty > 0 {
         issues.push("empty_text_cues");
@@ -190,8 +203,8 @@ fn inspect(args: Value, cancel: &CancellationToken) -> Result<Value, String> {
     Ok(
         json!({"schema_version":1,"state":"completed","subtitle_path":path,"sha256":sha256,"bytes":bytes,"format":format,"encoding":encoding,
         "assessment":if issues.is_empty(){"no_structural_issues_detected"}else{"needs_review"},"issues":issues,
-        "cues":{"valid":cues.len(),"invalid":invalid,"out_of_order":out_of_order,"overlapping":overlap,"empty_text":empty,"high_estimated_reading_speed":fast,"signs_or_song_style_hints":signs_style},
-        "timing":{"first_seconds":first,"last_seconds":last,"active_seconds":active,"supplied_media_duration_seconds":request.media_duration_seconds,"duration_source":request.media_duration_seconds.map(|_|"caller_unverified"),"active_fraction":request.media_duration_seconds.map(|d|active/d),"last_cue_fraction":request.media_duration_seconds.and_then(|d|last.map(|end|end/d))},
+        "cues":{"valid":cues.len(),"invalid":invalid,"out_of_order":out_of_order,"overlapping":overlap,"exact_duplicates":duplicate,"empty_text":empty,"high_estimated_reading_speed":fast,"signs_or_song_style_hints":signs_style},
+        "timing":{"first_seconds":first,"last_seconds":last,"active_seconds":active,"longest_internal_gap_seconds":longest_internal_gap,"supplied_media_duration_seconds":request.media_duration_seconds,"duration_source":request.media_duration_seconds.map(|_|"caller_unverified"),"active_fraction":request.media_duration_seconds.map(|d|active/d),"last_cue_fraction":request.media_duration_seconds.and_then(|d|last.map(|end|end/d))},
         "text_hints":{"arabic_characters":arabic,"ascii_letters":latin,"cjk_characters":japanese,"kana_characters":kana,"replacement_characters":replacement,"mojibake_patterns":mojibake,"expected_language":request.expected_language,"max_characters_per_second":request.max_characters_per_second},
         "synchronization_verified":false,"language_verified":false,"translation_quality_verified":false,"completeness_verified":false,"file_modified":false,
         "limitations":["Structural and script hints only; no dialogue, semantic translation or synchronization check.","Overlap is common in styled anime subtitles. Signs/song styles and early end can be intentional; the agent reviews them.","A whole-work timing span or active-time ratio does not prove complete dialogue coverage. Reading speed is an approximate visible-character metric."]}),
@@ -220,6 +233,11 @@ pub(crate) fn read_subtitle(path: &Path) -> Result<SubtitleDocument, String> {
         return Err("Subtitle exceeds 8 MiB limit".into());
     }
     let (text, encoding) = decode(&bytes)?;
+    let text = if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text
+    };
     let extension = path
         .extension()
         .and_then(|s| s.to_str())
@@ -342,9 +360,11 @@ fn parse_srt(text: &str) -> Result<(Vec<Cue>, usize), String> {
             && cue_number(lines[index - 1])
             && (index == 1 || lines[index - 2].trim().is_empty());
         // An arrow in dialogue is not a timestamp line.
-        if numbered
-            || start.as_bytes().first().is_some_and(u8::is_ascii_digit) && start.contains(':')
-        {
+        let timestamp_shape = |value: &str| {
+            value.contains(':') && value.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                && value.bytes().all(|b| b.is_ascii_digit() || b":,.".contains(&b))
+        };
+        if numbered || timestamp_shape(start) && timestamp_shape(end) {
             headers.push((index, usize::from(numbered), start, end));
         }
         if headers.len() > MAX_CUES {
@@ -516,6 +536,26 @@ pub(crate) fn schema() -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_old_mac_lines_and_counts_duplicates_without_merging_overlap() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("classic.srt");
+        let contents = "1\r00:00:01,000 --> 00:00:02,000\rA\r\r2\r00:00:01,000 --> 00:00:02,000\rA\r\r3\r00:00:05,000 --> 00:00:06,000\rB";
+        std::fs::write(&path, contents).unwrap();
+        let report = super::inspect(serde_json::json!({"subtitle_path":path}),
+                                    &tokio_util::sync::CancellationToken::new()).unwrap();
+        assert_eq!(report["cues"]["valid"], 3);
+        assert_eq!(report["cues"]["exact_duplicates"], 1);
+        assert_eq!(report["timing"]["longest_internal_gap_seconds"], 3.0);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), contents);
+    }
+
+    #[test]
+    fn srt_dialogue_can_contain_a_clock_and_an_arrow() {
+        let (cues, invalid) = super::parse_srt("1\n00:00:01,000 --> 00:00:06,000\n7:00 meeting --> Room B").unwrap();
+        assert_eq!(cues[0].text, "7:00 meeting --> Room B");
+        assert_eq!(invalid, 0);
+    }
     #[test]
     fn unicode_utf32_subtitles_are_decoded_in_both_byte_orders() {
         let text = "1\n00:00:01,000 --> 00:00:02,000\nمرحبا 🎬";
