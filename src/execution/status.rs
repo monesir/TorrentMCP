@@ -133,12 +133,108 @@ async fn read_in(directory: Option<&Path>, arguments: &Map<String, Value>) -> Va
         refreshed["operation"] = json!("status");
         return refreshed;
     }
+    #[cfg(windows)]
+    if record["operation"] == "download"
+        && result.get("remote_host").is_none()
+        && matches!(state, "submitted" | "partial")
+        && let Some(proof) = result.get("submissions").and_then(Value::as_array)
+        && proof
+            .iter()
+            .any(|item| item.get("completion_proof_id").is_some())
+    {
+        let profile = directory.to_path_buf();
+        let submissions = proof.clone();
+        let not_submitted = result
+            .get("remaining_submissions")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if let Ok(progress) = tokio::task::spawn_blocking(move || {
+            download_progress(&profile, &submissions, not_submitted)
+        })
+        .await
+        {
+            result.insert(
+                "completion_confirmed".into(),
+                json!(progress["state"] == "completed"),
+            );
+            result.insert("download_progress".into(), progress);
+        }
+    }
     // Every read reopens the atomic result file: a watcher can replace a
     // scheduled/running receipt with completion while this MCP stays alive.
     result.insert("job_id".into(), json!(id));
     result.entry("schema_version").or_insert(json!(1));
     result.entry("operation").or_insert(json!("status"));
     Value::Object(result)
+}
+
+#[cfg(windows)]
+fn download_progress(profile: &Path, submissions: &[Value], not_submitted: u64) -> Value {
+    use super::aria2_completion::{self, FileSnapshot};
+
+    let mut completed = 0;
+    let mut failed = 0;
+    let mut downloading = 0;
+    for item in submissions {
+        if item["state"] == "failed" {
+            failed += 1;
+            continue;
+        }
+        if item["state"] != "submitted"
+            || !item["client"]
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case("aria2"))
+        {
+            continue;
+        }
+        let Some(target) = item["target_path"]
+            .as_str()
+            .map(Path::new)
+            .filter(|p| p.is_absolute())
+        else {
+            continue;
+        };
+        let Some(pid) = item["process_id"].as_u64() else {
+            continue;
+        };
+        let Some(path) = item["completion_proof_id"]
+            .as_str()
+            .and_then(|id| aria2_completion::record_path(profile, id))
+        else {
+            continue;
+        };
+        let Ok(Some(proof)) = aria2_completion::read(&path) else {
+            continue;
+        };
+        if proof["target_path"].as_str().map(Path::new) != Some(target)
+            || proof["process_id"] != pid
+        {
+            continue;
+        }
+        match proof["state"].as_str() {
+            Some("completed") => {
+                if serde_json::from_value::<FileSnapshot>(proof["file"].clone())
+                    .is_ok_and(|file| file.still_matches(target))
+                {
+                    completed += 1;
+                }
+            }
+            Some("failed" | "verification_failed") => failed += 1,
+            Some("running") => downloading += 1,
+            _ => {}
+        }
+    }
+    let total = (submissions.len() as u64).saturating_add(not_submitted);
+    let state = if total > 0 && completed == total {
+        "completed"
+    } else if downloading > 0 {
+        "downloading"
+    } else if failed > 0 {
+        "download_failed"
+    } else {
+        "submitted"
+    };
+    json!({"state":state,"files_total":total,"files_completed":completed,"files_failed":failed})
 }
 
 #[cfg(test)]
@@ -170,6 +266,75 @@ mod tests {
             assert_eq!(result["remote_host"], "media-host");
             assert!(requires_remote_poll(&result));
         }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn local_aria2_status_requires_verified_file_and_every_submission() {
+        use super::super::{aria2_completion, local_job};
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sample.mp4");
+        std::fs::write(&file, b"known download").unwrap();
+        let opened = aria2_completion::lock_read(&file).unwrap();
+        let snapshot = aria2_completion::FileSnapshot::from_file(&opened).unwrap();
+        drop(opened);
+        let proof_id = "b".repeat(32);
+        let proof = aria2_completion::record_path(dir.path(), &proof_id).unwrap();
+        std::fs::create_dir_all(proof.parent().unwrap()).unwrap();
+        let submission = json!({"state":"submitted","client":"aria2","target_path":file,
+            "process_id":37,"completion_proof_id":proof_id});
+        let id = "a".repeat(32);
+        let args = arguments(&id);
+        let job = store(dir.path(), json!({}));
+        local_job::write_record(
+            &job,
+            &json!({"operation":"download","result":{
+            "state":"submitted","submissions":[submission]}}),
+        )
+        .unwrap();
+
+        assert_eq!(
+            read_in(Some(dir.path()), &args).await["download_progress"]["state"],
+            "submitted"
+        );
+        local_job::write_record(
+            &proof,
+            &json!({"state":"running","target_path":file,"process_id":37}),
+        )
+        .unwrap();
+        assert_eq!(
+            read_in(Some(dir.path()), &args).await["download_progress"]["state"],
+            "downloading"
+        );
+        local_job::write_record(
+            &proof,
+            &json!({"state":"completed","target_path":file,
+            "process_id":37,"file":snapshot}),
+        )
+        .unwrap();
+        assert_eq!(
+            read_in(Some(dir.path()), &args).await["completion_confirmed"],
+            true
+        );
+        assert_eq!(
+            download_progress(dir.path(), &[submission], 1)["state"],
+            "submitted"
+        );
+        std::fs::write(&file, b"replacement").unwrap();
+        assert_eq!(
+            read_in(Some(dir.path()), &args).await["completion_confirmed"],
+            false
+        );
+        local_job::write_record(
+            &proof,
+            &json!({"state":"failed","target_path":file,"process_id":37}),
+        )
+        .unwrap();
+        assert_eq!(
+            read_in(Some(dir.path()), &args).await["download_progress"]["state"],
+            "download_failed"
+        );
     }
 
     #[tokio::test]

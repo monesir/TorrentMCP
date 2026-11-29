@@ -271,10 +271,11 @@ and contradictory operation names fail before calling a backend. Exit codes:
 mean `needs_selection` or `waiting_provider`; inspect `state`.
 
 `submitted` means the existing downloader backend acknowledged the request.
-It **never** means completed. These submissions report `completion_confirmed:
-false` and `monitoring: submission_only`. `status` preserves that uncertainty;
-full downloader progress/completion tracking is deferred. Cloud `provider_ready`
-means ready on the provider, not downloaded onto the user's PC.
+The initial receipt reports `completion_confirmed:false`. For a local aria2
+submission with durable evidence, `execution_status` adds `download_progress`
+with the current phase and verified file counts. Report completion only when
+`completion_confirmed:true`. Cloud `provider_ready` means files are ready at the
+provider; local completion is a separate check.
 
 The executor saves result records under `~/.gemini/config/torrentx-execution`
 (`TORRENTX_CONFIG_DIR` can override this root). Records contain neither source
