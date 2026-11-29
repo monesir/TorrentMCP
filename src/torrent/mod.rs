@@ -85,16 +85,18 @@ pub struct TorrentFile {
 }
 
 pub fn media_kind(path: &str) -> &'static str {
-    match path
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "mkv" | "mp4" | "m4v" | "avi" | "m2ts" | "ts" | "webm" | "mov" | "mpg" | "mpeg" => "video",
-        "wav" | "flac" | "ogg" | "m4a" | "mp3" | "aac" => "audio",
-        "srt" | "ass" | "ssa" | "sub" | "vtt" => "subtitle",
+    let extension = path.rsplit('.').next().unwrap_or("").as_bytes();
+    let mut lowered = [0; 4];
+    let Some(output) = lowered.get_mut(..extension.len()) else {
+        return "other";
+    };
+    for (target, source) in output.iter_mut().zip(extension) {
+        *target = source.to_ascii_lowercase();
+    }
+    match &*output {
+        b"mkv" | b"mp4" | b"m4v" | b"avi" | b"m2ts" | b"ts" | b"webm" | b"mov" | b"mpg" | b"mpeg" => "video",
+        b"wav" | b"flac" | b"ogg" | b"m4a" | b"mp3" | b"aac" => "audio",
+        b"srt" | b"ass" | b"ssa" | b"sub" | b"vtt" => "subtitle",
         _ => "other",
     }
 }

@@ -17,3 +17,14 @@ in local workloads without source or provider network traffic.
 Each mode has 72 observations per binary, measured on `ssh pc`. Raw timings
 and output digests are in `title-prefixes.json`. The two modes above verify
 one optimization.
+
+
+The catalog example uses 9,600 synthetic entries. Run the same harness
+with `--modes median media_kind` after building `perf_torrent_catalog`.
+
+| Workload | Before | After | Reduction | Output |
+| --- | ---: | ---: | ---: | --- |
+| Select one median-sized episode | 0.0760 ms | 0.0212 ms | 72.0% | Same selected file ID |
+| Classify media type across the catalog | 0.2958 ms | 0.0663 ms | 77.6% | Same media type for every entry |
+
+Durations are medians on `ssh pc`. Raw timings and digests are in `catalog.json`.
