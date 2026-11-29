@@ -9,6 +9,8 @@ use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
 const MAX_RECORD_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const MAX_WAIT_MS: u64 = 20_000;
+const RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(super) fn config_directory() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("TORRENTX_CONFIG_DIR") {
@@ -28,6 +30,44 @@ pub(super) async fn read(
         _ = cancel.cancelled() => json!({"state":"cancelled"}),
         result = tokio::time::timeout(Duration::from_secs(120), read_in(directory.as_deref(), arguments)) =>
             result.unwrap_or_else(|_| json!({"schema_version":1,"state":"executor_timeout","side_effects_unknown":true})),
+    }
+}
+
+pub(super) async fn wait_for_receipt(
+    arguments: &Map<String, Value>,
+    profile: Option<&Path>,
+    wait_ms: u64,
+    cancel: CancellationToken,
+) -> Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(wait_ms);
+    let mut latest = read(arguments, profile, cancel.clone()).await;
+    while wait_ms > 0 && is_locally_monitored_pending(&latest) {
+        let next_poll = (tokio::time::Instant::now() + RECEIPT_POLL_INTERVAL).min(deadline);
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return json!({"state":"cancelled","job_id":latest["job_id"]}),
+            _ = tokio::time::sleep_until(deadline) => break,
+            _ = tokio::time::sleep_until(next_poll) => {}
+        }
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return json!({"state":"cancelled","job_id":latest["job_id"]}),
+            _ = tokio::time::sleep_until(deadline) => break,
+            value = read(arguments, profile, cancel.clone()) => latest = value,
+        }
+    }
+    latest
+}
+
+fn is_locally_monitored_pending(receipt: &Value) -> bool {
+    match receipt["state"].as_str() {
+        Some("starting" | "scheduled" | "running") => true,
+        Some("waiting_provider") => receipt["remote_auto_wait"] == true,
+        Some("submitted" | "partial") => matches!(
+            receipt["download_progress"]["state"].as_str(),
+            Some("submitted" | "downloading")
+        ),
+        _ => false,
     }
 }
 
@@ -368,6 +408,55 @@ mod tests {
             read_in(Some(dir.path()), &arguments(&id)).await,
             json!({"schema_version":1,"operation":"status","state":"completed","completion_confirmed":true,"details":{"bytes":123},"job_id":id})
         );
+    }
+
+    #[tokio::test]
+    async fn bounded_wait_reads_the_same_completion_as_repeated_status_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "a".repeat(32);
+        let args = arguments(&id);
+        let cancel = CancellationToken::new();
+        let completed = json!({"state":"completed","completion_confirmed":true,"details":{"bytes":123}});
+        let mut measurements = Vec::new();
+        for use_wait in [false, true] {
+            let path = store(dir.path(), json!({"state":"running","completion_confirmed":false}));
+            let result = completed.clone();
+            let start = std::time::Instant::now();
+            let worker = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                super::super::local_job::write_record(
+                    &path, &json!({"operation":"download_watch","result":result})
+                ).unwrap();
+            });
+            let mut calls = 1;
+            let mut receipt = wait_for_receipt(
+                &args, Some(dir.path()), if use_wait { 3_000 } else { 0 }, cancel.clone(),
+            ).await;
+            while !use_wait && receipt["state"] == "running" && calls < 50 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                receipt = read(&args, Some(dir.path()), cancel.clone()).await;
+                calls += 1;
+            }
+            assert_eq!(receipt["state"], "completed");
+            assert_eq!(receipt["details"], completed["details"]);
+            assert_eq!(receipt["job_id"], id);
+            worker.await.unwrap();
+            measurements.push((calls, start.elapsed().as_millis()));
+        }
+        println!("status_poll_calls={} status_wait_calls={} status_poll_ms={} status_wait_ms={}",
+            measurements[0].0, measurements[1].0, measurements[0].1, measurements[1].1);
+        assert!(measurements[0].0 > measurements[1].0);
+
+        store(dir.path(), json!({"state":"running"}));
+        let result = wait_for_receipt(&args, Some(dir.path()), 1, cancel.clone()).await;
+        assert_eq!(result["state"], "running");
+        assert_eq!(result["job_id"], id);
+        cancel.cancel();
+        assert_eq!(wait_for_receipt(&args, Some(dir.path()), 100, cancel).await["state"], "cancelled");
+
+        assert!(!is_locally_monitored_pending(&json!({"state":"submitted","monitoring":"desktop_client"})));
+        assert!(!is_locally_monitored_pending(&json!({"state":"waiting_provider"})));
+        assert!(!is_locally_monitored_pending(&json!({"state":"needs_selection","remote_auto_wait":true})));
     }
 
     #[tokio::test]

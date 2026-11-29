@@ -238,9 +238,19 @@ impl ExecutionBridge {
         // Keep this optional I/O future off the shared dispatch frame, which
         // also sits inside deep CLI inspection futures on Windows's main stack.
         if tool == "execution_status" {
-            let receipt = Box::pin(status::read(object, stream_profile, cancel.clone())).await;
+            let mut fields = object.clone();
+            let wait_ms = match fields.remove("wait_ms") {
+                None => 0,
+                Some(value) => match value.as_u64().filter(|ms| *ms <= status::MAX_WAIT_MS) {
+                    Some(ms) => ms,
+                    None => return failure("invalid_request", "wait_ms must be 0..20000"),
+                },
+            };
+            let receipt = Box::pin(status::wait_for_receipt(
+                &fields, stream_profile, wait_ms, cancel.clone(),
+            )).await;
             if status::requires_remote_poll(&receipt) {
-                return Box::pin(self.run_compatible_operation("status", arguments, cancel, stream_profile)).await;
+                return Box::pin(self.run_compatible_operation("status", Value::Object(fields), cancel, stream_profile)).await;
             }
             return receipt;
         }
@@ -667,8 +677,8 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "execution_status",
-            "Read an execution job result. Refreshes remote worker status, bytes and speed, or pending provider metadata. Remote TorBox jobs continue on their own after cloud readiness. Desktop-client completion is not monitored.",
-            json!({"job_id":{"type":"string","pattern":"^[a-f0-9]{32}$"}}),
+            "Read an execution job result. Optional wait_ms waits for updates to a locally monitored pending receipt. Returns the latest receipt with the same job ID. Remote worker and provider refreshes are single checks. Remote TorBox jobs continue on their own after cloud readiness. Desktop-client completion is not monitored.",
+            json!({"job_id":{"type":"string","pattern":"^[a-f0-9]{32}$"},"wait_ms":{"type":"integer","minimum":0,"maximum":status::MAX_WAIT_MS}}),
             vec!["job_id"],
         ),
         (
