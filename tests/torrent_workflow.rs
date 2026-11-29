@@ -580,6 +580,21 @@ fn sampling_picks_a_typical_video_or_spreads_over_episodes_skipping_extras() {
     assert!(sample_files(&c, 0).is_empty());
 }
 
+#[test]
+fn catalog_reader_accepts_older_classification_for_newly_recognized_media() {
+    let mut catalog = catalog();
+    catalog.files = vec![TorrentFile {
+        id: 0,
+        path: "Audio/name.opus".into(),
+        size_bytes: 100,
+        media_kind: "other".into(),
+    }];
+    catalog.validate().unwrap();
+    catalog.files[0].media_kind = media_kind(&catalog.files[0].path).into();
+    catalog.validate().unwrap();
+    assert_eq!(catalog.selected_file(0).unwrap().media_kind, "audio");
+}
+
 #[tokio::test]
 async fn inspect_torrent_reads_a_reference_and_samples_files_in_one_session() {
     let dir = tempfile::tempdir().unwrap();

@@ -91,8 +91,8 @@ fn obvious_extra(path: &str) -> bool {
 
 /// Choose video files to inspect without the caller reading the catalog.
 ///
-/// Main videos are those at least a fifth of the largest video's size, which
-/// skips samples and extras (audio files when there is no video). One file:
+/// Main videos exclude labeled extras and are at least a fifth of the largest
+/// remaining file's size (audio files when there is no video). One file:
 /// the median-sized main video. Several: spread evenly over the main videos
 /// in path order (first, middle, last episode).
 pub fn sample_files(torrent: &TorrentCatalog, count: usize) -> Vec<usize> {
