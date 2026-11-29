@@ -77,14 +77,14 @@ fn evaluate(
     result: &SearchResult,
     analysis: &ReleaseAnalysis,
     request: &AnalysisRequest,
-    prefixes: &TitlePrefixes,
+    matched_titles: usize,
 ) -> Vec<CriterionEvaluation> {
-    let title_matches: Vec<_> = analysis
-        .titles
-        .iter()
-        .map(|title| prefixes.end(&title.normalized).is_some())
-        .collect();
-    let mut title_state = state_from_matches(&title_matches);
+    let mut title_state = match (matched_titles, analysis.titles.len()) {
+        (_, 0) => CriterionState::Unknown,
+        (0, _) => CriterionState::Mismatch,
+        (matched, total) if matched == total => CriterionState::Match,
+        _ => CriterionState::Unknown,
+    };
     if title_state == CriterionState::Mismatch
         && analysis
             .titles
@@ -390,8 +390,8 @@ pub fn analyze_report(
     let mut results = Vec::new();
     let mut summary = AnalysisSummary::default();
     for result in report.results {
-        let analysis = extract_release(&result, Some(&prefixes));
-        let evaluations = evaluate(&result, &analysis, &request, &prefixes);
+        let (analysis, matched_titles) = extract_release(&result, Some(&prefixes));
+        let evaluations = evaluate(&result, &analysis, &request, matched_titles);
         let eligibility = super::filters::eligibility(&evaluations);
         match eligibility {
             Eligibility::Eligible => summary.eligible += 1,

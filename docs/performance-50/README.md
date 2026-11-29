@@ -52,3 +52,10 @@ Precomputing seeders for result ranking was rejected. On replay with 20
 synthetic sources, 400 merged rows took 4.424 ms before and 4.431 ms after.
 On one source it regressed from 0.199 to 0.215 ms. Full output digests matched.
 The fixture is `perf_search_engine` and the evidence is `engine-ranked.json`.
+
+
+Reusing the title-prefix decision from metadata extraction eliminated a second
+tokenization and match for each observed title. In a fresh pairing against
+the ASCII-folding build, strict analysis went from 19.13 to 17.06 ms
+(10.8%) and unrestricted analysis went from 13.65 to 12.64 ms (7.4%).
+Full output digests matched. Raw runs are in `reuse-title-match.json`.
