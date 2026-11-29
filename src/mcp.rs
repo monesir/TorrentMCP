@@ -8,6 +8,8 @@
 //! evidence an agent rarely reads; `view: "full"` returns the agent response
 //! unchanged.
 
+mod preferences;
+
 use crate::{
     SearchError, SearchSource,
     agent::{AgentRequest, AgentResponse, AgentStatus, execute_with_pool},
@@ -365,7 +367,7 @@ impl Shared {
             return json!({"content":[{"type":"text","text":report.to_string()}],"isError":failed});
         }
         // Presentation controls never reach the executor or change a page cursor.
-        let (arguments, native_view) = if matches!(tool,
+        let (mut arguments, native_view) = if matches!(tool,
             "search_page" | "search_start" | "search_status" | "search_cancel" |
             "inspect_stream" | "provider_files" | "torrentio_streams")
             || (tool == "subtitle_search" && arguments.get("view").is_some()) {
@@ -376,6 +378,7 @@ impl Shared {
         } else {
             (arguments, View::Full)
         };
+        let rank_by = preferences::apply_to_search(tool, &mut arguments).await;
         if tool == "torbox_cache" {
             return native_result(crate::torbox_cache::call(arguments, cancel).await);
         }
@@ -401,13 +404,15 @@ impl Shared {
             return native_result(crate::subtitle_diagnostics::call(arguments, cancel).await);
         }
         if tool == "search_page" {
-            return native_view_result(tool, self.pages.call(arguments, &self.sources, cancel).await, native_view);
+            let mut value = self.pages.call(arguments, &self.sources, cancel).await;
+            preferences::annotate_search(&mut value, rank_by);
+            return native_view_result(tool, value, native_view);
         }
         if tool == "request_state" {
             return native_result(crate::request_state::call(arguments, cancel).await);
         }
         if matches!(tool, "search_start" | "search_status" | "search_cancel") {
-            let value = match tool {
+            let mut value = match tool {
                 "search_start" => {
                     let mut arguments = arguments;
                     let wait = arguments.as_object_mut().and_then(|fields| fields.remove("wait_ms"));
@@ -428,6 +433,7 @@ impl Shared {
                 "search_status" => self.searches.status_wait(arguments, cancel).await,
                 _ => self.searches.status(arguments, true),
             };
+            preferences::annotate_search(&mut value, rank_by);
             return native_view_result(tool, value, native_view);
         }
         if tool == "prepare_subtitles" {
@@ -567,6 +573,7 @@ impl Shared {
                 tidy(&mut value["result"]["episode_selection"]);
             }
         }
+        preferences::annotate_search(&mut value, rank_by);
         let text = serde_json::to_string(&value).unwrap_or_default();
         json!({"content": [{"type": "text", "text": text}], "isError": failed})
     }
