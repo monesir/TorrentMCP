@@ -96,3 +96,11 @@ Reusing the clipped reference and its duration for all offset candidates
 lowered the constant-offset fixture from 2.808 to 2.479 ms (11.7%) and FPS
 drift from 2.795 to 2.492 ms (10.8%). Each complete output digest matched.
 The baseline includes the histogram change. See `subtitle-clipped.json`.
+
+
+Compacting a 10,000-file catalog in one pass reduced MCP file-list preparation
+from 0.771 to 0.466 ms (39.5%) and the count-only inspection view from 0.650
+to 0.344 ms (47.0%). Both complete response digests matched. Reproduce using
+two release library test binaries and `--rust-test bench_catalog_compaction
+--mode-env TORRENTX_CATALOG_BENCH --modes listing inspection`. See
+`catalog-mcp.json`.

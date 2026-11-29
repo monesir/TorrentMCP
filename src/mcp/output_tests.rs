@@ -167,3 +167,38 @@ fn write_output_snapshots() {
         .unwrap();
     }
 }
+
+/// Deterministic presentation workload for paired release builds.
+#[test]
+#[ignore = "performance benchmark; run explicitly with --nocapture"]
+fn bench_catalog_compaction() {
+    use sha2::{Digest, Sha256};
+    use std::{hint::black_box, time::Instant};
+
+    let files: Vec<_> = (0..10_000).map(|id| {
+        let (ext, kind) = [("mkv","video"),("ass","subtitle"),("flac","audio"),("txt","other")][id % 4];
+        json!({"id":id,"path":format!("Season/{id}.{ext}"),"size_bytes":10_000 + id * 2,"media_kind":kind})
+    }).collect();
+    let catalog = json!({"name":"Fixture season","info_hash_v1":"a".repeat(40),
+        "resolved_reference":{"kind":"magnet","uri":format!("magnet:?xt=urn:btih:{}", "a".repeat(40))},"files":files});
+    let case = std::env::var("TORRENTX_CATALOG_BENCH").unwrap_or_else(|_| "listing".into());
+    let cap = match case.as_str() {
+        "listing" => 200,
+        "inspection" => 0,
+        _ => panic!("Use listing or inspection"),
+    };
+    let output = compact_torrent(&catalog, cap);
+    assert_eq!(output["file_count"], 10_000);
+    assert_eq!(output["media_file_count"], 5_000);
+    assert_eq!(output["subtitle_file_count"], 2_500);
+    let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&output).unwrap()));
+    let mut timings = Vec::new();
+    for _ in 0..12 {
+        let started = Instant::now();
+        for _ in 0..15 {
+            black_box(compact_torrent(black_box(&catalog), cap));
+        }
+        timings.push(started.elapsed().as_nanos() / 15);
+    }
+    println!("{}", json!({"mode":case,"rows":10_000,"sha256":digest,"nanos":timings}));
+}

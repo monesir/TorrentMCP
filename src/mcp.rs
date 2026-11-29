@@ -1143,32 +1143,46 @@ fn flatten_measurements(value: &mut Value) {
 
 fn compact_torrent(torrent: &Value, max_files: usize) -> Value {
     let files = torrent["files"].as_array().map_or(&[][..], Vec::as_slice);
-    let media: Vec<&Value> = files
-        .iter()
-        .filter(|f| matches!(f["media_kind"].as_str(), Some("video" | "audio")))
-        .collect();
-    let subtitles: Vec<&Value> = files
-        .iter()
-        .filter(|f| f["media_kind"] == "subtitle")
-        .collect();
-    let total: u64 = files.iter().filter_map(|f| f["size_bytes"].as_u64()).sum();
+    let mut media_count = 0;
+    let mut subtitle_count = 0;
+    let mut media = Vec::new();
+    let mut subtitles = Vec::new();
+    let mut total = 0;
+    for file in files {
+        total += file["size_bytes"].as_u64().unwrap_or(0);
+        match file["media_kind"].as_str() {
+            Some("video" | "audio") => {
+                media_count += 1;
+                if media.len() < max_files {
+                    media.push(file);
+                }
+            }
+            Some("subtitle") => {
+                subtitle_count += 1;
+                if subtitles.len() < max_files {
+                    subtitles.push(file);
+                }
+            }
+            _ => {}
+        }
+    }
     let mut compact = json!({
         "name": torrent["name"],
         "info_hash_v1": torrent["info_hash_v1"],
         "reference": torrent["resolved_reference"],
         "file_count": files.len(),
-        "media_file_count": media.len(),
-        "subtitle_file_count": subtitles.len(),
+        "media_file_count": media_count,
+        "subtitle_file_count": subtitle_count,
         "total_size_bytes": total,
     });
     if max_files > 0 {
-        compact["files"] = json!(media.iter().take(max_files).collect::<Vec<_>>());
-        compact["sidecar_subtitles"] = json!(subtitles.iter().take(max_files).collect::<Vec<_>>());
-        if subtitles.len() > max_files {
-            compact["subtitles_omitted"] = json!(subtitles.len() - max_files);
+        compact["files"] = json!(media);
+        compact["sidecar_subtitles"] = json!(subtitles);
+        if subtitle_count > max_files {
+            compact["subtitles_omitted"] = json!(subtitle_count - max_files);
         }
-        if media.len() > max_files {
-            compact["files_omitted"] = json!(media.len() - max_files);
+        if media_count > max_files {
+            compact["files_omitted"] = json!(media_count - max_files);
         }
     }
     compact
