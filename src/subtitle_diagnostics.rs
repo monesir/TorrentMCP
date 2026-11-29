@@ -93,6 +93,7 @@ fn inspect(args: Value, cancel: &CancellationToken) -> Result<Value, String> {
     let mut arabic = 0;
     let mut latin = 0;
     let mut japanese = 0;
+    let mut kana = 0;
     let mut signs_style = 0;
     let mut mojibake = 0;
     let mut replacement = 0;
@@ -111,6 +112,7 @@ fn inspect(args: Value, cancel: &CancellationToken) -> Result<Value, String> {
             .chars()
             .filter(|c| matches!(*c,'\u{3040}'..='\u{30ff}'|'\u{4e00}'..='\u{9fff}'))
             .count();
+        kana += visible.chars().filter(|c| matches!(*c, '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}' | '\u{ff66}'..='\u{ff9d}')).count();
         replacement += visible.matches('\u{fffd}').count();
         // A hint used by the existing encoding-repair workflow, never an automatic rewrite.
         mojibake += ["Ø§", "Ù„", "Ø©", "Ã©", "â€"]
@@ -182,13 +184,15 @@ fn inspect(args: Value, cancel: &CancellationToken) -> Result<Value, String> {
     };
     if expected_count == Some(0) {
         issues.push("expected_script_not_observed");
+    } else if request.expected_language.as_deref() == Some("ja") && kana == 0 {
+        issues.push("shared_cjk_script_without_kana");
     }
     Ok(
         json!({"schema_version":1,"state":"completed","subtitle_path":path,"sha256":sha256,"bytes":bytes,"format":format,"encoding":encoding,
         "assessment":if issues.is_empty(){"no_structural_issues_detected"}else{"needs_review"},"issues":issues,
         "cues":{"valid":cues.len(),"invalid":invalid,"out_of_order":out_of_order,"overlapping":overlap,"empty_text":empty,"high_estimated_reading_speed":fast,"signs_or_song_style_hints":signs_style},
         "timing":{"first_seconds":first,"last_seconds":last,"active_seconds":active,"supplied_media_duration_seconds":request.media_duration_seconds,"duration_source":request.media_duration_seconds.map(|_|"caller_unverified"),"active_fraction":request.media_duration_seconds.map(|d|active/d),"last_cue_fraction":request.media_duration_seconds.and_then(|d|last.map(|end|end/d))},
-        "text_hints":{"arabic_characters":arabic,"ascii_letters":latin,"cjk_characters":japanese,"replacement_characters":replacement,"mojibake_patterns":mojibake,"expected_language":request.expected_language,"max_characters_per_second":request.max_characters_per_second},
+        "text_hints":{"arabic_characters":arabic,"ascii_letters":latin,"cjk_characters":japanese,"kana_characters":kana,"replacement_characters":replacement,"mojibake_patterns":mojibake,"expected_language":request.expected_language,"max_characters_per_second":request.max_characters_per_second},
         "synchronization_verified":false,"language_verified":false,"translation_quality_verified":false,"completeness_verified":false,"file_modified":false,
         "limitations":["Structural and script hints only; no dialogue, semantic translation or synchronization check.","Overlap is common in styled anime subtitles. Signs/song styles and early end can be intentional; the agent reviews them.","A whole-work timing span or active-time ratio does not prove complete dialogue coverage. Reading speed is an approximate visible-character metric."]}),
     )
@@ -238,6 +242,20 @@ pub(crate) fn read_subtitle(path: &Path) -> Result<SubtitleDocument, String> {
 }
 
 fn decode(bytes: &[u8]) -> Result<(String, &'static str), String> {
+    if bytes.starts_with(&[0xff, 0xfe, 0, 0]) || bytes.starts_with(&[0, 0, 0xfe, 0xff]) {
+        let little_endian = bytes[0] == 0xff;
+        let mut units = bytes[4..].chunks_exact(4);
+        if !units.remainder().is_empty() {
+            return Err("Incomplete UTF-32 code unit".into());
+        }
+        let text = units.try_fold(String::new(), |mut text, unit| {
+            let unit: [u8; 4] = unit.try_into().expect("chunks of four bytes");
+            let scalar = if little_endian { u32::from_le_bytes(unit) } else { u32::from_be_bytes(unit) };
+            text.push(char::from_u32(scalar).filter(|c| *c != '\0').ok_or("Invalid UTF-32 subtitle text")?);
+            Ok::<String, &str>(text)
+        })?;
+        return Ok((text, if little_endian { "utf-32le" } else { "utf-32be" }));
+    }
     if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
         let (decoder, name) = if bytes[0] == 0xff {
             (encoding_rs::UTF_16LE, "utf-16le")
@@ -270,6 +288,14 @@ fn time(value: &str) -> Option<f64> {
     }
     let mut total = 0.0;
     for (i, field) in fields.iter().enumerate() {
+        let integral = field.bytes().all(|b| b.is_ascii_digit());
+        let decimal_seconds = i + 1 == fields.len()
+            && field.split_once('.').is_some_and(|(a, b)| {
+                !a.is_empty() && !b.is_empty() && a.bytes().chain(b.bytes()).all(|b| b.is_ascii_digit())
+            });
+        if !integral && !decimal_seconds {
+            return None;
+        }
         let number: f64 = field.parse().ok()?;
         if !number.is_finite() || number < 0.0 || (i > 0 && number >= 60.0) {
             return None;
@@ -490,6 +516,51 @@ pub(crate) fn schema() -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unicode_utf32_subtitles_are_decoded_in_both_byte_orders() {
+        let text = "1\n00:00:01,000 --> 00:00:02,000\nمرحبا 🎬";
+        for (bom, little_endian, expected) in [
+            ([0xff, 0xfe, 0, 0], true, "utf-32le"),
+            ([0, 0, 0xfe, 0xff], false, "utf-32be"),
+        ] {
+            let mut bytes = bom.to_vec();
+            for c in text.chars() {
+                let n = c as u32;
+                bytes.extend(if little_endian { n.to_le_bytes() } else { n.to_be_bytes() });
+            }
+            let (decoded, encoding) = super::decode(&bytes).unwrap();
+            assert_eq!(decoded, text);
+            assert_eq!(encoding, expected);
+            bytes.push(0);
+            assert!(super::decode(&bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn cue_time_rejects_fractional_minutes_and_numeric_notation() {
+        for input in ["00:01.5:01", "00:00:1e1", "+00:01", "00:00:1.", "00:00:.1"] {
+            assert_eq!(super::time(input), None, "{input}");
+        }
+        assert_eq!(super::time("01:02:03,125"), Some(3723.125));
+        assert_eq!(super::time("00:01.5"), Some(1.5));
+    }
+
+    #[test]
+    fn shared_han_characters_do_not_pass_japanese_script_hint_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.srt");
+        let inspect = |text| {
+            std::fs::write(&path, format!("1\n00:00:01,000 --> 00:00:02,000\n{text}")).unwrap();
+            super::inspect(serde_json::json!({"subtitle_path":path,"expected_language":"ja"}),
+                           &tokio_util::sync::CancellationToken::new()).unwrap()
+        };
+        let han = inspect("你好");
+        assert_eq!(han["text_hints"]["kana_characters"], 0);
+        assert!(han["issues"].as_array().unwrap().contains(&serde_json::json!("shared_cjk_script_without_kana")));
+        let kana = inspect("こんにちは");
+        assert_eq!(kana["text_hints"]["kana_characters"], 5);
+        assert!(!kana["issues"].as_array().unwrap().contains(&serde_json::json!("shared_cjk_script_without_kana")));
+    }
     use super::*;
     #[test]
     fn rejects_unc_subtitle_paths_before_opening_them() {
