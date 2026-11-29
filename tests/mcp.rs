@@ -688,6 +688,41 @@ async fn progressive_status_can_wait_for_completion_without_repeated_requests() 
 }
 
 #[tokio::test]
+async fn search_start_can_replace_the_polling_round_trip() {
+    let mut client = Client::start_with_source_delay(Duration::from_millis(650));
+    let mut args = json!({"search":{"query":"Shogun","sources":["fixture"]},
+        "analysis":{"target":{"title":"Shogun"},"filters":{"resolutions":[1080]}},
+        "cache":{"service":"torbox","mode":"off"},"max_results":3});
+    let start = std::time::Instant::now();
+    let (_, mut prior) = client.call(1, "search_start", args.clone()).await;
+    let mut calls = 1;
+    let mut bytes = prior.to_string().len();
+    while prior["done"] == false && calls < 30 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        calls += 1;
+        (_, prior) = client.call(calls, "search_status", json!({"job_id":prior["job_id"]})).await;
+        bytes += prior.to_string().len();
+    }
+    let prior_ms = start.elapsed().as_millis();
+    assert_eq!(prior["done"], true);
+    args["wait_ms"] = json!(2000);
+    let start = std::time::Instant::now();
+    let (failed, final_result) = client.call(100, "search_start", args.clone()).await;
+    assert!(!failed);
+    assert_eq!(final_result["done"], true);
+    assert_eq!(prior["result"], final_result["result"]);
+    println!("start_poll_calls={calls} start_wait_calls=1 start_poll_ms={prior_ms} start_wait_ms={} start_poll_bytes={bytes} start_wait_bytes={}",
+             start.elapsed().as_millis(), final_result.to_string().len());
+    args["wait_ms"] = json!(1);
+    let (_, partial) = client.call(101, "search_start", args).await;
+    assert_eq!(partial["done"], false);
+    assert!(partial["job_id"].is_string());
+    let (_, resumed) = client.call(102, "search_status", json!({"job_id":partial["job_id"],"wait_ms":2000})).await;
+    assert_eq!(resumed["result"], final_result["result"]);
+    client.close().await;
+}
+
+#[tokio::test]
 async fn progressive_search_routes_through_mcp_without_replacing_blocking_search() {
     let mut client = Client::start();
     let (failed, start) = client.call(1, "search_start", json!({"search":{"query":"Shogun","sources":["fixture"]},"analysis":{"target":{"title":"Shogun"}},"max_results":2,"view":"compact"})).await;

@@ -401,7 +401,23 @@ impl Shared {
         }
         if matches!(tool, "search_start" | "search_status" | "search_cancel") {
             let value = match tool {
-                "search_start" => self.searches.start(arguments, self.sources.clone(), &self.shutdown),
+                "search_start" => {
+                    let mut arguments = arguments;
+                    let wait = arguments.as_object_mut().and_then(|fields| fields.remove("wait_ms"));
+                    let wait_ms = match wait {
+                        None => 0,
+                        Some(value) => match value.as_u64() {
+                            Some(ms @ 0..=20_000) => ms,
+                            _ => return tool_error("wait_ms must be 0..20000"),
+                        },
+                    };
+                    let started = self.searches.start(arguments, self.sources.clone(), &self.shutdown);
+                    if wait_ms > 0 && !started["job_id"].is_null() && started["done"] == false {
+                        self.searches.status_wait(json!({"job_id":started["job_id"],"wait_ms":wait_ms}), cancel).await
+                    } else {
+                        started
+                    }
+                },
                 "search_status" => self.searches.status_wait(arguments, cancel).await,
                 _ => self.searches.status(arguments, true),
             };
@@ -451,6 +467,18 @@ impl Shared {
             Some(Value::String(v)) if v == "compact" => View::Compact,
             Some(Value::String(v)) if v == "full" => View::Full,
             Some(_) => return tool_error("view must be \"compact\" or \"full\""),
+        };
+        let episode_filter = if tool == "torrent_files" {
+            match arguments.remove("episode_filter") {
+                Some(_) if view == View::Full => return tool_error("episode_filter requires compact view"),
+                Some(value) => match serde_json::from_value::<EpisodeFileFilter>(value) {
+                    Ok(filter) => Some(filter),
+                    Err(_) => return tool_error("episode_filter expects episode and optional season as 0..65535 integers"),
+                },
+                None => None,
+            }
+        } else {
+            None
         };
         let mut limit = |key: &str, default: usize| match arguments.remove(key) {
             None => Ok(default),
@@ -506,7 +534,12 @@ impl Shared {
         {
             crate::torbox_cache::enrich_search(report, cache, cancel).await;
         }
-        if view == View::Compact {
+        if let Some(filter) = episode_filter
+            && let Some(torrent) = value["result"].get_mut("torrent").filter(|torrent| torrent.is_object())
+        {
+            value["result"]["torrent"] = compact_episode_files(torrent, filter, max_files);
+            tidy(&mut value);
+        } else if view == View::Compact {
             compact_response(tool, &mut value, max_results, max_files);
         }
         let text = serde_json::to_string(&value).unwrap_or_default();
@@ -794,13 +827,14 @@ fn tools() -> Value {
         {
             "name": "torrent_files",
             "title": "List a torrent's files",
-            "description": "Read a torrent's file list from peers (no file data). The compact view lists video and audio files with their ids; pass ids to inspect_torrent.",
+            "description": "Read a torrent's file list from peers (no file data). An optional episode_filter lists matching video and subtitle filenames before the display limit, with counts for uncertain filenames. The default compact view lists video and audio files with their ids; pass ids to inspect_torrent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "reference": reference,
                     "limits": {"type":"object","properties":{"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":15,"description":"Metadata-only deadline; explicitly increase for a slow swarm"}},"additionalProperties":false},
                     "view": view,
+                    "episode_filter":{"type":"object","required":["episode"],"additionalProperties":false,"properties":{"episode":{"type":"integer","minimum":0,"maximum":65535},"season":{"type":"integer","minimum":0,"maximum":65535}}},
                     "max_files": {"type": "integer", "minimum": 1, "description": "Media files listed in the compact view (default 200)."}
                 },
                 "required": ["reference"]
@@ -893,7 +927,7 @@ fn tools() -> Value {
     result.as_array_mut().unwrap().insert(9, json!({"name":"subtitle_extract","description":"Extract ONE explicitly selected embedded ASS/SSA/SubRip track from a Matroska file into a NEW local file. Supply source directly, global stream_index from subtitle_tracks, matching output extension, and optional time/read budgets. Reads all indexed subtitle blocks and reports index coverage separately: complete_track_verified remains false because Cues and packet-count tags cannot prove completeness. Missing/inconsistent indexes or unsupported codecs fail explicitly with no partial output. Preserves ASS styling/text and container timestamps; no full-video scan, OCR, translation, font extraction or synchronization.","inputSchema":crate::media::subtitles::extract_schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true}}));
     result.as_array_mut().unwrap().push(crate::paged_search::schema(analysis.clone()));
     result.as_array_mut().unwrap().extend([
-        json!({"name":"search_start","description":"Start an agent-controlled progressive search. Returns job_id immediately. search_status returns completed-source results. TorBox cache is resolved once at the end; cache.mode only withholds rows until checked. Same strict filters as search. No automatic release choice, inspection or download. At most 4 active jobs; finished jobs expire after 300s.","inputSchema":{"type":"object","properties":{"search":search,"analysis":analysis,"limits":search_limits,"cache":crate::torbox_cache::search_schema(),"max_results":{"type":"integer","minimum":1,"maximum":200,"default":20}},"required":["search","analysis"],"additionalProperties":false}}),
+        json!({"name":"search_start","description":"Start an agent-controlled progressive search. Returns job_id immediately by default. Set wait_ms to receive a final result if ready within 20 seconds, or a snapshot with the job_id. search_status returns completed-source results. TorBox cache is resolved once at the end; cache.mode only withholds rows until checked. Same strict filters as search. No automatic release choice, inspection or download. At most 4 active jobs; finished jobs expire after 300s.","inputSchema":{"type":"object","properties":{"wait_ms":{"type":"integer","minimum":0,"maximum":20000},"search":search,"analysis":analysis,"limits":search_limits,"cache":crate::torbox_cache::search_schema(),"max_results":{"type":"integer","minimum":1,"maximum":200,"default":20}},"required":["search","analysis"],"additionalProperties":false}}),
         json!({"name":"search_status","description":"Read a progressive search snapshot. Set wait_ms up to 20000 to wait for completion or the deadline in one call. pending_sources and partial disclose incomplete coverage. Results/ranks can change as more sources finish. Agent chooses whether to wait or cancel. Unknown/expired IDs never repeat a search.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"},"wait_ms":{"type":"integer","minimum":0,"maximum":20000}},"required":["job_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}),
         json!({"name":"search_cancel","description":"Cancel only this search job, retaining completed-source results. Cancelling is explicit; it does not select a release or cancel any download.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"],"additionalProperties":false}}),
     ]);
@@ -1265,6 +1299,51 @@ fn flatten_measurements(value: &mut Value) {
     if !bases.is_empty() { fields.insert("measurement_basis".into(), Value::Object(bases)); }
 }
 
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EpisodeFileFilter {
+    season: Option<u16>,
+    episode: u16,
+}
+
+fn compact_episode_files(torrent: &Value, filter: EpisodeFileFilter, max_files: usize) -> Value {
+    let files = torrent["files"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut report = compact_torrent(torrent, 0);
+    let mut videos = Vec::new();
+    let mut subtitles = Vec::new();
+    let mut uncertain_videos = 0;
+    for file in files {
+        let video = file["media_kind"] == "video";
+        if !video && file["media_kind"] != "subtitle" {
+            continue;
+        }
+        let Some(path) = file["path"].as_str() else { continue; };
+        let (season, episodes) = crate::torrent::coverage::local_episode_numbers(path);
+        match episodes {
+            Some((start, end)) if (start..=end).contains(&filter.episode) => {
+                if filter.season.is_some() && season.is_none() {
+                    uncertain_videos += usize::from(video);
+                } else if filter.season.is_none() || filter.season == season {
+                    if video {
+                        videos.push(file);
+                    } else {
+                        subtitles.push(file);
+                    }
+                }
+            }
+            None => uncertain_videos += usize::from(video),
+            _ => {}
+        }
+    }
+    report["episode_filter"] = json!({"season":filter.season,"episode":filter.episode,"evidence":"filename",
+        "matching_videos":videos.len(),"matching_subtitles":subtitles.len(),"uncertain_videos":uncertain_videos,
+        "files_omitted":videos.len().saturating_sub(max_files),
+        "subtitles_omitted":subtitles.len().saturating_sub(max_files)});
+    report["files"] = json!(videos.into_iter().take(max_files).collect::<Vec<_>>());
+    report["sidecar_subtitles"] = json!(subtitles.into_iter().take(max_files).collect::<Vec<_>>());
+    report
+}
+
 fn compact_torrent(torrent: &Value, max_files: usize) -> Value {
     let files = torrent["files"].as_array().map_or(&[][..], Vec::as_slice);
     let media: Vec<&Value> = files
@@ -1346,6 +1425,30 @@ mod tests {
         assert_eq!(value["sidecar_subtitles"][0]["size_bytes"], 100);
         assert_eq!(value["subtitle_file_count"], 2);
         assert_eq!(value["subtitles_omitted"], 1);
+    }
+
+    #[test]
+    fn filters_large_pack_before_limit_without_choosing_a_file() {
+        let mut files: Vec<Value> = (1..=200).map(|id| json!({
+            "id":id,"path":format!("Show/Show S02E{id:03}.mkv"),"media_kind":"video","size_bytes":1000
+        })).collect();
+        files.extend([
+            json!({"id":201,"path":"Show/Show S02E195-E196.mkv","media_kind":"video"}),
+            json!({"id":202,"path":"Show/Show S01E195.mkv","media_kind":"video"}),
+            json!({"id":203,"path":"Show/Show - 195.mkv","media_kind":"video"}),
+            json!({"id":204,"path":"Show/Show S02E195.ar.srt","media_kind":"subtitle"}),
+        ]);
+        let catalog = json!({"name":"Show pack","files":files});
+        let full = compact_torrent(&catalog, 250);
+        let filtered = compact_episode_files(&catalog, EpisodeFileFilter { season:Some(2), episode:195 }, 2);
+        assert_eq!(filtered["file_count"], full["file_count"]);
+        assert_eq!(filtered["files"], json!([files[194],files[200]]));
+        assert_eq!(filtered["sidecar_subtitles"][0]["id"], 204);
+        assert_eq!(filtered["episode_filter"]["uncertain_videos"], 1);
+        assert_eq!(filtered["episode_filter"]["evidence"], "filename");
+        assert!(filtered.get("selected_file").is_none());
+        assert!(filtered.to_string().len()*10 < full.to_string().len());
+        println!("pack_compact_bytes={} episode_filtered_bytes={}",full.to_string().len(),filtered.to_string().len());
     }
 
     #[test]

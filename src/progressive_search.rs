@@ -269,7 +269,11 @@ impl Searches {
                 tokio::select! {
                     _ = completed => {},
                     _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {},
-                    _ = cancel.cancelled() => return failure("Status wait cancelled; search keeps running"),
+                    _ = cancel.cancelled() => {
+                        let mut result = failure("Status wait cancelled; search keeps running");
+                        result["job_id"] = json!(input.job_id);
+                        return result;
+                    },
                 }
             }
         }
