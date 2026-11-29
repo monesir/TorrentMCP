@@ -1,13 +1,15 @@
 """Connect a user's TorrentX installation to the shared Mini App."""
 import argparse
 import asyncio
-from contextlib import suppress
+from contextlib import closing, suppress
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
 import ssl
+import time
 from urllib.parse import urlsplit
 import webbrowser
 
@@ -17,10 +19,40 @@ from telegram_mini_app import Choices, JOB_ID, MiniApp, ToolError, TorrentX
 
 # Each worker's private database belongs to a single linked device.
 LOCAL_OWNER = 1
+# The gateway retains a job for an hour. Late results can be discarded locally.
+RESULT_TTL = 3600
 
 
 class GatewayError(RuntimeError):
     pass
+
+
+class ResultOutbox:
+    def __init__(self, choices, token):
+        self.choices = choices
+        self.device = hashlib.sha256(token.encode("ascii")).hexdigest()
+        with closing(choices.open()) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS result_outbox (
+                device TEXT NOT NULL, job TEXT NOT NULL, receipt TEXT NOT NULL, created INTEGER NOT NULL,
+                PRIMARY KEY (device, job)
+            )""")
+
+    def save(self, job, result):
+        with closing(self.choices.open()) as db, db:
+            now = int(time.time())
+            db.execute("DELETE FROM result_outbox WHERE created<=?", (now - RESULT_TTL,))
+            db.execute("INSERT OR IGNORE INTO result_outbox VALUES (?,?,?,?)",
+                       (self.device, job, json.dumps(result), now))
+
+    def next(self):
+        with closing(self.choices.open()) as db:
+            row = db.execute("SELECT job,receipt FROM result_outbox WHERE device=? AND created>? "
+                             "ORDER BY rowid LIMIT 1", (self.device, int(time.time()) - RESULT_TTL)).fetchone()
+        return (row[0], json.loads(row[1])) if row is not None else None
+
+    def remove(self, job):
+        with closing(self.choices.open()) as db, db:
+            db.execute("DELETE FROM result_outbox WHERE device=? AND job=?", (self.device, job))
 
 
 class Worker:
@@ -29,13 +61,16 @@ class Worker:
         self.origin = origin.rstrip("/")
         self.header = {"Authorization":f"Bearer {token}"}
         self.mini = mini
+        self.outbox = ResultOutbox(mini.choices, token)
 
-    async def post(self, path, data=None):
+    async def post(self, path, data=None, *, terminal=()):
         try:
             async with self.http.post(self.origin + path, headers=self.header, json=data,
                                       allow_redirects=False) as response:
                 if response.status in (401, 403):
                     raise GatewayError("Device authorization failed. Pair the device again.")
+                if response.status in terminal:
+                    return {"retired":True}
                 if response.status != 200:
                     return None
                 result = await response.json()
@@ -72,7 +107,19 @@ class Worker:
             return {"error":"torrentx_unavailable"}
         return {"error":"unsupported_operation"}
 
+    async def deliver_result(self):
+        next_result = self.outbox.next()
+        if next_result is None:
+            return
+        identifier, receipt = next_result
+        answer = await self.post(f"/device/result/{identifier}", {"value":receipt},
+                                 terminal=(400, 404, 409, 413))
+        if answer and (answer.get("ok") is True or answer.get("retired") is True):
+            self.outbox.remove(identifier)
+
     async def once(self):
+        # Replay results first. Taking a fresh job can never replay an acknowledged operation.
+        await self.deliver_result()
         response = await self.post("/device/take")
         job = response.get("job") if response else None
         if not isinstance(job, dict):
@@ -81,12 +128,8 @@ class Worker:
         if not isinstance(identifier, str) or not JOB_ID.fullmatch(identifier):
             raise GatewayError("Gateway returned an invalid job")
         result = await self.dispatch(job)
-        # Only delivery of the same receipt is retried, never the operation.
-        for delay in (0, 1, 3):
-            if delay:
-                await asyncio.sleep(delay)
-            if await self.post(f"/device/result/{identifier}", {"value":result}):
-                break
+        self.outbox.save(identifier, result)
+        await self.deliver_result()
         return True
 
     async def run(self):
@@ -172,9 +215,10 @@ async def start(args, origin):
         mini = MiniApp("", LOCAL_OWNER, choices, TorrentX(args.trx), args.output_dir,
                        download_client=args.download_client)
         worker = Worker(http, origin, config["device_token"], mini)
-        if not await worker.post("/device/heartbeat"):
-            raise GatewayError("Could not connect to the HTTPS gateway")
-        print("TorrentX device connected", flush=True)
+        if await worker.post("/device/heartbeat"):
+            print("TorrentX device connected", flush=True)
+        else:
+            print("Gateway unreachable. Waiting to reconnect.", flush=True)
         await worker.run()
 
 

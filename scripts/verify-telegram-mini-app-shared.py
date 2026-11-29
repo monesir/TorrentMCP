@@ -167,7 +167,9 @@ async def verify(args, folder):
             assert error == {"error":"torrentx_unavailable"}
             assert await second_worker.post("/device/heartbeat")
             second_trx.calls.clear()
-            queued = await request("POST","/api/search",auth(18),{"device":pc,"query":"Sintel"}, expected=202)
+            search_payload = {"device":pc,"query":"Sintel"}
+            queued = await request("POST","/api/search",auth(18),search_payload, expected=202)
+            assert queued == await request("POST","/api/search",auth(18),search_payload, expected=202)
             job_url = "/api/jobs/" + queued["pending"]
             await request("GET",job_url,auth(29),expected=404)
             await request("POST","/device/result/"+queued["pending"],second_worker.header,{"value":{}},expected=404)
@@ -186,16 +188,50 @@ async def verify(args, folder):
             download = await request("POST","/api/download",auth(18),command,expected=202)
             assert download == await request("POST","/api/download",auth(18),command,expected=202)
             assert not await second_worker.once()
+            result_url = "/device/result/" + download["pending"]
+            normal_post = first_worker.post
+
+            async def drop_upload(path, data=None, **options):
+                if path == result_url:
+                    return None
+                return await normal_post(path, data, **options)
+
+            first_worker.post = drop_upload
             assert await first_worker.once()
+            assert first_worker.outbox.next()[0] == download["pending"]
+            await request("GET","/api/jobs/"+download["pending"],auth(18),expected=202)
+
+            def restart_worker():
+                reopened = mini.MiniApp("", 1, mini.Choices(folder/"pc-one.sqlite"), first_trx)
+                return device_module.Worker(http, origin, first["device_token"], reopened)
+
+            first_worker = restart_worker()
+            normal_post = first_worker.post
+
+            async def lose_confirmation(path, data=None, **options):
+                reply = await normal_post(path, data, **options)
+                return None if path == result_url else reply
+
+            first_worker.post = lose_confirmation
             assert not await first_worker.once()
+            assert first_worker.outbox.next()[0] == download["pending"]
             receipt = await request("GET","/api/jobs/"+download["pending"],auth(18))
             assert receipt["state"] == "submitted"
+            first_worker = restart_worker()
+            assert not await first_worker.once()
+            assert first_worker.outbox.next() is None
+            first_worker.outbox.save("f"*32, {"state":"submitted"})
+            assert not await first_worker.once()
+            assert first_worker.outbox.next() is None
             assert sum(name == "download" for name, _ in first_trx.calls) == 1 and not second_trx.calls
             if args.download_fixture:
                 print(json.dumps({"https":True,"accounts_isolated":True,"download_submissions":1,
+                                  "receipts_recovered_after_restart":True,
                                   "native_download_bytes":await first_trx.check_bytes()}))
                 return
-            pending = await request("GET",f"/api/download/{choice}?device={pc}",auth(18),expected=202)
+            status_url = f"/api/download/{choice}?device={pc}"
+            pending = await request("GET",status_url,auth(18),expected=202)
+            assert pending == await request("GET",status_url,auth(18),expected=202)
             assert await first_worker.once()
             receipt = await request("GET","/api/jobs/"+pending["pending"],auth(18))
             assert receipt["state"] == "completed"
@@ -203,6 +239,7 @@ async def verify(args, folder):
             await request("DELETE",f"/api/devices/{pc}",auth(18))
             await request("POST","/device/heartbeat",first_worker.header,expected=401)
             print(json.dumps({"https":True,"bot_approval_link":True,"legacy_pairing":True,"accounts_isolated":True,
+                              "receipts_recovered_after_restart":True,"identical_pending_requests_coalesced":True,
                               "download_submissions":1,"download_status":receipt["state"],"revoked":True}))
     finally:
         await server.close()

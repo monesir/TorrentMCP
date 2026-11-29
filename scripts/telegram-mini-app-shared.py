@@ -24,6 +24,7 @@ LINK_TTL = 20 * 60
 LINK_ID = re.compile(r"[a-zA-Z0-9_-]{32}")
 BOT_USERNAME = re.compile(r"[A-Za-z0-9_]{5,32}")
 JOB_DEADLINE = 320
+JOB_RETENTION = 3600
 
 
 def digest(text):
@@ -251,6 +252,7 @@ class Gateway:
         if not isinstance(device, str) or not JOB_ID.fullmatch(device):
             raise web.HTTPBadRequest()
         now = int(time.time())
+        encoded = json.dumps(payload)
         with closing(self.open()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             device_row = db.execute("SELECT seen FROM devices WHERE id=? AND owner=?", (device, owner)).fetchone()
@@ -258,19 +260,25 @@ class Gateway:
                 raise web.HTTPNotFound()
             if dedup:
                 existing = db.execute("SELECT id FROM jobs WHERE device=? AND dedup=? AND created>?",
-                                      (device, dedup, now - 3600)).fetchone()
+                                      (device, dedup, now - JOB_RETENTION)).fetchone()
+                if existing:
+                    return web.json_response({"pending":existing["id"]},status=202)
+            if action in ("search", "status"):
+                existing = db.execute("SELECT id FROM jobs WHERE device=? AND action=? AND payload=? "
+                                      "AND result IS NULL AND created>? ORDER BY rowid LIMIT 1",
+                                      (device, action, encoded, now - JOB_DEADLINE)).fetchone()
                 if existing:
                     return web.json_response({"pending":existing["id"]},status=202)
             if now - device_row["seen"] > 20:
                 raise web.HTTPServiceUnavailable(text="device_offline")
-            db.execute("DELETE FROM jobs WHERE created<=?", (now - 3600,))
+            db.execute("DELETE FROM jobs WHERE created<=?", (now - JOB_RETENTION,))
             busy = db.execute("SELECT count(*) FROM jobs WHERE device=? AND result IS NULL AND created>?",
                               (device, now - JOB_DEADLINE)).fetchone()[0]
             if busy >= 4:
                 raise web.HTTPTooManyRequests()
             identifier = secrets.token_hex(16)
             db.execute("INSERT INTO jobs (id,device,action,payload,created,dedup) VALUES (?,?,?,?,?,?)",
-                       (identifier, device, action, json.dumps(payload), now, dedup))
+                       (identifier, device, action, encoded, now, dedup))
         return web.json_response({"pending":identifier},status=202)
 
     async def job(self, request):
@@ -278,7 +286,7 @@ class Gateway:
         with closing(self.open()) as db:
             row = db.execute("SELECT jobs.* FROM jobs JOIN devices ON devices.id=jobs.device "
                              "WHERE jobs.id=? AND devices.owner=? AND jobs.created>?",
-                             (request.match_info["id"], owner, int(time.time()) - 3600)).fetchone()
+                             (request.match_info["id"], owner, int(time.time()) - JOB_RETENTION)).fetchone()
         if row is None:
             raise web.HTTPNotFound()
         if row["result"] is not None:
@@ -315,11 +323,13 @@ class Gateway:
             raise web.HTTPBadRequest()
         with closing(self.open()) as db, db:
             device = self.device(db, request)
-            changed = db.execute("UPDATE jobs SET result=? WHERE device=? AND id=? AND claimed IS NOT NULL AND result IS NULL",
-                                 (json.dumps(result), device, request.match_info["id"])).rowcount
+            cutoff = int(time.time()) - JOB_RETENTION
+            changed = db.execute("UPDATE jobs SET result=? WHERE device=? AND id=? AND created>? "
+                                 "AND claimed IS NOT NULL AND result IS NULL",
+                                 (json.dumps(result), device, request.match_info["id"], cutoff)).rowcount
             if not changed:
-                saved = db.execute("SELECT result FROM jobs WHERE id=? AND device=?",
-                                   (request.match_info["id"], device)).fetchone()
+                saved = db.execute("SELECT result FROM jobs WHERE id=? AND device=? AND created>?",
+                                   (request.match_info["id"], device, cutoff)).fetchone()
                 if not saved:
                     raise web.HTTPNotFound()
                 if saved["result"] is None or json.loads(saved["result"]) != result:
