@@ -387,7 +387,8 @@ mod tests {
         Arc::new(Source {descriptor:serde_json::from_value(json!({"id":id,"name":id,"site_url":"https://example.org","categories":["all"],"resolves_http":false})).unwrap(),gate})
     }
     fn args() -> Value {
-        json!({"search":{"query":"Work","sources":["fast","slow"]},"analysis":{"target":{"title":"Work"},"filters":{"resolutions":[2160],"formats":["remux"]}},"max_results":1})
+        // This fixture exercises source scheduling and ranking without reading a real TorBox profile.
+        json!({"search":{"query":"Work","sources":["fast","slow"]},"analysis":{"target":{"title":"Work"},"filters":{"resolutions":[2160],"formats":["remux"]}},"cache":{"service":"torbox","mode":"off"},"max_results":1})
     }
     async fn wait(searches: &Searches, id: &Value, complete: bool) -> Value {
         for _ in 0..200 {
