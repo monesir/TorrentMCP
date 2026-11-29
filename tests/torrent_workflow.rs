@@ -571,6 +571,13 @@ fn sampling_picks_a_typical_video_or_spreads_over_episodes_skipping_extras() {
     );
     c.files = vec![file(0, "readme.txt", 10)];
     assert!(sample_files(&c, 3).is_empty());
+    c.files = vec![
+        file(0, "Show/S01E01.mkv", 900),
+        file(1, "Show/Extras/Interview.mkv", 25_000),
+        file(2, "Show/[Group] NCOP01.mkv", 8_000),
+    ];
+    assert_eq!(sample_files(&c, 2), [0]);
+    assert!(sample_files(&c, 0).is_empty());
 }
 
 #[tokio::test]
