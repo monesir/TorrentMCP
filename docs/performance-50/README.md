@@ -81,3 +81,12 @@ tiktoken 0.12.0 on `ssh pc`. Counts cover the existing initialization
 instruction text once and exclude tool schemas, results, and client overhead.
 The edit changes instructions only, preserving tool definitions and data
 contracts. These are reference tokenizers. See `mcp-instructions-tokens.json`.
+
+
+A compact search response with 125 fixed releases fell from 21,702 to 18,039
+tokens (16.88%, `o200k_base`) by omitting a copy of the exact lowercase v1 hash
+already present in the magnet. Reconstructing that field from the preserved
+`xt` made both parsed reports identical. The measured case retained all rows,
+trackers, cache states, preferences and constraints. Separately verified that
+mixed, conflicting and unmatched identities retain the supplied field. The
+full view is unchanged. See `search-reference-tokens.json`.

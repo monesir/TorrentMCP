@@ -69,13 +69,37 @@ fn search_compaction_preserves_magnet_resolution_cache_and_conflicts() {
         .filter(|(key, _)| key != "dn")
         .collect();
     assert_eq!(short.query_pairs().collect::<Vec<_>>(), expected);
-    let _: crate::TorrentReference = serde_json::from_value(row["reference"].clone()).unwrap();
+    assert!(row["reference"].get("info_hash_v1").is_none());
+    let mut reference: crate::TorrentReference =
+        serde_json::from_value(row["reference"].clone()).unwrap();
+    crate::torrent::complete_reference(&mut reference);
+    crate::torrent::validate_reference(&reference).unwrap();
+    assert_eq!(
+        serde_json::to_value(reference).unwrap()["info_hash_v1"],
+        "0123456789012345678901234567890123456789"
+    );
     assert_eq!(row["cache"], json!({"state":"unknown","cached":false}));
     assert_eq!(row["claimed"]["resolution"], json!([720, 1080]));
     assert_eq!(value["next_cursor"], "a:2");
     let once = value.clone();
     compact_native("search_page", &mut value);
     assert_eq!(value, once);
+}
+
+#[test]
+fn search_compaction_keeps_separate_identity_when_it_is_not_an_exact_duplicate() {
+    let hash = "0123456789012345678901234567890123456789";
+    let wrong = "f".repeat(40);
+    for uri in [
+        format!("magnet:?xt=urn:btih:{wrong}"),
+        format!("magnet:?xt=urn:btih:{hash}&xt=urn:btih:{wrong}"),
+        format!("magnet:?xt=urn:btmh:1220{}", "a".repeat(64)),
+    ] {
+        let reference = json!({"kind":"magnet","uri":uri,"info_hash_v1":hash});
+        let mut response = json!({"result":{"results":[{"title":"Film","reference":reference}]}});
+        compact_native("search_page", &mut response);
+        assert_eq!(response["result"]["results"][0]["reference"], reference);
+    }
 }
 
 #[test]

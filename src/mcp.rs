@@ -970,8 +970,8 @@ pub(crate) fn compact_search(report: &Value, max_results: usize) -> Value {
     compact
 }
 
-/// Magnet display names duplicate the title and are not needed for resolution.
-/// Keep every tracker and every non-display parameter; never shorten HTTP URLs.
+/// Trim a duplicate display name and an identity already carried by a single
+/// canonical BTIH. Keep every tracker, web seed and identity parameter.
 fn compact_search_references(report: &mut Value) {
     if let Some(rows) = report["results"].as_array_mut() {
         for row in rows {
@@ -981,17 +981,32 @@ fn compact_search_references(report: &mut Value) {
             let Some(uri) = reference["uri"].as_str() else { continue; };
             let Ok(mut parsed) = url::Url::parse(uri) else { continue; };
             if parsed.scheme() != "magnet" { continue; }
+            let duplicate_hash = reference["info_hash_v1"].as_str().is_some_and(|hash| {
+                if hash.len() != 40
+                    || !hash.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                {
+                    return false;
+                }
+                let mut identities = parsed.query_pairs().filter(|(key, _)| key == "xt");
+                identities.next().is_some_and(|(_, identity)| {
+                    identity.strip_prefix("urn:btih:") == Some(hash)
+                }) && identities.next().is_none()
+            });
             let query = parsed.query().unwrap_or("");
             let pairs: Vec<&str> = query.split('&').filter(|pair| {
                 !url::form_urlencoded::parse(pair.as_bytes()).next()
                     .is_some_and(|(key, value)| key == "dn" && value == title.as_str())
             }).collect();
             let shortened = pairs.join("&");
-            if shortened == query { continue; }
-            // Preserve raw encoding of all remaining parameters, including
-            // opaque web-seed URLs, rather than decoding/re-encoding them.
-            parsed.set_query(Some(&shortened));
-            reference["uri"] = json!(parsed.as_str());
+            if shortened != query {
+                // Preserve raw encoding of all remaining parameters, including
+                // opaque web-seed URLs, rather than decoding/re-encoding them.
+                parsed.set_query(Some(&shortened));
+                reference["uri"] = json!(parsed.as_str());
+            }
+            if duplicate_hash && let Some(fields) = reference.as_object_mut() {
+                fields.remove("info_hash_v1");
+            }
         }
     }
 }
