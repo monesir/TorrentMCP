@@ -63,3 +63,31 @@ These measurements count sequential exchanges with MCP. Antigravity CLI on
 this SSH session requested Google authentication before it ran a prompt,
 so model turns, cache with a live TorBox account, and download/subtitle
 completion are outside this measurement.
+
+## Independent reads, known episodes, and execution receipts
+
+| Scenario | Tool calls before → after | Time before → after | Result JSON bytes before → after |
+| --- | ---: | ---: | ---: |
+| Ten independent strict search reads | 10 → 1 | 1,002 → 322 ms | Unmeasured |
+| Pack listing and verified episode inspection, cold caches | 2 → 1 | 956 → 635 ms | Unmeasured |
+| Wait for a locally monitored execution record | 14 → 1 | 856 → 912 ms | Unmeasured |
+| Subtitle search with 24 candidate records | 1 → 1 | Unmeasured | 16,628 → 5,676 |
+| Unchanged partial-search snapshot | 1 → 1 | Unmeasured | 1,159 → 273 |
+
+The first two rows ran on `ssh pc`. Ten reads use an 80 ms fixture and compare
+all ten full result values after excluding timings. The cold P2P run used
+bundled rqbit and ffprobe, a real controlled seeder, separate inspection caches
+and a generated five-track Matroska file. Both paths verified the exact same
+file and streams. This is one portable CLI timing sample, including process
+startup. The local workflow test also confirms ambiguous ranges return choices
+and open no file. The portable run verified the selected Arabic sidecar's bytes
+and stopped its seeder. Its logs are under `exact-episode-portable-cold-2` in
+the isolated test directory on `ssh pc`.
+
+The receipt test uses an 800 ms controlled completion and confirms the same
+receipt, identity and bytes. Internal polling trades bounded notification lag
+for fewer agent calls. Existing pending provider/remote refresh behavior stays
+one check per call. The subtitle fixture keeps every selectable requested-
+language record with its match evidence and provider failures. Revision-aware
+progress returns pending source status with unchanged=true when a caller
+already has the current partial results; it still returns full final evidence.
