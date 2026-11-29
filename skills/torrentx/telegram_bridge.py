@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
+from threading import Event, Thread, local
 import time
 from urllib.parse import urlsplit
 from urllib.error import HTTPError, URLError
@@ -18,6 +19,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from telegram_agent import AgentError, Antigravity, TOKEN_ENV
+from telegram_inbox import Inbox, InboxInUse
 
 
 class TelegramError(RuntimeError):
@@ -37,13 +39,15 @@ class Telegram:
         if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
             raise ValueError("Invalid Telegram Bot API token")
         self.url = f"https://api.telegram.org/bot{token}"
-        self.opener = build_opener(NoRedirect())
+        self.openers = local()
 
     def call(self, method, payload, timeout=15):
         request = Request(f"{self.url}/{method}", data=json.dumps(payload).encode("utf-8"),
                           headers={"Content-Type": "application/json"})
+        if not hasattr(self.openers, "opener"):
+            self.openers.opener = build_opener(NoRedirect())
         try:
-            with self.opener.open(request, timeout=timeout) as reply:
+            with self.openers.opener.open(request, timeout=timeout) as reply:
                 result = json.loads(reply.read(2 * 1024 * 1024 + 1))
         except HTTPError as error:
             with error:
@@ -112,6 +116,7 @@ class Cursor:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self.open()) as db, db:
+            db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE IF NOT EXISTS cursor (id INTEGER PRIMARY KEY CHECK(id = 1), "
                        "next_offset INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
             db.execute("INSERT OR IGNORE INTO cursor VALUES (1, 0, 0)")
@@ -122,20 +127,21 @@ class Cursor:
         return sqlite3.connect(self.path)
 
     def offset(self):
-        with closing(self.open()) as db, db:
+        with closing(self.open()) as db:
             # Telegram can choose a new update ID after an idle week. The API
             # retains updates for at most 24 hours.
-            db.execute("UPDATE cursor SET next_offset = 0 WHERE updated_at < ?", (int(time.time()) - 6 * 86400,))
-            return db.execute("SELECT next_offset FROM cursor WHERE id = 1").fetchone()[0]
+            return db.execute("SELECT CASE WHEN updated_at<? THEN 0 ELSE next_offset END FROM cursor WHERE id=1",
+                              (int(time.time()) - 6 * 86400,)).fetchone()[0]
+
+    def claim_in(self, db, update_id, now):
+        return db.execute(
+            "UPDATE cursor SET next_offset=?, updated_at=? WHERE id=1 AND (next_offset<=? OR updated_at<?)",
+            (update_id + 1, now, update_id, now - 6 * 86400),
+        ).rowcount == 1
 
     def claim(self, update_id, *, reset_user=None):
-        # Persist before dispatch. An interrupted download must not be
-        # repeated because Telegram re-delivered an unacknowledged update.
         with closing(self.open()) as db, db:
-            claimed = db.execute(
-                "UPDATE cursor SET next_offset = ?, updated_at = ? WHERE id = 1 AND next_offset <= ?",
-                (update_id + 1, int(time.time()), update_id),
-            ).rowcount == 1
+            claimed = self.claim_in(db, update_id, int(time.time()))
             if claimed and reset_user is not None:
                 db.execute("DELETE FROM sessions WHERE user_id = ?", (reset_user,))
             return claimed
@@ -188,14 +194,22 @@ def pairing_callback(update):
     return identifier, match[1], user
 
 
-def handle(update, allowed, cursor, agent, telegram, pairing=None):
+def handle(update, allowed, cursor, agent, telegram, pairing=None, work=None):
     request = private_request(update)
     match = re.fullmatch(r"/start link_([a-zA-Z0-9_-]{32})", request[2]) if request else None
     callback = pairing_callback(update)
     downloads = pairing is not None and request is not None and request[2].strip() == "/downloads"
     if request is not None and request[0] not in allowed and match is None and not downloads:
         request = None
-    reset = request is not None and request[2].strip() == "/new"
+    command = request[2].strip() if request else ""
+    reset = command == "/new"
+    control = work is not None and command in ("/status", "/cancel", "/help")
+    if work is not None and request is not None and match is None and not downloads and not control:
+        chat, message_id, text = request
+        accepted = work.submit(update["update_id"], chat, message_id, text)
+        if accepted == "full":
+            telegram.send(chat, message_id, "طابورك ممتلئ. استخدم /status، أو /cancel لإلغاء آخر طلب منتظر.")
+        return accepted != "duplicate"
     if not cursor.claim(update["update_id"], reset_user=request[0] if reset else None):
         return False
     if pairing is not None and callback is not None:
@@ -230,37 +244,139 @@ def handle(update, allowed, cursor, agent, telegram, pairing=None):
         telegram.send(chat, message_id, "افتح سجل التنزيلات واختر الجهاز اللي تبي تتابع عليه.",
                       downloads_url=pairing.origin + "/?view=downloads")
         return True
-    if reset:
-        telegram.send(chat, message_id, "تم. رسالتك الجاية بتبدأ محادثة جديدة مع Antigravity.")
+    if control:
+        reply = control_reply(work.inbox, chat, command)
+        telegram.send(chat, message_id, reply)
         return True
+    reply_to_request(agent, cursor, telegram, chat, message_id, text)
+    return True
+
+
+def control_reply(inbox, chat, command):
+    if command == "/help":
+        return ("أرسل طلبك في الخاص للإيجنت. /status يعرض الطابور، و/cancel يلغي آخر طلب منتظر، "
+                "و/new يبدأ محادثة جديدة بعد الطلبات السابقة. افتح الميني آب من قائمة البوت.")
+    if command == "/cancel":
+        return ("ألغيت آخر طلب منتظر." if inbox.cancel_latest(chat)
+                else "ما فيه طلب منتظر. الطلب الجاري يستمر.")
+    queued, running, last = inbox.status(chat)
+    states = {"done":"انتهى ووصل الرد إلى تيليجرام", "cancelled":"أُلغي قبل التنفيذ",
+              "expired":"انتهت مهلته قبل التنفيذ", "uncertain":"النتيجة غير مؤكدة",
+              "reply_unconfirmed":"تعذّر تأكيد وصول الرد"}
+    text = f"قيد التنفيذ: {running} · في الانتظار: {queued}"
+    if last in states:
+        text += f"\nآخر نتيجة: {states[last]}."
+    return text
+
+
+def reply_to_request(agent, cursor, telegram, chat, message_id, text):
+    if text.strip() == "/new":
+        telegram.send(chat, message_id, "تم. رسالتك الجاية بتبدأ محادثة جديدة مع Antigravity.")
+        return "done"
+    state = "done"
     try:
         answer = agent.ask(chat, text, cursor)
     except AgentError as error:
         print(f"Antigravity: {error}", file=sys.stderr)
         answer = ("ما قدرت أتحقق من نتيجة الطلب. إذا كان تنزيلًا، تحقّق من حالته "
                   "قبل إعادة الطلب.")
+        state = "uncertain"
     answer = re.sub(r"(?i)(?:https?://|magnet:\?)\S+", "[رابط محجوب]", answer)
     answer = re.sub(r"\b[0-9a-fA-F]{40,64}\b", "[بصمة محجوبة]", answer)
-    telegram.send(chat, message_id, answer[:1800])
-    return True
+    for part in reply_parts(answer):
+        telegram.send(chat, message_id, part)
+    return state
+
+
+def reply_parts(text):
+    limit = 1800  # At most 3600 UTF-16 units, including non-BMP characters.
+    suffix = "\n\nالرد أطول من حد العرض. اطلب من الإيجنت متابعة الرد إذا احتجت."
+    for _ in range(3):
+        if len(text) <= limit:
+            yield text
+            return
+        split = max(text.rfind("\n", 0, limit + 1), text.rfind(" ", 0, limit + 1))
+        if split < limit // 2:
+            split = limit
+        yield text[:split]
+        text = text[split:].lstrip()
+    yield text if len(text) <= limit else text[:limit - len(suffix)].rstrip() + suffix
+
+
+class AgentWorker:
+    def __init__(self, inbox, allowed, cursor, agent, telegram):
+        self.inbox = inbox
+        self.allowed = allowed
+        self.cursor = cursor
+        self.agent = agent
+        self.telegram = telegram
+        self.wake = Event()
+        self.stop = Event()
+        self.thread = Thread(target=self.run, name="torrentx-telegram-agent")
+
+    def submit(self, update, user, message, text):
+        accepted = self.inbox.enqueue(update, user, message, text)
+        if accepted == "queued":
+            self.wake.set()
+        return accepted
+
+    def run(self):
+        while True:
+            self.wake.clear()
+            if self.stop.is_set():
+                return
+            request = self.inbox.take(self.allowed)
+            if request is None:
+                self.wake.wait()
+                continue
+            if not request:
+                continue
+            identifier, chat, message_id, text = request
+            state = "uncertain"
+            try:
+                state = reply_to_request(self.agent, self.cursor, self.telegram, chat, message_id, text)
+            except TelegramError:
+                state = "reply_unconfirmed"
+                print("تعذّر تأكيد إرسال الرد. طلب الإيجنت لن يتكرر.", file=sys.stderr)
+            except Exception as error:
+                print(f"Agent request outcome unknown ({type(error).__name__})", file=sys.stderr)
+                try:
+                    self.telegram.send(chat, message_id, "تعذّر تأكيد نتيجة الطلب. تحقّق من /status قبل إعادة إرساله.")
+                except TelegramError:
+                    state = "reply_unconfirmed"
+            finally:
+                self.inbox.finish(identifier, state)
+
+    def close(self):
+        self.stop.set()
+        self.wake.set()
+        self.thread.join()
 
 
 def listen(telegram, allowed, cursor, agent, pairing=None):
-    while True:
+    inbox = Inbox(cursor)
+    with inbox.listen_lock():
+        inbox.recover()
+        work = AgentWorker(inbox, allowed, cursor, agent, telegram)
+        work.thread.start()
         try:
-            updates = telegram.updates(cursor.offset())
-        except TelegramError as error:
-            if error.code in (401, 403, 404, 409):
-                raise
-            print("تعذر استقبال رسائل تيليجرام. ستُعاد المحاولة.", file=sys.stderr)
-            time.sleep(min(60, max(3, error.retry_after or 3)))
-            continue
-        for update in updates:
-            try:
-                handle(update, allowed, cursor, agent, telegram, pairing)
-            except TelegramError:
-                # The reply could already have reached Telegram.
-                print("تعذر تأكيد إرسال الرد. طلب الإيجنت لن يتكرر.", file=sys.stderr)
+            while work.thread.is_alive():
+                try:
+                    updates = telegram.updates(cursor.offset())
+                except TelegramError as error:
+                    if error.code in (401, 403, 404, 409):
+                        raise
+                    print("تعذر استقبال رسائل تيليجرام. ستُعاد المحاولة.", file=sys.stderr)
+                    time.sleep(min(60, max(3, error.retry_after or 3)))
+                    continue
+                for update in updates:
+                    try:
+                        handle(update, allowed, cursor, agent, telegram, pairing, work)
+                    except TelegramError:
+                        print("تعذر تأكيد إرسال الرد. طلب الإيجنت لن يتكرر.", file=sys.stderr)
+            raise RuntimeError("Telegram agent worker stopped unexpectedly")
+        finally:
+            work.close()
 
 
 def main(argv=None):
@@ -288,6 +404,9 @@ def main(argv=None):
         return 0
     except TelegramError as error:
         print(f"Telegram rejected the polling connection (HTTP {error.code}).", file=sys.stderr)
+        return 1
+    except InboxInUse as error:
+        print(error, file=sys.stderr)
         return 1
     except ValueError:
         print("Invalid bridge configuration.", file=sys.stderr)
