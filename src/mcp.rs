@@ -13,6 +13,7 @@ use crate::{
     agent::{AgentRequest, AgentResponse, AgentStatus, execute_with_pool},
     torrent::{TorrentPool, TorrentRuntime},
 };
+use futures_util::{StreamExt, stream};
 use serde_json::{Map, Value, json};
 use std::{
     collections::HashMap,
@@ -32,6 +33,8 @@ const REAP_INTERVAL: Duration = Duration::from_secs(30);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_MAX_RESULTS: usize = 20;
 const DEFAULT_MAX_FILES: usize = 200;
+const MAX_BATCH_CALLS: usize = 12;
+const MAX_BATCH_PARALLEL: usize = 4;
 /// A line longer than this is answered with a parse error and skipped.
 const MAX_LINE_BYTES: usize = crate::agent::MAX_REQUEST_BYTES as usize;
 
@@ -342,17 +345,19 @@ impl Shared {
                 Ok(calls) => calls,
                 Err(error) => return tool_error(error),
             };
-            let results = futures_util::future::join_all(calls.iter().map(|call| {
+            let mut indexed_results = stream::iter(calls.into_iter().enumerate()).map(|(index, call)| {
                 let cancel = cancel.child_token();
                 async move {
-                    let reply = Box::pin(self.call(&call.tool, call.arguments.clone(), cancel)).await;
+                    let reply = Box::pin(self.call(&call.tool, call.arguments, cancel)).await;
                     let result = reply.get("structuredContent").cloned().unwrap_or_else(|| {
                         let text = reply["content"][0]["text"].as_str().unwrap_or_default();
                         serde_json::from_str(text).unwrap_or_else(|_| json!(text))
                     });
-                    json!({"id":call.id,"tool":call.tool,"is_error":reply["isError"] == true,"result":result})
+                    (index, json!({"id":call.id,"tool":call.tool,"is_error":reply["isError"] == true,"result":result}))
                 }
-            })).await;
+            }).buffer_unordered(MAX_BATCH_PARALLEL).collect::<Vec<_>>().await;
+            indexed_results.sort_unstable_by_key(|(index, _)| *index);
+            let results: Vec<_> = indexed_results.into_iter().map(|(_, result)| result).collect();
             let errors = results.iter().filter(|result| result["is_error"] == true).count();
             let failed = errors == results.len();
             let report = json!({"state":if failed {"failed"}
@@ -639,9 +644,11 @@ fn native_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
 }
 
-const BATCH_READ_TOOLS: [&str; 8] = [
+const BATCH_READ_TOOLS: [&str; 14] = [
     "search", "torrent_files", "inspect_torrent", "inspect_stream", "provider_files",
     "subtitle_search", "subtitle_tracks", "execution_status",
+    "inspect_media", "torbox_cache", "subtitle_validate", "compare_subtitles",
+    "compare_subtitle_text", "media_identity",
 ];
 
 #[derive(serde::Deserialize)]
@@ -661,8 +668,8 @@ struct ReadCall {
 fn read_batch_input(arguments: Value) -> Result<Vec<ReadCall>, &'static str> {
     let input: ReadBatchInput = serde_json::from_value(arguments)
         .map_err(|_| "read_batch expects calls with id, tool and arguments")?;
-    if !(1..=4).contains(&input.calls.len()) {
-        return Err("read_batch accepts 1 to 4 independent calls");
+    if !(1..=MAX_BATCH_CALLS).contains(&input.calls.len()) {
+        return Err("read_batch accepts 1 to 12 independent calls");
     }
     let mut ids = std::collections::HashSet::new();
     for call in &input.calls {
@@ -950,9 +957,9 @@ fn tools() -> Value {
         .push(json!({"name":"subtitle_tracks","description":"List embedded subtitle tracks of ONE selected Matroska video using bounded container headers, without FFprobe/video/audio packet probing. Gives global index, codec, language/title tags and dispositions so YOU choose a full-dialogue timing reference. Does not choose a track or verify language/synchronization/quality. Unsupported containers remain explicit; no automatic full inspection. Supply source directly, not a boolean comparison flag.","inputSchema":crate::media::subtitles::tracks_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}}));
     result.as_array_mut().unwrap().insert(1, json!({
         "name":"read_batch",
-        "description":"Run 1–4 independent reads concurrently in one tool call. Use when checking multiple chosen candidates, or when subtitle and file lookups already have independent inputs. Results retain input order and each call's evidence or error. Arguments match the named tool. No dependent steps, file writes, release selection or download.",
+        "description":"Group up to 12 independent reads in one tool call with bounded concurrency. Use when checking chosen candidates or when subtitle and file lookups have independent inputs. Results retain input order and each call's evidence or error. Arguments match the named tool. No dependent steps, file writes, release selection or download.",
         "inputSchema":{"type":"object","additionalProperties":false,"required":["calls"],"properties":{
-            "calls":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object",
+            "calls":{"type":"array","minItems":1,"maxItems":MAX_BATCH_CALLS,"items":{"type":"object",
                 "additionalProperties":false,"required":["id","tool","arguments"],"properties":{
                     "id":{"type":"string","minLength":1,"maxLength":64},
                     "tool":{"type":"string","enum":BATCH_READ_TOOLS},

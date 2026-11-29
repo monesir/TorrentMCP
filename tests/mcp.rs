@@ -650,6 +650,40 @@ async fn read_batch_matches_sequential_evidence_and_rejects_mutations() {
 }
 
 #[tokio::test]
+async fn large_independent_batch_preserves_all_ten_evidence_records() {
+    let mut client = Client::start_with_source_delay(Duration::from_millis(80));
+    let calls: Vec<_> = (1..=10).map(|index| json!({
+        "id":format!("variant-{index}"),"tool":"search",
+        "arguments":{"search":{"query":format!("Shogun {index}"),"sources":["fixture"]},
+            "analysis":{"target":{"title":"Shogun"},"filters":{"resolutions":[1080]}},
+            "cache":{"service":"torbox","mode":"off"},"max_results":1}
+    })).collect();
+    let start = std::time::Instant::now();
+    let mut baseline = Vec::new();
+    for (index, call) in calls.iter().enumerate() {
+        let (failed, mut result) = client.call(index as u64 + 1, "search", call["arguments"].clone()).await;
+        assert!(!failed);
+        result.as_object_mut().unwrap().remove("elapsed_ms");
+        baseline.push(result);
+    }
+    let before_ms = start.elapsed().as_millis();
+    let start = std::time::Instant::now();
+    let (failed, batch) = client.call(11, "read_batch", json!({"calls":calls})).await;
+    let after_ms = start.elapsed().as_millis();
+    assert!(!failed);
+    assert_eq!(batch["state"], "completed");
+    for (index, item) in batch["results"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(item["id"], calls[index]["id"]);
+        let mut result = item["result"].clone();
+        result.as_object_mut().unwrap().remove("elapsed_ms");
+        assert_eq!(result, baseline[index]);
+    }
+    assert_eq!(batch["results"].as_array().unwrap().len(), baseline.len());
+    println!("large_batch_calls_before=10 large_batch_calls_after=1 large_batch_ms_before={before_ms} large_batch_ms_after={after_ms}");
+    client.close().await;
+}
+
+#[tokio::test]
 async fn progressive_status_can_wait_for_completion_without_repeated_requests() {
     let mut client = Client::start_with_source_delay(Duration::from_millis(250));
     let args = json!({"search":{"query":"Shogun","sources":["fixture"]},
