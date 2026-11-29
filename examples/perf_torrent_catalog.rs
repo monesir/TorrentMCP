@@ -3,11 +3,14 @@ use sha2::{Digest, Sha256};
 use std::{hint::black_box, time::Instant};
 use torrent_search::{
     TorrentReference,
-    torrent::{TorrentCatalog, TorrentFile, media_kind, sample_files},
+    analysis::{EpisodeRange, SearchTarget},
+    torrent::{TorrentCatalog, TorrentFile, coverage::episode_coverage, media_kind, sample_files},
 };
 
 fn main() {
-    let mode = std::env::args().nth(1).expect("pass median or media_kind");
+    let mode = std::env::args()
+        .nth(1)
+        .expect("pass median, media_kind, or coverage");
     let repeats: usize = std::env::args()
         .nth(2)
         .unwrap_or_else(|| "12".into())
@@ -71,6 +74,25 @@ fn main() {
                 times.push(start.elapsed().as_nanos() / 50);
             }
             (catalog.files.len(), digest.finalize())
+        }
+        "coverage" => {
+            let target = SearchTarget {
+                episodes: Some(EpisodeRange {
+                    start: 1,
+                    end: 9_999,
+                }),
+                ..SearchTarget::default()
+            };
+            let report = episode_coverage(&catalog, &target).unwrap();
+            for _ in 0..repeats {
+                let start = Instant::now();
+                black_box(episode_coverage(black_box(&catalog), black_box(&target)));
+                times.push(start.elapsed().as_nanos());
+            }
+            (
+                report.main_files,
+                Sha256::digest(serde_json::to_vec(&report).unwrap()),
+            )
         }
         _ => panic!("unknown mode"),
     };

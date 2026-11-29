@@ -34,3 +34,10 @@ The ASCII case-folding change was compared against the prepared-alias build
 using a fresh alternating run. Strict analysis improved from 21.49 to
 18.47 ms (14.0%). Unrestricted analysis improved from 16.45 to 13.49 ms
 (18.0%). Both report digests matched. Raw evidence is in `ascii-fold.json`.
+
+
+Indexing episode presence within the requested range reduced the coverage
+check from 2.0375 to 1.6531 ms on `ssh pc` (18.9%). The fixture checks episodes
+1–9,999 against 3,600 video files. The complete coverage digest matched.
+Reproduce with `perf_torrent_catalog` and `--modes coverage`. Raw timings and
+digest are in `episode-coverage.json`.
