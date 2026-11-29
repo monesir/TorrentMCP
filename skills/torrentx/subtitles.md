@@ -45,6 +45,12 @@ HTTPS inputs use the existing `MediaInput`. CLI wraps these fields in
 `extraction` with `schema_version:1,operation:"subtitle_extract"`. Select the
 global subtitle index returned by `subtitle_tracks`, never the first track by
 default. Preserve its codec extension (SubRip `.srt`, ASS `.ass`, SSA `.ssa`).
+If the user explicitly asks to save an embedded language and the output format
+is known, pass `tagged_language:"ar"` (or the requested two-letter code) in place
+of `stream_index`. A unique eligible header tag can be extracted in the same
+call. Ambiguous, limited, unsupported or untagged results return track choices
+without writing a file. Use a specific index after reviewing those choices.
+Container tags give language evidence and leave dialogue coverage unverified.
 No FFmpeg installation is needed. The output is a new file in an existing
 directory; existing files are never overwritten. Defaults: 30 seconds, 32 MiB
 of range reads, at most 10,000 cues and 8 MiB of text. Failure, cancellation,

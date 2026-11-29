@@ -1,7 +1,7 @@
 //! Matroska Cues locate subtitle BlockGroups without traversing A/V packets.
 //! https://www.matroska.org/technical/subtitles.html
 //! https://www.matroska.org/technical/cues.html
-use super::matroska::selected_track;
+use super::matroska::{TaggedTrack, selected_track, tagged_track};
 use crate::{
     SearchError,
     media::{gateway::ReadGateway, matroska::ebml::*},
@@ -202,11 +202,21 @@ fn frame_count(tags: &[u8], uid: u64) -> Result<Option<u64>, SearchError> {
     Ok(count)
 }
 
+pub(super) enum TrackSelector<'a> {
+    Index(u64),
+    TaggedLanguage(&'a str),
+}
+
+pub(super) enum Extraction {
+    Text(Vec<u8>, Value),
+    NeedsSelection(Value),
+}
+
 pub(super) async fn extract(
     gateway: &ReadGateway,
-    index: u64,
+    selector: TrackSelector<'_>,
     extension: &str,
-) -> Result<(Vec<u8>, Value), SearchError> {
+) -> Result<Extraction, SearchError> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -229,14 +239,15 @@ pub(super) async fn extract(
             .copied()
             .ok_or_else(|| failure("subtitle_index_missing"))
     };
-    let info = reader.element(at(INFO)?, INFO).await?;
-    let scale = uint(&children(&info)?, 0x2ad7b1)?.unwrap_or(1_000_000);
-    if scale == 0 {
-        return Err(bad());
-    }
     let tracks = reader.element(at(TRACKS)?, TRACKS).await?;
-    let track =
-        selected_track(&tracks, index)?.ok_or_else(|| failure("reference_stream_missing"))?;
+    let track = match selector {
+        TrackSelector::Index(index) => selected_track(&tracks, index)?
+            .ok_or_else(|| failure("reference_stream_missing"))?,
+        TrackSelector::TaggedLanguage(language) => match tagged_track(&tracks, language)? {
+            TaggedTrack::Unique(track) => track,
+            TaggedTrack::NeedsSelection(value) => return Ok(Extraction::NeedsSelection(value)),
+        },
+    };
     if !track.timing_supported || !matches!(track.codec, "ass" | "ssa" | "subrip") {
         return Err(failure("unsupported_reference_codec"));
     }
@@ -247,6 +258,11 @@ pub(super) async fn extract(
     };
     if extension != expected {
         return Err(failure("subtitle_format_mismatch"));
+    }
+    let info = reader.element(at(INFO)?, INFO).await?;
+    let scale = uint(&children(&info)?, 0x2ad7b1)?.unwrap_or(1_000_000);
+    if scale == 0 {
+        return Err(bad());
     }
     let mut private = String::new();
     let mut uid = None;
@@ -343,9 +359,9 @@ pub(super) async fn extract(
         return Err(failure("subtitle_index_incomplete"));
     }
     let bytes = render(&packets, expected, &private)?;
-    Ok((
+    Ok(Extraction::Text(
         bytes,
-        json!({"codec":track.codec,"cues_written":packets.len(),"extraction_method":"matroska_indexed_text_blocks","coverage":"all_indexed_packets","container_packet_count":count,"container_packet_count_matches":count.is_some(),"complete_track_verified":false,"timing_changed":false,"timestamp_resolution_ms":if expected=="srt" {1} else {10},"fonts_extracted":false}),
+        json!({"stream_index":track.index,"codec":track.codec,"cues_written":packets.len(),"extraction_method":"matroska_indexed_text_blocks","coverage":"all_indexed_packets","container_packet_count":count,"container_packet_count_matches":count.is_some(),"complete_track_verified":false,"timing_changed":false,"timestamp_resolution_ms":if expected=="srt" {1} else {10},"fonts_extracted":false}),
     ))
 }
 

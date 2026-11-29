@@ -11,7 +11,7 @@ use crate::media::matroska::ebml::*;
 
 #[derive(Debug, Clone)]
 pub(super) struct Track {
-    index: u64,
+    pub(super) index: u64,
     pub(super) number: u64,
     pub(super) codec: &'static str,
     codec_id: String,
@@ -126,6 +126,45 @@ pub(super) fn selected_track(bytes: &[u8], index: u64) -> Result<Option<Track>, 
         .find(|track| track.index == index && track.text_supported))
 }
 
+pub(super) enum TaggedTrack {
+    Unique(Track),
+    NeedsSelection(serde_json::Value),
+}
+
+pub(super) fn tagged_track(bytes: &[u8], language: &str) -> Result<TaggedTrack, SearchError> {
+    let tracks = subtitle_tracks(bytes)?;
+    let tagged: Vec<_> = tracks.iter().filter(|track| {
+        track.language_basis == "container_tag"
+            && track.language.as_deref().and_then(crate::media::normalize_language).as_deref()
+                == Some(language)
+    }).collect();
+    if let [track] = tagged.as_slice()
+        && track.timing_supported
+        && matches!(track.codec, "ass" | "ssa" | "subrip")
+        && !track.dispositions.iter().any(|flag| matches!(*flag, "forced" | "comment"))
+        && !track.title.as_deref().is_some_and(|title| title
+            .split(|ch: char| !ch.is_alphanumeric())
+            .any(|word| matches!(word.to_ascii_lowercase().as_str(), "forced" | "signs" | "songs" | "karaoke" | "commentary")))
+    {
+        return Ok(TaggedTrack::Unique((*track).clone()));
+    }
+    Ok(TaggedTrack::NeedsSelection(serde_json::json!({
+        "state":"needs_selection",
+        "reason":if tagged.is_empty() {"tagged_language_not_found"} else {"choose_an_explicit_subtitle_track"},
+        "tracks":tracks.iter().map(track_descriptor).collect::<Vec<_>>(),
+        "requested_language":language,"evidence_source":"matroska_track_headers"
+    })))
+}
+
+fn track_descriptor(track: &Track) -> serde_json::Value {
+    serde_json::json!({
+        "index":track.index,"track_number":track.number,"kind":"subtitle","codec":track.codec,"codec_id":track.codec_id,
+        "language":track.language.as_deref().and_then(crate::media::normalize_language),"language_basis":track.language_basis,
+        "language_tag":track.language.as_deref().filter(|_| track.language_basis == "container_tag"),
+        "title":track.title,"dispositions":track.dispositions,"sample_comparison_supported":track.text_supported && track.timing_supported,
+    })
+}
+
 pub(super) async fn catalog(
     gateway: &ReadGateway,
 ) -> Result<Option<serde_json::Value>, SearchError> {
@@ -148,12 +187,8 @@ pub(super) async fn catalog(
     };
     let tracks = subtitle_tracks(&reader.element(*position, TRACKS).await?)?;
     Ok(Some(
-        serde_json::json!({"tracks":tracks.iter().map(|track| serde_json::json!({
-        "index":track.index,"track_number":track.number,"kind":"subtitle","codec":track.codec,"codec_id":track.codec_id,
-        "language":track.language.as_deref().and_then(crate::media::normalize_language),"language_basis":track.language_basis,
-        "language_tag":track.language.as_deref().filter(|_| track.language_basis == "container_tag"),
-        "title":track.title,"dispositions":track.dispositions,"sample_comparison_supported":track.text_supported && track.timing_supported,
-    })).collect::<Vec<_>>(),"evidence_source":"matroska_track_headers","scope":"subtitle_track_metadata_only"}),
+        serde_json::json!({"tracks":tracks.iter().map(track_descriptor).collect::<Vec<_>>(),
+            "evidence_source":"matroska_track_headers","scope":"subtitle_track_metadata_only"}),
     ))
 }
 

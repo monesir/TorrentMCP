@@ -35,6 +35,8 @@ def main():
     parser.add_argument("--rqbit",type=Path,help="Also verify actual local peer-to-peer sampling and service shutdown")
     parser.add_argument("--shared-reference", choices=("baseline", "coalesced"),
                         help="Measure overlapping reads of the same cold reference")
+    parser.add_argument("--tagged-language", action="store_true",
+                        help="Compare one-call language extraction with explicit index extraction")
     args=parser.parse_args();root=args.output.resolve();root.mkdir(parents=True,exist_ok=False)
     repo=Path(__file__).resolve().parents[1]
     reference=[];rng=random.Random(20261024);start=6.0
@@ -112,10 +114,12 @@ def main():
         request("initialize",{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"subtitle-comparison-verification","version":"1"}})
         tools=request("tools/list",{})["result"]["tools"]
         assert {"compare_subtitles","subtitle_shift","torrent_files","subtitle_tracks","subtitle_extract"}.issubset({tool["name"] for tool in tools})
-        def extract(label,source):
+        def extract(label,source,selector=None):
             target=root/(label+".srt")
             started=time.perf_counter()
-            response=request("tools/call",{"name":"subtitle_extract","arguments":{"source":source,"stream_index":1,"output_path":str(target),"limits":{"timeout_seconds":12,"max_read_bytes":8388608}}})
+            if selector is None:
+                selector = {"stream_index": 1}
+            response=request("tools/call",{"name":"subtitle_extract","arguments":{"source":source,**selector,"output_path":str(target),"limits":{"timeout_seconds":12,"max_read_bytes":8388608}}})
             payload=json.loads(response["result"]["content"][0]["text"])["result"]
             assert payload["state"]=="completed",payload
             assert payload["cues_written"]==len(reference) and payload["complete_track_verified"] is False,payload
@@ -127,13 +131,26 @@ def main():
             return payload
         options={"source":{"kind":"media","input":{"kind":"download_service","url":f"http://127.0.0.1:{http.server_port}/episode.mkv","size_bytes":len(video_bytes)}},
                  "stream_index":1,"candidates":[{"id":name,"path":str(path)} for name,path in candidates.items()],"max_offset_seconds":60}
+        track_started = time.perf_counter()
         tracks=request("tools/call",{"name":"subtitle_tracks","arguments":{"source":options["source"]}})
+        tracks_wall_ms = round((time.perf_counter() - track_started) * 1000)
         tracks=json.loads(tracks["result"]["content"][0]["text"])["result"]
         assert tracks["state"]=="completed" and len(tracks["tracks"])==1,tracks
         assert tracks["tracks"][0]["index"]==1 and tracks["tracks"][0]["language"]=="en",tracks
         assert tracks["tracks"][0]["sample_comparison_supported"] is True,tracks
         audit["subtitle_track_discovery"]={"read_bytes_charged":tracks["read_bytes_charged"],"no_general_inspection":True}
-        extract("extracted-http",options["source"])
+        by_index = extract("extracted-http",options["source"])
+        if args.tagged_language:
+            baseline_ms = tracks_wall_ms + audit["checks"][-1]["wall_ms"]
+            tagged = extract("extracted-by-language", options["source"], {"tagged_language": "en"})
+            assert tagged["stream_index"] == 1 and tagged["sha256"] == by_index["sha256"]
+            assert tagged["language_selection_evidence"] == "matroska_track_headers"
+            audit["tagged_language"] = {
+                "baseline_calls": 2, "new_calls": 1, "same_sha256": True,
+                "baseline_wall_ms": baseline_ms, "new_wall_ms": audit["checks"][-1]["wall_ms"],
+                "baseline_read_bytes": tracks["read_bytes_charged"] + by_index["read_bytes_charged"],
+                "new_read_bytes": tagged["read_bytes_charged"],
+            }
         ass_video=root/"episode-ass.mkv";expected_ass=root/"reference.ass";extracted_ass=root/"extracted.ass"
         subprocess.run([str(args.ffmpeg),"-hide_banner","-loglevel","error","-i",str(video),"-map","0:v","-map","0:s","-c:v","copy","-c:s","ass",str(ass_video)],check=True,capture_output=True,timeout=20)
         subprocess.run([str(args.ffmpeg),"-hide_banner","-loglevel","error","-i",str(ass_video),"-map","0:1","-c:s","copy",str(expected_ass)],check=True,capture_output=True,timeout=20)

@@ -111,3 +111,9 @@ including compatibility, the fixed offset, drift, and the inconsistent cut.
 The verifier also checked all 470 extracted subtitle cues against the original,
 compared ASS extraction with an independent FFmpeg demux, and preserved the
 originals. Both the MCP process and fixture HTTP server stopped cleanly.
+
+The portable tagged-language extraction fixture on `ssh pc` replaced track
+listing plus extraction with one call. The same 470-cue file had identical
+SHA-256. The measured path was 40 → 32 ms and 84,612 → 80,516 charged bytes.
+A sparse Matroska test verifies Arabic output byte-for-byte and confirms that
+untagged, multiple and signs-only tracks leave selection to the caller.
