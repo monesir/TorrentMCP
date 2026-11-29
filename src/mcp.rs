@@ -43,8 +43,9 @@ sources. Start with relevant specialists, for example nyaasi and animetosho_comm
 expand the named sources when results are missing or do not settle the quality choice. Omitted \
 sources use category-appropriate defaults, not a small shortlist. Explicit IDs are respected.\n\
 Start ordinary discovery with search; \"best quality\" alone does not require inspecting every release. \
-Use torrent_files only when an exact pack member is needed. Inspect a selected file when requested \
-or when a concrete codec/track/bitrate condition needs verification. For subtitle timing, use \
+Use torrent_files with episode_filter when an exact pack member is needed. Use the same filter \
+in inspect_torrent only when the user needs verified properties; resolve ambiguous filenames yourself. \
+Batch independent evidence checks with read_batch. For subtitle timing, use \
 subtitle_tracks to choose a full-dialogue reference without a video/audio probe, then compare \
 or prepare the chosen subtitle. Use find when several inspected releases need comparison. \
 You decide what \"best\" means through constraints and preferences; nothing else is assumed.\n\
@@ -468,9 +469,12 @@ impl Shared {
             Some(Value::String(v)) if v == "full" => View::Full,
             Some(_) => return tool_error("view must be \"compact\" or \"full\""),
         };
-        let episode_filter = if tool == "torrent_files" {
+        use crate::torrent::coverage::EpisodeFileFilter;
+        let episode_filter = if matches!(tool, "torrent_files" | "inspect_torrent") {
             match arguments.remove("episode_filter") {
-                Some(_) if view == View::Full => return tool_error("episode_filter requires compact view"),
+                Some(_) if tool == "torrent_files" && view == View::Full => {
+                    return tool_error("episode_filter requires compact view");
+                }
                 Some(value) => match serde_json::from_value::<EpisodeFileFilter>(value) {
                     Ok(filter) => Some(filter),
                     Err(_) => return tool_error("episode_filter expects episode and optional season as 0..65535 integers"),
@@ -480,6 +484,9 @@ impl Shared {
         } else {
             None
         };
+        if tool == "inspect_torrent" && let Some(filter) = episode_filter {
+            arguments.insert("episode_filter".into(), json!(filter));
+        }
         let mut limit = |key: &str, default: usize| match arguments.remove(key) {
             None => Ok(default),
             Some(value) => value
@@ -534,13 +541,25 @@ impl Shared {
         {
             crate::torbox_cache::enrich_search(report, cache, cancel).await;
         }
-        if let Some(filter) = episode_filter
-            && let Some(torrent) = value["result"].get_mut("torrent").filter(|torrent| torrent.is_object())
-        {
-            value["result"]["torrent"] = compact_episode_files(torrent, filter, max_files);
-            tidy(&mut value);
-        } else if view == View::Compact {
-            compact_response(tool, &mut value, max_results, max_files);
+        if view == View::Compact {
+            // Keep the small decision list if filename evidence requires agent selection.
+            let filtered_catalog = episode_filter
+                .filter(|_| tool == "torrent_files" || value["error"]["code"] == "episode_selection_required")
+                .and_then(|filter| {
+                    let torrent = value["result"].get("torrent").filter(|value| value.is_object())?;
+                    Some(compact_episode_files(torrent, filter, max_files))
+                });
+            let listing_limit = if filtered_catalog.is_some() { 0 } else { max_files };
+            compact_response(tool, &mut value, max_results, listing_limit);
+            if let Some(mut catalog) = filtered_catalog {
+                tidy(&mut catalog);
+                value["result"]["torrent"] = catalog;
+            } else if tool == "inspect_torrent" && !failed && let Some(filter) = episode_filter {
+                value["result"]["episode_selection"] = json!({
+                    "season":filter.season,"episode":filter.episode,"evidence":"filename"
+                });
+                tidy(&mut value["result"]["episode_selection"]);
+            }
         }
         let text = serde_json::to_string(&value).unwrap_or_default();
         json!({"content": [{"type": "text", "text": text}], "isError": failed})
@@ -834,7 +853,7 @@ fn tools() -> Value {
                     "reference": reference,
                     "limits": {"type":"object","properties":{"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":15,"description":"Metadata-only deadline; explicitly increase for a slow swarm"}},"additionalProperties":false},
                     "view": view,
-                    "episode_filter":{"type":"object","required":["episode"],"additionalProperties":false,"properties":{"episode":{"type":"integer","minimum":0,"maximum":65535},"season":{"type":"integer","minimum":0,"maximum":65535}}},
+                    "episode_filter":episode_file_filter_schema(),
                     "max_files": {"type": "integer", "minimum": 1, "description": "Media files listed in the compact view (default 200)."}
                 },
                 "required": ["reference"]
@@ -843,13 +862,14 @@ fn tools() -> Value {
         {
             "name": "inspect_torrent",
             "title": "Inspect files in a torrent",
-            "description": "Inspect the real streams (codec, resolution, bit depth, audio and subtitle tracks, bitrate) of files in a torrent with ffprobe, reading only headers from peers. Give file_ids from torrent_files, or sample_files to let it choose (1 = a typical episode). Each inspection either has `media` (verified) or a `failure` (nothing known about that file).",
+            "description": "Inspect real video, audio and subtitle streams with ffprobe. For an exact episode stated by the user, episode_filter can list and inspect it in one call when one video filename matches unambiguously. If episode_selection_required, choose an explicit ID from the returned catalog. Otherwise give file_ids or sample_files (1 = typical episode). A filename match does not verify episode identity.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "reference": reference,
                     "file_ids": {"type": "array", "items": {"type": "integer"}, "description": "Ids from torrent_files; at most 32."},
                     "sample_files": {"type": "integer", "minimum": 1, "maximum": 32, "description": "Used when file_ids is empty; default 1."},
+                    "episode_filter":episode_file_filter_schema(),
                     "parallel": {"type": "integer", "minimum": 1, "maximum": 8},
                     "analysis": media,
                     "limits": torrent_limits,
@@ -1299,14 +1319,18 @@ fn flatten_measurements(value: &mut Value) {
     if !bases.is_empty() { fields.insert("measurement_basis".into(), Value::Object(bases)); }
 }
 
-#[derive(Clone, Copy, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EpisodeFileFilter {
-    season: Option<u16>,
-    episode: u16,
+fn episode_file_filter_schema() -> Value {
+    json!({"type":"object","required":["episode"],"additionalProperties":false,
+        "properties":{"episode":{"type":"integer","minimum":0,"maximum":65535},
+            "season":{"type":"integer","minimum":0,"maximum":65535}}})
 }
 
-fn compact_episode_files(torrent: &Value, filter: EpisodeFileFilter, max_files: usize) -> Value {
+fn compact_episode_files(
+    torrent: &Value,
+    filter: crate::torrent::coverage::EpisodeFileFilter,
+    max_files: usize,
+) -> Value {
+    use crate::torrent::coverage::EpisodeFileMatch::*;
     let files = torrent["files"].as_array().map_or(&[][..], Vec::as_slice);
     let mut report = compact_torrent(torrent, 0);
     let mut videos = Vec::new();
@@ -1318,21 +1342,11 @@ fn compact_episode_files(torrent: &Value, filter: EpisodeFileFilter, max_files: 
             continue;
         }
         let Some(path) = file["path"].as_str() else { continue; };
-        let (season, episodes) = crate::torrent::coverage::local_episode_numbers(path);
-        match episodes {
-            Some((start, end)) if (start..=end).contains(&filter.episode) => {
-                if filter.season.is_some() && season.is_none() {
-                    uncertain_videos += usize::from(video);
-                } else if filter.season.is_none() || filter.season == season {
-                    if video {
-                        videos.push(file);
-                    } else {
-                        subtitles.push(file);
-                    }
-                }
-            }
-            None => uncertain_videos += usize::from(video),
-            _ => {}
+        match filter.classify(path) {
+            Exact | Range if video => videos.push(file),
+            Exact | Range => subtitles.push(file),
+            Uncertain => uncertain_videos += usize::from(video),
+            Other => {}
         }
     }
     report["episode_filter"] = json!({"season":filter.season,"episode":filter.episode,"evidence":"filename",
@@ -1429,6 +1443,7 @@ mod tests {
 
     #[test]
     fn filters_large_pack_before_limit_without_choosing_a_file() {
+        use crate::torrent::coverage::EpisodeFileFilter;
         let mut files: Vec<Value> = (1..=200).map(|id| json!({
             "id":id,"path":format!("Show/Show S02E{id:03}.mkv"),"media_kind":"video","size_bytes":1000
         })).collect();

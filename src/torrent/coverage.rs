@@ -139,6 +139,44 @@ pub(crate) fn local_episode_numbers(path: &str) -> (Option<u16>, Option<(u16, u1
     (parsed.season, parsed.episodes.or_else(numeric_stem))
 }
 
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EpisodeFileFilter {
+    pub season: Option<u16>,
+    pub episode: u16,
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) enum EpisodeFileMatch {
+    Exact,
+    Range,
+    Uncertain,
+    Other,
+}
+
+impl EpisodeFileFilter {
+    pub(crate) fn classify(self, path: &str) -> EpisodeFileMatch {
+        use EpisodeFileMatch::*;
+        let (season, episodes) = local_episode_numbers(path);
+        if self.season.is_some() && season.is_some() && self.season != season {
+            return Other;
+        }
+        match episodes {
+            None => Uncertain,
+            Some((start, end)) if (start..=end).contains(&self.episode) => {
+                if self.season.is_some() && season.is_none() {
+                    Uncertain
+                } else if start == end {
+                    Exact
+                } else {
+                    Range
+                }
+            }
+            _ => Other,
+        }
+    }
+}
+
 /// For names with no recognizable label ("Show.05.mkv", "[Group] Show 05"),
 /// the episode is the one number that changes from file to file.
 fn varying_numbers(names: &[&str]) -> Option<Vec<u16>> {

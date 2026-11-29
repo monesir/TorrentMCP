@@ -7,6 +7,7 @@ import argparse
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import socket
 import struct
@@ -41,6 +42,7 @@ def main():
         parser.add_argument("--" + arg, type=Path, required=True)
     parser.add_argument("--bundled-runtime", action="store_true", help="Exercise the executable's default bundled runtime discovery")
     parser.add_argument("--subtitles", action="store_true", help="Also verify selective sidecar download and overwrite protection")
+    parser.add_argument("--exact-episode", action="store_true", help="Compare the one-call episode selector with explicit file inspection")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -118,7 +120,7 @@ def main():
         with urlopen(Request(api + path, data=data, headers={"Content-Type": "application/x-bittorrent"}), timeout=10) as response:
             return json.load(response)
 
-    def agent(name, request):
+    def agent(name, request, inspection_cache="inspection-cache"):
         (output / (name + "-request.json")).write_text(json.dumps(request, ensure_ascii=False, indent=2), encoding="utf-8")
         started = time.perf_counter()
         command = [str(args.program.resolve()), "--assets", "missing-assets", "--python", "missing-python", "--torrent-cache", str(output / "sessions")]
@@ -131,7 +133,8 @@ def main():
         stdout_path = output / (name + ".json")
         stderr_path = output / (name + ".stderr.txt")
         with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
-            result = subprocess.run(command, input=json.dumps(request).encode(), stdout=stdout, stderr=stderr, timeout=85, creationflags=flags)
+            env = dict(os.environ, TORRENTX_INSPECTION_CACHE_DIR=str(output / inspection_cache))
+            result = subprocess.run(command, input=json.dumps(request).encode(), stdout=stdout, stderr=stderr, timeout=85, creationflags=flags, env=env)
         stdout = stdout_path.read_bytes()
         stderr = stderr_path.read_bytes()
         assert stdout, (name, result.returncode, stderr)
@@ -206,6 +209,29 @@ def main():
         assert {s["language"] for s in streams if s["kind"] == "subtitle"} == {"en", "ar"}
         assert not response["result"]["media"]["selection"]["missing_audio_languages"]
         assert response["result"]["assessment"]["eligibility"] == "eligible"
+        if args.exact_episode:
+            exact_request = {
+                **request,
+                "operation": "inspect_torrent",
+                "episode_filter": {"episode": 1},
+                "reference": reference,
+            }
+            del exact_request["torrent"], exact_request["file_id"]
+            code, exact_result = agent("inspection-exact-episode", exact_request, "inspection-cache-exact-episode")
+            assert code == 0, exact_result
+            exact_torrent = exact_result["result"]
+            assert exact_torrent["torrent"]["info_hash_v1"] == info_hash
+            assert len(exact_torrent["inspections"]) == 1
+            verified = exact_torrent["inspections"][0]
+            assert verified["file"] == first and verified["file_id"] == first["id"]
+            assert verified["media"]["streams"] == streams
+            assert "inspection_cache" not in verified["media"]
+            assert verified["media"]["read_requests"] > 0
+            assert verified["assessment"]["eligibility"] == "eligible"
+            summary["exact_episode"] = {
+                "same_file": True, "same_streams": len(streams),
+                "baseline_calls": 2, "new_calls": 1,
+            }
         inspected = [{"id": "complete-small", "inspection": response}]
         for name, candidate_id in [("E02.mkv", "complete-large"), ("E03.mkv", "missing-arabic")]:
             other = json.loads(json.dumps(request))
