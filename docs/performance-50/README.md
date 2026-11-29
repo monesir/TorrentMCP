@@ -59,3 +59,10 @@ tokenization and match for each observed title. In a fresh pairing against
 the ASCII-folding build, strict analysis went from 19.13 to 17.06 ms
 (10.8%) and unrestricted analysis went from 13.65 to 12.64 ms (7.4%).
 Full output digests matched. Raw runs are in `reuse-title-match.json`.
+
+
+Escaping Markdown cells in one pass reduced rendering 1,500 results from
+4.45 to 1.72 ms (61.4%) for plain titles and from 9.90 to 2.20 ms (77.8%) for
+titles with characters requiring escapes. Full output digests matched.
+Reproduce with `perf_markdown_report` and `--modes simple escaped`. See
+`markdown-escape.json`.
