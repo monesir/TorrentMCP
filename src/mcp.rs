@@ -362,7 +362,8 @@ impl Shared {
         // Presentation controls never reach the executor or change a page cursor.
         let (arguments, native_view) = if matches!(tool,
             "search_page" | "search_start" | "search_status" | "search_cancel" |
-            "inspect_stream" | "provider_files" | "torrentio_streams") {
+            "inspect_stream" | "provider_files" | "torrentio_streams")
+            || (tool == "subtitle_search" && arguments.get("view").is_some()) {
             match take_view(arguments) {
                 Ok(value) => value,
                 Err(error) => return tool_error(error),
@@ -596,10 +597,29 @@ fn compact_native(tool: &str, value: &mut Value) {
             *media = compact_media(media);
         }
     }
-    if matches!(tool, "search_page" | "search_status" | "search_cancel") {
+    if matches!(tool, "search_page" | "search_start" | "search_status" | "search_cancel") {
         compact_search_references(&mut value["result"]);
     }
+    if tool == "subtitle_search" {
+        compact_subtitle_search(value);
+        return;
+    }
     tidy(value);
+}
+
+fn compact_subtitle_search(value: &mut Value) {
+    let Some(report) = value.as_object_mut() else { return; };
+    if report.get("subtitles").is_some() && report.get("ranked_subtitles") == report.get("subtitles") {
+        report.remove("ranked_subtitles");
+    }
+    if let Some(sources) = report.get_mut("sources").and_then(Value::as_object_mut) {
+        for source in sources.values_mut().filter_map(Value::as_object_mut) {
+            if let Some(count) = source.get("subtitles").and_then(Value::as_array).map(Vec::len) {
+                source.remove("subtitles");
+                source.insert("candidate_count".into(), json!(count));
+            }
+        }
+    }
 }
 
 fn result_reply(id: Value, result: Value) -> Value {
@@ -1464,6 +1484,31 @@ mod tests {
         assert!(filtered.get("selected_file").is_none());
         assert!(filtered.to_string().len()*10 < full.to_string().len());
         println!("pack_compact_bytes={} episode_filtered_bytes={}",full.to_string().len(),filtered.to_string().len());
+    }
+
+    #[test]
+    fn compact_subtitle_candidates_keep_download_records_and_source_failures() {
+        let candidates: Vec<_> = (1..=24).map(|id| json!({
+            "provider":"subdl","id":id,"language":"ar","name":format!("Video S02E01 release {id}"),
+            "download_url":format!("https://example.invalid/subtitle/{id}"),
+            "match_evidence":{"hash_match":"unknown","release_type_claim":"bluray"},
+            "timing_status":"unknown"
+        })).collect();
+        let failure = json!({"success":false,"error":{"code":"not_configured"}});
+        let mut compact = json!({
+            "state":"partial","ordering":"provider_order_not_quality_or_sync_rank",
+            "subtitles":candidates,"ranked_subtitles":candidates,
+            "sources":{"subdl":{"success":true,"subtitles":candidates},"subscene":failure}
+        });
+        let full_bytes = compact.to_string().len();
+        compact_native("subtitle_search", &mut compact);
+        assert_eq!(compact["subtitles"], json!(candidates));
+        assert_eq!(compact["sources"]["subdl"], json!({"success":true,"candidate_count":24}));
+        assert_eq!(compact["sources"]["subscene"], failure);
+        assert!(compact.get("ranked_subtitles").is_none());
+        let compact_bytes = compact.to_string().len();
+        assert!(compact_bytes * 2 < full_bytes);
+        println!("subtitle_full_bytes={full_bytes} subtitle_compact_bytes={compact_bytes}");
     }
 
     #[test]

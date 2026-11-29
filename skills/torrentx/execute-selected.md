@@ -6,6 +6,8 @@ After selecting the exact release/files, call only the MCP operation the user ne
 
 When subtitles are requested or preferred, prepare them for that selected release while its download runs, or before calling `play`. Check the selected file's available tracks or search for an external match. If synchronization requires a file that is still downloading, wait for confirmed completion before using it as the reference.
 
+For MCP external subtitle discovery, use `subtitle_search` with `view:"compact"` and choose from `subtitles`. Each record retains the fields needed by `subtitle_download` and its match evidence. Each provider retains its status and candidate count.
+
 Read [the JSON execution contract](execution.md) before calling it. Prefer the independent MCP tool. Without MCP, use a UTF-8 request file and invoke the Python entry point **relative to this SKILL.md**, regardless of whether the skill is installed in Codex, Claude Code, or Antigravity:
 
 ```powershell
