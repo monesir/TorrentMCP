@@ -9,6 +9,14 @@ fn corruption_score(text: &str) -> usize {
         .sum()
 }
 
+fn normalize_digit(character: char) -> char {
+    match character {
+        '٠'..='٩' => char::from(b'0' + (character as u32 - '٠' as u32) as u8),
+        '۰'..='۹' => char::from(b'0' + (character as u32 - '۰' as u32) as u8),
+        _ => character,
+    }
+}
+
 pub(super) fn normalize_title(raw: &str, source_id: &str) -> AnalyzedTitle {
     let mut title = AnalyzedTitle {
         source_id: source_id.into(),
@@ -50,7 +58,7 @@ pub(super) fn normalize_title(raw: &str, source_id: &str) -> AnalyzedTitle {
             if character.is_control() || character == '_' {
                 ' '
             } else {
-                character
+                normalize_digit(character)
             }
         })
         .collect();
@@ -86,6 +94,7 @@ fn words(text: &str) -> Vec<(usize, usize, String)> {
 fn fold(word: &str) -> String {
     word.nfd()
         .filter(|character| !unicode_normalization::char::is_combining_mark(*character))
+        .map(normalize_digit)
         .collect::<String>()
         .to_lowercase()
 }

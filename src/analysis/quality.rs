@@ -151,7 +151,8 @@ pub(super) fn audio_language_tags(metadata: &str) -> Vec<(&'static str, String)>
         let rest = metadata[matched.end()..]
             .trim_start_matches([' ', '.', '_', '-'])
             .to_lowercase();
-        if rest.starts_with("sub") || rest.starts_with("sottotitoli") {
+        let next = rest.split(|c: char| !c.is_alphabetic()).next().unwrap_or("");
+        if matches!(next, "sub" | "subs" | "subtitle" | "subtitles" | "subbed" | "sottotitoli") {
             continue;
         }
         found.push((code, matched.as_str().to_owned()));
@@ -265,6 +266,13 @@ pub(super) fn scan(metadata: &str, full_title: &str, signals: &mut QualitySignal
         && let Some(found) = RELEASE_GROUP.captures(full_title)
     {
         let group = found[1].trim_end_matches('.');
+        let group = group.rsplit_once('.').map_or(group, |(stem, extension)| {
+            if ["mkv", "mp4", "avi"].iter().any(|known| extension.eq_ignore_ascii_case(known)) {
+                stem
+            } else {
+                group
+            }
+        });
         let lower = group.to_ascii_lowercase();
         if !group.bytes().all(|b| b.is_ascii_digit())
             && ![
@@ -431,5 +439,12 @@ mod tests {
         assert_eq!(codes("WEB-DL ENG LATINO CASTELLANO"), ["en", "es", "es"]);
         assert!(codes("Complete English Subs 1080p").is_empty());
         assert!(codes("1080p ENG-SUB").is_empty());
+        assert_eq!(codes("1080p ENG Subwoofer"), ["en"]);
+    }
+
+    #[test]
+    fn file_extension_is_not_part_of_the_release_group() {
+        assert_eq!(signals("1080p WEB-DL x264-Group.mkv").release_group.as_deref(), Some("Group"));
+        assert_eq!(signals("1080p WEB-DL x264-Name.Team.MP4").release_group.as_deref(), Some("Name.Team"));
     }
 }
