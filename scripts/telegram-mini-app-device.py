@@ -95,6 +95,8 @@ class Worker:
                 return await self.mini.submit_choice(LOCAL_OWNER, args)
             if kind == "status":
                 return await self.mini.choice_status(LOCAL_OWNER, args.get("id"))
+            if kind == "recent_downloads":
+                return {"downloads":self.mini.choices.recent(LOCAL_OWNER)}
         except web.HTTPNotFound:
             return {"error":"choice_expired"}
         except web.HTTPConflict:

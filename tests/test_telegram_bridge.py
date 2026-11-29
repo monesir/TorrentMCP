@@ -65,6 +65,16 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(handle(update(44, sender=7), {9}, self.cursor, self.agent, self.out, pairing))
         self.agent.ask.assert_not_called()
 
+    def test_downloads_opens_history_without_access_to_agent(self):
+        pairing = Mock(origin="https://torrentx.example.com")
+        self.assertTrue(handle(update(sender=7, text="/downloads"), {9}, self.cursor,
+                               self.agent, self.out, pairing))
+        self.assertEqual(self.out.send.call_args.kwargs,
+                         {"downloads_url":"https://torrentx.example.com/?view=downloads"})
+        self.assertFalse(handle(update(42, sender=7, chat_type="supergroup", text="/downloads"),
+                                {9}, self.cursor, self.agent, self.out, pairing))
+        self.agent.ask.assert_not_called()
+
     def test_new_resets_only_the_senders_session_and_ignores_replays(self):
         self.cursor.save_session(9, str(uuid4()))
         other_session = str(uuid4())

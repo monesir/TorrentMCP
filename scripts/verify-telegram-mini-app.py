@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+from contextlib import closing
 import hashlib
 import hmac
 import json
@@ -117,6 +118,45 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post("/api/download", headers=self.auth, json={"id":choice})
         self.assertEqual(response.status, 200)
         self.assertFalse(self.trx.calls[-1][1]["allow_provider_download"])
+
+    async def test_download_history_survives_expired_search_and_can_be_checked_without_resubmission(self):
+        row = (await self.search())[0]
+        response = await self.client.get("/api/downloads", headers=self.auth)
+        self.assertEqual(await response.json(), {"downloads":[]})
+        await self.client.post("/api/download", headers=self.auth, json={"id":row["id"]})
+        reopened = mini.Choices(self.state)
+        with closing(reopened.open()) as db, db:
+            db.execute("UPDATE choices SET expires=0")
+        await self.search()
+        response = await self.client.get("/api/downloads", headers=self.auth)
+        history = (await response.json())["downloads"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["title"], row["title"])
+        self.assertNotIn("job_id", history[0])
+        self.assertNotIn("reference", history[0])
+        self.assertEqual(reopened.recent(123), [])
+        response = await self.client.post("/api/download", headers=self.auth, json={"id":row["id"]})
+        self.assertEqual(response.status, 404)
+        response = await self.client.get(f'/api/download/{row["id"]}', headers=self.auth)
+        self.assertEqual((await response.json())["state"], "completed")
+        with closing(reopened.open()) as db, db:
+            db.execute("UPDATE choice_details SET submitted_at=0 WHERE id=?", (row["id"],))
+        self.assertEqual(reopened.recent(17), [])
+        self.assertEqual([name for name, _ in self.trx.calls].count("download"), 1)
+
+    async def test_history_does_not_extend_automatic_provider_preparation(self):
+        choice = (await self.search())[0]["id"]
+        choices = mini.Choices(self.state)
+        choices.claim(choice, 17, False)
+        choices.receipt(choice, {"state":"waiting_provider","job_id":"c"*32})
+        self.assertEqual(len(choices.pending(17)), 1)
+        with closing(choices.open()) as db, db:
+            db.execute("UPDATE choices SET expires=0 WHERE id=?", (choice,))
+        self.assertEqual(choices.pending(17), [])
+        status = await self.client.get(f"/api/download/{choice}", headers=self.auth)
+        self.assertEqual((await status.json())["state"], "provider_wait_expired")
+        self.assertEqual(choices.recent(17)[0]["state"], "provider_wait_expired")
+        self.assertEqual([name for name, _ in self.trx.calls], ["search"])
 
     async def test_native_progress_shows_completion_only_with_evidence(self):
         choice = (await self.search())[0]["id"]

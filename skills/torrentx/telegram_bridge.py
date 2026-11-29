@@ -66,12 +66,14 @@ class Telegram:
             key=lambda item: item["update_id"],
         )
 
-    def send(self, chat, message_id, text, *, approve=None):
+    def send(self, chat, message_id, text, *, approve=None, downloads_url=None):
         payload = {"chat_id": chat, "text": text,
                    "reply_parameters": {"message_id": message_id, "allow_sending_without_reply": True},
                    "link_preview_options": {"is_disabled": True}}
         if approve is not None:
             payload["reply_markup"] = {"inline_keyboard":[[{"text":"موافقة", "callback_data":f"link_{approve}"}]]}
+        elif downloads_url is not None:
+            payload["reply_markup"] = {"inline_keyboard":[[{"text":"افتح تنزيلاتي", "web_app":{"url":downloads_url}}]]}
         self.call("sendMessage", payload)
 
     def acknowledge_link(self, callback, text):
@@ -190,7 +192,8 @@ def handle(update, allowed, cursor, agent, telegram, pairing=None):
     request = private_request(update)
     match = re.fullmatch(r"/start link_([a-zA-Z0-9_-]{32})", request[2]) if request else None
     callback = pairing_callback(update)
-    if request is not None and request[0] not in allowed and match is None:
+    downloads = pairing is not None and request is not None and request[2].strip() == "/downloads"
+    if request is not None and request[0] not in allowed and match is None and not downloads:
         request = None
     reset = request is not None and request[2].strip() == "/new"
     if not cursor.claim(update["update_id"], reset_user=request[0] if reset else None):
@@ -223,6 +226,10 @@ def handle(update, allowed, cursor, agent, telegram, pairing=None):
     if request is None:
         return False
     chat, message_id, text = request
+    if downloads:
+        telegram.send(chat, message_id, "افتح سجل التنزيلات واختر الجهاز اللي تبي تتابع عليه.",
+                      downloads_url=pairing.origin + "/?view=downloads")
+        return True
     if reset:
         telegram.send(chat, message_id, "تم. رسالتك الجاية بتبدأ محادثة جديدة مع Antigravity.")
         return True

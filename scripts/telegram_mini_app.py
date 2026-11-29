@@ -22,6 +22,8 @@ CACHE = {"cached", "not_cached", "unknown", "not_checkable"}
 JOB_ID = re.compile(r"[a-f0-9]{32}")
 SEARCH_LIMIT = 40
 CHOICE_TTL = 3600
+DOWNLOAD_HISTORY_TTL = 7 * 86400
+DOWNLOAD_HISTORY_LIMIT = 30
 
 
 def telegram_user(raw, token, now):
@@ -107,16 +109,24 @@ class Choices:
                 id TEXT PRIMARY KEY, owner INTEGER NOT NULL, expires INTEGER NOT NULL,
                 reference TEXT NOT NULL, cache TEXT NOT NULL, receipt TEXT
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS choice_details (
+                id TEXT PRIMARY KEY REFERENCES choices(id) ON DELETE CASCADE,
+                title TEXT, submitted_at INTEGER
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS choices_receipts ON choices(owner) WHERE receipt IS NOT NULL")
 
     def open(self):
-        return sqlite3.connect(self.path)
+        db = sqlite3.connect(self.path)
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
 
     def save(self, owner, rows):
         with closing(self.open()) as db, db:
             now = int(time.time())
-            db.execute("DELETE FROM choices WHERE expires <= ?", (now,))
-            # Keep the newest searches while bounding the private result store.
-            db.execute("DELETE FROM choices WHERE id IN (SELECT id FROM choices WHERE owner=? "
+            db.execute("DELETE FROM choices WHERE expires<=? AND id NOT IN "
+                       "(SELECT id FROM choice_details WHERE submitted_at>?)", (now, now - DOWNLOAD_HISTORY_TTL))
+            # Search results expire separately from download receipts.
+            db.execute("DELETE FROM choices WHERE id IN (SELECT id FROM choices WHERE owner=? AND receipt IS NULL "
                        "ORDER BY expires DESC,rowid DESC LIMIT -1 OFFSET 960)", (owner,))
             results = []
             for row in rows[:SEARCH_LIMIT]:
@@ -133,11 +143,13 @@ class Choices:
                 identifier = secrets.token_hex(16)
                 db.execute("INSERT INTO choices VALUES (?, ?, ?, ?, ?, NULL)",
                            (identifier, owner, now + CHOICE_TTL, json.dumps(ref), state))
+                title = row["title"][:420]
+                db.execute("INSERT INTO choice_details (id,title) VALUES (?,?)", (identifier, title))
                 specs = row.get("claimed", {})
                 specs = {k: specs[k] for k in ("resolution","release_source","source_format","video_codec")
                          if isinstance(specs, dict) and k in specs}
                 size = cache.get("size_bytes") if isinstance(cache, dict) else None
-                results.append({"id":identifier,"title":row["title"][:420],"specs":specs,
+                results.append({"id":identifier,"title":title,"specs":specs,
                                 "size_bytes":size if type(size) is int else row.get("size_bytes"),
                                 "cache":state,"seeders":row.get("seeders")})
             return results
@@ -161,32 +173,54 @@ class Choices:
                 raise web.HTTPConflict(text="provider_confirmation_required")
             db.execute("UPDATE choices SET receipt=? WHERE id=?",
                        (json.dumps({"state":"submission_unknown"}), identifier))
+            db.execute("INSERT INTO choice_details (id,submitted_at) VALUES (?,?) "
+                       "ON CONFLICT(id) DO UPDATE SET submitted_at=coalesce(choice_details.submitted_at,excluded.submitted_at)",
+                       (identifier, int(time.time())))
             return json.loads(ref), None
 
     def receipt(self, identifier, value):
         with closing(self.open()) as db, db:
             db.execute("UPDATE choices SET receipt=? WHERE id=?", (json.dumps(value), identifier))
 
+    def tracked(self, db, owner, identifier=None):
+        now = int(time.time())
+        # Look up an older download receipt without extending the release's submission window.
+        query = ("SELECT c.id,c.receipt,d.title,d.submitted_at,c.expires FROM choices c "
+                 "LEFT JOIN choice_details d ON d.id=c.id WHERE c.owner=? AND c.receipt IS NOT NULL "
+                 "AND (c.expires>? OR d.submitted_at>?)")
+        args = (owner, now, now - DOWNLOAD_HISTORY_TTL)
+        if identifier is not None:
+            return db.execute(query + " AND c.id=?", (*args, identifier)).fetchone()
+        return db.execute(query + " ORDER BY coalesce(d.submitted_at,c.expires-?) DESC,c.rowid DESC "
+                          "LIMIT ?", (*args, CHOICE_TTL, DOWNLOAD_HISTORY_LIMIT)).fetchall()
+
+    def recent(self, owner):
+        with closing(self.open()) as db:
+            rows = self.tracked(db, owner)
+        now = int(time.time())
+        return [{"id":identifier,"title":title,"submitted_at":submitted_at,
+                 **history_receipt(tracked_receipt(raw, expires, now))}
+                for identifier, raw, title, submitted_at, expires in rows]
+
     def pending(self, owner):
         with closing(self.open()) as db:
-            rows = db.execute("SELECT id, receipt FROM choices WHERE owner=? AND expires>? AND receipt IS NOT NULL",
+            rows = db.execute("SELECT id,receipt FROM choices WHERE owner=? AND expires>? "
+                              "AND receipt IS NOT NULL AND json_extract(receipt,'$.state')='waiting_provider'",
                               (owner, int(time.time()))).fetchall()
-        return [(identifier, receipt, job) for identifier, receipt in rows
-                if (job := json.loads(receipt)).get("state") == "waiting_provider" and job.get("job_id")]
+        return [(identifier, raw, job) for identifier, raw in rows if (job := json.loads(raw)).get("job_id")]
 
     def claim_resume(self, identifier, old_receipt):
         with closing(self.open()) as db, db:
             return db.execute("UPDATE choices SET receipt=? WHERE id=? AND receipt=? AND expires>?",
-                              (json.dumps({"state":"submission_unknown"}), identifier,
-                               old_receipt, int(time.time()))).rowcount == 1
+                              (json.dumps({"state":"submission_unknown"}), identifier, old_receipt,
+                               int(time.time()))).rowcount == 1
 
     def status(self, identifier, owner):
         with closing(self.open()) as db:
-            row = db.execute("SELECT receipt FROM choices WHERE id=? AND owner=? AND expires>?",
-                             (identifier, owner, int(time.time()))).fetchone()
-        if row is None or row[0] is None:
+            row = self.tracked(db, owner, identifier)
+        if row is None:
             raise web.HTTPNotFound()
-        return json.loads(row[0])
+        return tracked_receipt(row[1], row[4], int(time.time()))
 
 
 async def body(request):
@@ -218,6 +252,17 @@ def public_receipt(value):
     if isinstance(identifier, str) and JOB_ID.fullmatch(identifier):
         result["job_id"] = identifier
     return result
+
+
+def tracked_receipt(raw, expires, now):
+    receipt = json.loads(raw)
+    if receipt.get("state") == "waiting_provider" and expires <= now:
+        receipt["state"] = "provider_wait_expired"
+    return receipt
+
+
+def history_receipt(value):
+    return {field:value[field] for field in ("state","files_total","files_completed") if field in value}
 
 
 class MiniApp:
@@ -367,6 +412,10 @@ class MiniApp:
         finally:
             self.submitting = False
 
+    async def recent_downloads(self, request):
+        owner = self.authorize(request)
+        return web.json_response({"downloads":self.choices.recent(owner)})
+
     async def status(self, request):
         owner = self.authorize(request)
         return web.json_response(await self.choice_status(owner, request.match_info["id"]))
@@ -374,7 +423,10 @@ class MiniApp:
     async def choice_status(self, owner, identifier):
         identifier = self.selection_id(identifier)
         saved = self.choices.status(identifier, owner)
-        if saved.get("job_id") and saved["state"] not in ("completed","failed","download_failed","cache_miss","cancelled","waiting_provider","needs_selection"):
+        if saved.get("job_id") and saved["state"] not in (
+            "completed","failed","download_failed","cache_miss","cancelled","waiting_provider",
+            "needs_selection","provider_wait_expired"
+        ):
             try:
                 current = public_receipt(await self.trx.call("execution_status", {"job_id":saved["job_id"]}))
                 # A refresh can fail transiently, and local download receipts may
@@ -406,7 +458,8 @@ def make_app(mini):
     app = web.Application(client_max_size=16 * 1024, middlewares=[private_responses])
     app.add_routes([web.get("/", frontend), web.get("/{name:app\\.js|style\\.css}", frontend),
                     web.post("/api/search", mini.search), web.post("/api/download", mini.download),
-                    web.get("/api/download/{id}", mini.status)])
+                    web.get("/api/download/{id}", mini.status),
+                    web.get("/api/downloads", mini.recent_downloads)])
     async def provider_poll(_app):
         async def monitor():
             while True:

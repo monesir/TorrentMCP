@@ -6,19 +6,26 @@ const submit = document.querySelector("#search-button");
 const confirm = document.querySelector("#confirm");
 const devicePicker = document.querySelector("#device");
 const deviceStatus = document.querySelector("#device-status");
+const searchPanel = document.querySelector("#search-panel");
+const downloadsPanel = document.querySelector("#downloads-panel");
+const historyList = document.querySelector("#download-history");
+const historyStatus = document.querySelector("#history-status");
+const historyRefresh = document.querySelector("#history-refresh");
 let shared = null;
 let searching = false;
+let historyRevision = 0;
 const labels = {
  cached: "متوفر في كاش TorBox", not_cached: "غير مخزّن في TorBox",
  unknown: "الكاش غير متحقق", not_checkable: "الكاش غير قابل للتحقق",
  submitted: "أُرسل للمحمّل", completed: "اكتمل التنزيل", failed: "تعذّر بدء التنزيل",
  downloading: "جارٍ التنزيل على جهازك", download_failed: "تعذّر إكمال التنزيل",
  waiting_provider: "بانتظار TorBox", needs_selection: "النسخة تحتاج اختيار ملفات",
+ provider_wait_expired: "انتهت مهلة انتظار TorBox",
  provider_ready: "الملفات جاهزة في TorBox", cache_miss: "النسخة الآن خارج الكاش",
  submission_unknown: "تعذّر تأكيد الإرسال. تحقّق من جهازك قبل إعادة الطلب.",
  cancelled: "أُلغي الطلب",
 };
-const terminal = new Set(["completed", "failed", "download_failed", "cache_miss", "cancelled", "needs_selection"]);
+const terminal = new Set(["completed", "failed", "download_failed", "cache_miss", "cancelled", "needs_selection", "provider_wait_expired"]);
 telegram?.ready();
 telegram?.expand();
 
@@ -65,6 +72,7 @@ devicePicker.addEventListener("change", () => {
  results.replaceChildren();
  status.textContent = "";
  updateSearchButton();
+ if (!downloadsPanel.hidden) loadHistory();
 });
 
 async function refreshDevices() {
@@ -72,23 +80,28 @@ async function refreshDevices() {
  try {
   const response = await fetch("/api/devices", {"headers":{"X-Telegram-Init-Data":telegram.initData}});
   if (response.status === 404) {
+   const initial = shared === null;
    if (shared === null) status.textContent = "";
    shared = false; // Personal installation.
    updateSearchButton();
+   if (initial && !downloadsPanel.hidden) loadHistory();
    return;
   }
   if (!response.ok) {
    if (shared === null) status.textContent = response.status === 401
     ? "أعد فتح التطبيق من داخل تيليجرام."
     : "تعذّر تحديد جهاز التنزيل. جارٍ إعادة المحاولة.";
+   if (shared === null && !downloadsPanel.hidden) historyStatus.textContent = status.textContent;
    return;
   }
   const {devices} = await response.json();
   if (!Array.isArray(devices)) return;
-  if (shared === null) status.textContent = "";
+  const initial = shared === null;
+  if (initial) status.textContent = "";
   shared = true;
   document.querySelector("#devices").hidden = false;
   const previous = devicePicker.value;
+  const wasOnline = Boolean(devicePicker.selectedOptions[0]?.dataset.online);
   devicePicker.replaceChildren();
   for (const device of devices) {
    const option = element("option", device.name + (device.online ? "" : " · غير متصل"));
@@ -107,9 +120,12 @@ async function refreshDevices() {
   }
   deviceStatus.textContent = devices.length ? "" : "اربط جهازك حتى تبدأ البحث.";
   updateSearchButton();
+  if (!downloadsPanel.hidden && (initial || previous !== devicePicker.value
+      || wasOnline !== Boolean(devicePicker.selectedOptions[0]?.dataset.online))) loadHistory();
  } catch {
   if (shared) deviceStatus.textContent = "تعذّر تحديث الأجهزة.";
   else if (shared === null) status.textContent = "تعذّر تحديد جهاز التنزيل. جارٍ إعادة المحاولة.";
+  if (shared === null && !downloadsPanel.hidden) historyStatus.textContent = status.textContent;
  }
 }
 
@@ -121,14 +137,99 @@ document.querySelector("#pair-device").addEventListener("click", () => {
 
 updateSearchButton();
 if (!telegram?.initData) status.textContent = "افتح التطبيق من زر البوت داخل تيليجرام.";
+document.querySelector("#show-search").addEventListener("click", () => showDownloads(false));
+document.querySelector("#show-downloads").addEventListener("click", () => showDownloads(true));
+historyRefresh.addEventListener("click", loadHistory);
+if (new URLSearchParams(window.location.search).get("view") === "downloads") showDownloads(true);
 refreshDevices();
 setInterval(refreshDevices, 5000);
 
-function element(tag, text, className) {
+function element(tag, text = "", className) {
  const node = document.createElement(tag);
  node.textContent = text;
  if (className) node.className = className;
  return node;
+}
+
+function showDownloads(show) {
+ searchPanel.hidden = show;
+ downloadsPanel.hidden = !show;
+ document.querySelector("#show-search").setAttribute("aria-pressed", String(!show));
+ document.querySelector("#show-downloads").setAttribute("aria-pressed", String(show));
+ document.querySelector("#screen-title").textContent = show ? "تنزيلاتي" : "ابحث عن إصدار";
+ if (show) loadHistory();
+}
+
+function historyPath(path, device) {
+ return device ? path + "?device=" + encodeURIComponent(device) : path;
+}
+
+async function loadHistory() {
+ const revision = ++historyRevision;
+ historyList.replaceChildren();
+ historyRefresh.disabled = true;
+ if (!telegram?.initData || shared === null) {
+  historyStatus.textContent = telegram?.initData ? "جارٍ تحديد جهاز التنزيل…" : "افتح التطبيق من داخل تيليجرام.";
+  return;
+ }
+ const device = shared ? devicePicker.value : null;
+ if (shared && (!device || !devicePicker.selectedOptions[0]?.dataset.online)) {
+  historyStatus.textContent = device ? "وصّل جهاز التنزيل لعرض سجله." : "اربط جهازًا لعرض تنزيلاته.";
+  return;
+ }
+ historyStatus.textContent = "جارٍ قراءة سجل التنزيلات…";
+ try {
+  const report = await api(historyPath("/api/downloads", device));
+  if (revision !== historyRevision) return;
+  historyList.replaceChildren(...report.downloads.map(item => historyItem(item, device)));
+  historyStatus.textContent = report.downloads.length ? "" : "لم تبدأ أي تنزيل من هذا التطبيق بعد.";
+ } catch (error) {
+  if (revision === historyRevision) historyStatus.textContent = error.message;
+ } finally {
+  if (revision === historyRevision) historyRefresh.disabled = false;
+ }
+}
+
+function historyItem(item, device) {
+ const row = element("li");
+ const title = element("h2", item.title || "إصدار سابق", "release-title");
+ title.dir = "auto";
+ const details = element("div", "", "history-details");
+ const state = element("span", "", "history-state");
+ state.setAttribute("role", "status");
+ const button = element("button", "تحقّق من الحالة", "release-action");
+ button.type = "button";
+ const setStatus = current => {
+  row.dataset.state = current.state;
+  state.textContent = receiptText(current);
+  button.hidden = terminal.has(current.state);
+ };
+ setStatus(item);
+ details.append(state, button);
+ if (Number.isInteger(item.submitted_at)) {
+  const date = new Date(item.submitted_at * 1000);
+  const time = element("time", date.toLocaleString("ar", {dateStyle:"medium", timeStyle:"short"}), "specs history-time");
+  time.dateTime = date.toISOString();
+  details.append(time);
+ }
+ button.addEventListener("click", async () => {
+  button.disabled = true;
+  try {
+   setStatus(await api(historyPath("/api/download/" + item.id, device)));
+  } catch (error) {
+   state.textContent = error.message;
+  } finally {
+   button.disabled = false;
+  }
+ });
+ row.append(title, details);
+ return row;
+}
+
+function receiptText(current) {
+ const text = labels[current.state] || labels.submission_unknown;
+ return current.files_total > 1 && Number.isInteger(current.files_completed)
+  ? text + ` · ${current.files_completed}/${current.files_total} ملفات` : text;
 }
 
 const displayValue = value => Array.isArray(value) ? value.filter(x => ["number","string"].includes(typeof x)).join(" / ")
@@ -209,10 +310,7 @@ async function checkDownload(item, button, receipt, refresh, attempt, failures) 
 }
 
 function renderReceipt(response, item, button, receipt, refresh, attempt) {
- receipt.textContent = labels[response.state] || labels.submission_unknown;
- if (response.files_total > 1 && Number.isInteger(response.files_completed)) {
-  receipt.textContent += ` · ${response.files_completed}/${response.files_total} ملفات`;
- }
+ receipt.textContent = receiptText(response);
  if (response.state === "cache_miss") {
   item.cache = "not_cached";
   button.closest("li").dataset.cache = "not_cached";

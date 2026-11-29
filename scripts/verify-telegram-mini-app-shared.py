@@ -224,6 +224,17 @@ async def verify(args, folder):
             assert not await first_worker.once()
             assert first_worker.outbox.next() is None
             assert sum(name == "download" for name, _ in first_trx.calls) == 1 and not second_trx.calls
+            history_url = f"/api/downloads?device={pc}"
+            await request("GET",history_url,auth(29),expected=404)
+            history_job = await request("GET",history_url,auth(18),expected=202)
+            assert history_job == await request("GET",history_url,auth(18),expected=202)
+            assert await first_worker.once()
+            history = await request("GET","/api/jobs/"+history_job["pending"],auth(18))
+            assert len(history["downloads"]) == 1
+            assert history["downloads"][0]["title"] == results["releases"][0]["title"]
+            assert history["downloads"][0]["state"] == "submitted"
+            assert "job_id" not in history["downloads"][0]
+            assert sum(name == "download" for name, _ in first_trx.calls) == 1
             if args.download_fixture:
                 print(json.dumps({"https":True,"accounts_isolated":True,"download_submissions":1,
                                   "receipts_recovered_after_restart":True,

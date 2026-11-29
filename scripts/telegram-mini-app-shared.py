@@ -248,6 +248,10 @@ class Gateway:
             raise web.HTTPBadRequest()
         return self.enqueue(owner, request.query.get("device"), "status", {"id":choice})
 
+    async def recent_downloads(self, request):
+        owner = self.account(request)
+        return self.enqueue(owner, request.query.get("device"), "recent_downloads", {})
+
     def enqueue(self, owner, device, action, payload, dedup=None):
         if not isinstance(device, str) or not JOB_ID.fullmatch(device):
             raise web.HTTPBadRequest()
@@ -263,7 +267,7 @@ class Gateway:
                                       (device, dedup, now - JOB_RETENTION)).fetchone()
                 if existing:
                     return web.json_response({"pending":existing["id"]},status=202)
-            if action in ("search", "status"):
+            if action in ("search", "status", "recent_downloads"):
                 existing = db.execute("SELECT id FROM jobs WHERE device=? AND action=? AND payload=? "
                                       "AND result IS NULL AND created>? ORDER BY rowid LIMIT 1",
                                       (device, action, encoded, now - JOB_DEADLINE)).fetchone()
@@ -346,7 +350,8 @@ def make_app(gateway):
         web.post("/device/link/start", gateway.start_link), web.post("/device/link/finish", gateway.finish_link),
         web.post(r"/bot/link/{action:preview|approve}", gateway.bot_link),
         web.post("/api/search", gateway.search), web.post("/api/download", gateway.download),
-        web.get("/api/download/{id}", gateway.status), web.get("/api/jobs/{id}", gateway.job),
+        web.get("/api/download/{id}", gateway.status), web.get("/api/downloads", gateway.recent_downloads),
+        web.get("/api/jobs/{id}", gateway.job),
         web.post("/device/pair", gateway.pair), web.post("/device/take", gateway.take),
         web.post("/device/heartbeat", gateway.heartbeat),
         web.post("/device/result/{id}", gateway.result),
