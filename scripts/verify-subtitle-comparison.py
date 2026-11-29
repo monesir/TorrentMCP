@@ -33,6 +33,8 @@ def main():
     for name in ("program","ffprobe","ffmpeg","output"):
         parser.add_argument("--"+name,type=Path,required=True)
     parser.add_argument("--rqbit",type=Path,help="Also verify actual local peer-to-peer sampling and service shutdown")
+    parser.add_argument("--shared-reference", choices=("baseline", "coalesced"),
+                        help="Measure overlapping reads of the same cold reference")
     args=parser.parse_args();root=args.output.resolve();root.mkdir(parents=True,exist_ok=False)
     repo=Path(__file__).resolve().parents[1]
     reference=[];rng=random.Random(20261024);start=6.0
@@ -68,6 +70,7 @@ def main():
                 data=workflow.bencode({"interval":1,"complete":1,"incomplete":0,"peers":socket.inet_aton("127.0.0.1")+struct.pack("!H",peer_port)}) if path=="/announce" else torrent_bytes
                 self.send_response(200);self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data);return
             if path=="/slow.mkv":release_slow.wait(10)
+            if path=="/shared.mkv":time.sleep(.03)
             match=re.fullmatch(r"bytes=(\d+)-(\d*)",self.headers.get("Range",""))
             if not match:self.send_error(400);return
             start=int(match[1]);end=min(int(match[2]) if match[2] else len(video_bytes)-1,len(video_bytes)-1)
@@ -151,6 +154,37 @@ def main():
         assert results["unrelated"]["verdict"]=="uncertain",first
         count=len(reads);second=compare("cached_reference",options)
         assert second["reference"]["cache_hit"] is True and second["read_bytes_charged"]==0 and len(reads)==count,second
+        if args.shared_reference:
+            shared_source = {"kind": "media", "input": {
+                "kind": "download_service", "url": origin + "/shared.mkv",
+                "size_bytes": len(video_bytes),
+            }}
+            ids = ("exact", "offset", "drift", "cut")
+            calls = [{"id": name, "tool": "compare_subtitles", "arguments": {"comparison": {
+                **options, "source": shared_source,
+                "candidates": [{"id": name, "path": str(candidates[name])}],
+            }}} for name in ids]
+            before_reads = len(reads)
+            started = time.perf_counter()
+            response = request("tools/call", {"name": "read_batch", "arguments": {"calls": calls}})
+            batch = json.loads(response["result"]["content"][0]["text"])
+            comparisons = [item["result"]["result"] for item in batch["results"]]
+            def stable(value):
+                if isinstance(value, dict):
+                    return {key: stable(item) for key, item in value.items()}
+                if isinstance(value, list):
+                    return [stable(item) for item in value]
+                return round(value, 12) if isinstance(value, float) else value
+            assert stable([item["candidates"][0] for item in comparisons]) == stable([results[name] for name in ids])
+            hits = sum(item["reference"]["cache_hit"] for item in comparisons)
+            assert hits == (0 if args.shared_reference == "baseline" else 3), comparisons
+            audit["shared_reference"] = {
+                "mode": args.shared_reference, "cache_hits": hits,
+                "read_requests": len(reads) - before_reads,
+                "bytes_charged": sum(item["read_bytes_charged"] for item in comparisons),
+                "wall_ms": round((time.perf_counter() - started) * 1000),
+                "identical_candidate_results": True,
+            }
         low=compare("minimum_read_budget",{**options,"refresh_reference":True,"limits":{"timeout_seconds":2,"max_read_bytes":65536}})
         assert low["state"]=="partial" and low["read_bytes_charged"]<=65536,low
         if low.get("reference",{}).get("evidence_source")=="matroska_subtitle_cue_index":

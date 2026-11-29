@@ -42,7 +42,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex, OnceLock, atomic::Ordering},
+    sync::{Arc, Mutex, OnceLock, Weak, atomic::Ordering},
     time::{Duration, Instant},
 };
 use tokio::{io::AsyncReadExt, process::Command};
@@ -264,6 +264,25 @@ fn cache() -> &'static Mutex<Cache> {
     CACHE.get_or_init(Default::default)
 }
 
+type ReferenceLock = tokio::sync::Mutex<()>;
+fn reference_lock(key: &str) -> Arc<ReferenceLock> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Weak<ReferenceLock>>>> = OnceLock::new();
+    let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap();
+    locks.retain(|_, lock| lock.strong_count() != 0);
+    if let Some(lock) = locks.get(key).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(ReferenceLock::new(()));
+    locks.insert(key.into(), Arc::downgrade(&lock));
+    lock
+}
+
+fn cached_reference(key: &str) -> Option<Arc<SubtitleReferenceSamples>> {
+    let mut cache = cache().lock().unwrap();
+    cache.retain(|_, (when, _)| when.elapsed() < Duration::from_secs(300));
+    cache.get(key).map(|(_, samples)| samples.clone())
+}
+
 async fn cache_key(request: &SubtitleComparisonRequest) -> Result<String, SearchError> {
     let mut digest = Sha256::new();
     digest.update(serde_json::to_vec(&request.source)?);
@@ -294,15 +313,6 @@ pub async fn compare(
     let deadline =
         tokio::time::Instant::now() + Duration::from_secs(request.limits.timeout_seconds);
     let key = cache_key(&request).await?;
-    let cached = {
-        let mut cache = cache().lock().unwrap();
-        cache.retain(|_, (when, _)| when.elapsed() < Duration::from_secs(300));
-        if request.refresh_reference {
-            None
-        } else {
-            cache.get(&key).map(|(_, samples)| samples.clone())
-        }
-    };
     // Parse all candidates once, before opening the network source.
     let candidates = request.candidates.clone();
     let parsed = tokio::task::spawn_blocking(move || {
@@ -321,6 +331,32 @@ pub async fn compare(
             json!({"state":"failed","reason":"no_readable_candidates","candidates":parsed.iter().map(|(id,path,c)|json!({"id":id,"path":path,"verdict":"uncertain","reason":c.as_ref().err()})).collect::<Vec<_>>()}),
         );
     }
+    let mut cached = if request.refresh_reference { None } else { cached_reference(&key) };
+    let reference_guard = if !request.refresh_reference && cached.is_none() {
+        let lock = reference_lock(&key);
+        let lock = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err("cancelled"),
+            result = tokio::time::timeout_at(deadline, lock.lock_owned()) =>
+                result.map_err(|_| "reference_timeout"),
+        };
+        match lock {
+            Ok(guard) => {
+                cached = cached_reference(&key);
+                Some(guard)
+            }
+            Err(reason) => return Ok(json!({
+                "state":if cancel.is_cancelled() {"cancelled"} else {"partial"},
+                "reason":reason,"read_bytes_charged":0,"read_requests":0,
+                "elapsed_ms":started.elapsed().as_millis(),
+                "candidates":parsed.iter().map(|(id,path,_)|json!({
+                    "id":id,"path":path,"verdict":"uncertain","reason":"reference_not_available"
+                })).collect::<Vec<_>>()
+            })),
+        }
+    } else {
+        None
+    };
     let mut bytes = 0;
     let mut requests = 0;
     let cache_hit = cached.is_some();
@@ -417,6 +453,8 @@ pub async fn compare(
             }
         }
     };
+    // Matching each candidate is independent once the bounded reference samples exist.
+    drop(reference_guard);
     let reference = samples.clone();
     let offset = request.max_offset_seconds;
     let signal = cancel.clone();

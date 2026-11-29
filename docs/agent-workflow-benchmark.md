@@ -91,3 +91,23 @@ one check per call. The subtitle fixture keeps every selectable requested-
 language record with its match evidence and provider failures. Revision-aware
 progress returns pending source status with unchanged=true when a caller
 already has the current partial results; it still returns full final evidence.
+
+## Preferences, skill context, and subtitle sampling
+
+On `ssh pc`, an isolated TorBox profile with a saved `only` preference and no
+configured key withheld unverified rows. An explicit `off` override in the
+same fixture returned 20 release rows. Both paths returned the saved size
+ranking hint. Connecting through MCP now takes one call for search instead of
+one preference-file read followed by a search call. The default skill text is
+5,238 UTF-8 bytes, down from 28,135 (81.4%); links keep detailed instructions
+available. These are file sizes, without a tokenizer or model invoked.
+
+In the generated Matroska test on `ssh pc`, four concurrent subtitle comparisons
+of the same cold reference fetched 12 identical HTTP range requests before
+coalescing and 3 afterward. The charged byte total fell from 76,304 to 19,076
+(75%). Wall time was 122 ms versus 113 ms for this paired fixture. All four
+candidate records agreed within 12 decimal places for floating-point fields,
+including compatibility, the fixed offset, drift, and the inconsistent cut.
+The verifier also checked all 470 extracted subtitle cues against the original,
+compared ASS extraction with an independent FFmpeg demux, and preserved the
+originals. Both the MCP process and fixture HTTP server stopped cleanly.
