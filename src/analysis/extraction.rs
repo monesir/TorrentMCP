@@ -1,5 +1,5 @@
 use super::{
-    title::{canonical_words, normalize_title, title_prefix_end},
+    title::{TitlePrefixes, canonical_words, normalize_title},
     *,
 };
 use regex::Regex;
@@ -84,7 +84,7 @@ fn subtitle_language(token: &str) -> Option<&'static str> {
 }
 
 pub fn analyze_release(result: &SearchResult, request: &AnalysisRequest) -> ReleaseAnalysis {
-    extract_release(result, Some(&request.target))
+    extract_release(result, Some(&TitlePrefixes::new(&request.target)))
 }
 
 /// Audio claims in a filename are hints, separate from the inspected stream tags.
@@ -113,7 +113,7 @@ pub(crate) fn inspection_name_claims(
 
 pub(super) fn extract_release(
     result: &SearchResult,
-    target: Option<&SearchTarget>,
+    target: Option<&TitlePrefixes>,
 ) -> ReleaseAnalysis {
     let mut analysis = ReleaseAnalysis::default();
     let titles: Vec<_> = if result.observations.is_empty() {
@@ -132,7 +132,7 @@ pub(super) fn extract_release(
     };
     for (title_index, (source_id, raw)) in titles.into_iter().enumerate() {
         let title = normalize_title(raw, source_id);
-        let end = target.and_then(|target| title_prefix_end(&title.normalized, target));
+        let end = target.and_then(|target| target.end(&title.normalized));
         // A numeric series title (e.g. 1923) must not become its release year.
         let metadata = &title.normalized[end.unwrap_or(0)..];
         let evidence = |token: &str, rule: &str| ExtractionEvidence {

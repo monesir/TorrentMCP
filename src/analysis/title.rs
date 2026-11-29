@@ -104,49 +104,58 @@ pub(super) fn canonical_words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Return a byte boundary in the analysis title, preserving separators in metadata.
-/// Match only a full token prefix, optionally after a leading release-group tag.
-pub(super) fn title_prefix_end(text: &str, target: &SearchTarget) -> Option<usize> {
-    let tokens = words(text);
-    let group_end = text
-        .strip_prefix('[')
-        .and_then(|rest| rest.find(']').map(|end| end + 2));
-    // Uploader sites prefix names: "www.UIndex.org - The Bear S03 ...".
-    let site_end = SITE_PREFIX.find(text).map(|found| found.end());
-    let token_index = |end: usize| {
-        tokens
-            .iter()
-            .take_while(|(start, _, _)| *start < end)
-            .count()
-    };
-    let starts = [
-        Some(0),
-        group_end.map(token_index),
-        site_end.map(token_index),
-    ];
-    let mut best = None;
-    for alias in std::iter::once(&target.title).chain(target.aliases.iter()) {
-        let alias = canonical_words(alias);
-        if alias.is_empty() {
-            continue;
-        }
-        for start in starts.into_iter().flatten() {
-            if tokens.len() < start + alias.len() {
-                continue;
-            }
-            if tokens[start..start + alias.len()]
+pub(super) struct TitlePrefixes(Vec<Vec<String>>);
+
+impl TitlePrefixes {
+    pub(super) fn new(target: &SearchTarget) -> Self {
+        Self(
+            std::iter::once(&target.title)
+                .chain(&target.aliases)
+                .map(|alias| canonical_words(alias))
+                .filter(|alias| !alias.is_empty())
+                .collect(),
+        )
+    }
+
+    /// Return the byte boundary after a full title prefix, including after a group or site tag.
+    pub(super) fn end(&self, text: &str) -> Option<usize> {
+        let tokens = words(text);
+        let group_end = text
+            .strip_prefix('[')
+            .and_then(|rest| rest.find(']').map(|end| end + 2));
+        // Uploader sites prefix names: "www.UIndex.org - The Bear S03 ...".
+        let site_end = SITE_PREFIX.find(text).map(|found| found.end());
+        let token_index = |end: usize| {
+            tokens
                 .iter()
-                .map(|(_, _, token)| token)
-                .eq(alias.iter())
-            {
-                let end = tokens[start + alias.len() - 1].1;
-                if best.is_none_or(|previous| end > previous) {
-                    best = Some(end);
+                .take_while(|(start, _, _)| *start < end)
+                .count()
+        };
+        let starts = [
+            Some(0),
+            group_end.map(token_index),
+            site_end.map(token_index),
+        ];
+        let mut best = None;
+        for alias in &self.0 {
+            for start in starts.into_iter().flatten() {
+                if tokens.len() < start + alias.len() {
+                    continue;
+                }
+                if tokens[start..start + alias.len()]
+                    .iter()
+                    .map(|(_, _, token)| token)
+                    .eq(alias.iter())
+                {
+                    let end = tokens[start + alias.len() - 1].1;
+                    if best.is_none_or(|previous| end > previous) {
+                        best = Some(end);
+                    }
                 }
             }
         }
+        best
     }
-    best
 }
 
 #[cfg(test)]
