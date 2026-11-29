@@ -6,8 +6,8 @@ before and after revisions. Save each executable separately. Run
 `scripts/benchmark-local-performance.py --before BEFORE --after AFTER --output OUTPUT`
 on the same host. It alternates the two builds across six pairs and verifies
 the complete serialized report digest in each mode. Sample timings exclude
-fixture preparation and serialization. These measurements cover CPU time
-in local workloads without source or provider network traffic.
+fixture preparation and serialization. The durations are wall-clock measurements
+of local workloads without source or provider network traffic.
 
 | Workload | Before | After | Reduction | Output |
 | --- | ---: | ---: | ---: | --- |
