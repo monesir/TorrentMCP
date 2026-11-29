@@ -13,11 +13,15 @@ pub enum ByteSize {
 
 impl ByteSize {
     pub fn bytes(&self) -> Result<u64, SearchError> {
+        self.integer_boundary().map(|(bytes, _)| bytes)
+    }
+
+    fn integer_boundary(&self) -> Result<(u64, bool), SearchError> {
         let invalid = || {
             SearchError::InvalidRequest("Use integer bytes or a size such as 20 GB / 20 GiB (B, KB, MB, GB, TB; KiB, MiB, GiB, TiB)".into())
         };
         let value = match self {
-            Self::Bytes(value) => return Ok(*value),
+            Self::Bytes(value) => return Ok((*value, false)),
             Self::Human(value) => value,
         };
         static SIZE: LazyLock<Regex> = LazyLock::new(|| {
@@ -49,13 +53,13 @@ impl ByteSize {
             1000u128
         }
         .pow(power);
-        let value = whole
+        let numerator = whole
             .checked_mul(scale)
             .and_then(|v| v.checked_add(fraction))
             .and_then(|v| v.checked_mul(multiplier))
-            .ok_or_else(invalid)?
-            / scale;
-        u64::try_from(value).map_err(|_| invalid())
+            .ok_or_else(invalid)?;
+        let floor = u64::try_from(numerator / scale).map_err(|_| invalid())?;
+        Ok((floor, numerator % scale != 0))
     }
 }
 
@@ -91,8 +95,8 @@ impl ReleaseConstraints {
             }
             for (value, strict) in [(&range.gt, true), (&range.gte, false)] {
                 if let Some(value) = value {
-                    let value = value.bytes()?;
-                    let value = if strict {
+                    let (value, fractional) = value.integer_boundary()?;
+                    let value = if strict || fractional {
                         value.checked_add(1).ok_or_else(invalid)?
                     } else {
                         value
@@ -102,8 +106,8 @@ impl ReleaseConstraints {
             }
             for (value, strict) in [(&range.lt, true), (&range.lte, false)] {
                 if let Some(value) = value {
-                    let value = value.bytes()?;
-                    let value = if strict {
+                    let (value, fractional) = value.integer_boundary()?;
+                    let value = if strict && !fractional {
                         value.checked_sub(1).ok_or_else(invalid)?
                     } else {
                         value
@@ -181,7 +185,7 @@ pub fn evaluate_release(
 
 /// MCP uses this one schema for native analysis.filters and torrentio_streams.
 pub fn schema() -> Value {
-    let size = json!({"oneOf":[{"type":"integer","minimum":0},{"type":"string"}],"description":"Integer bytes or e.g. 20 GB (decimal), 20 GiB (binary). Up to six fractional digits, rounded down to whole bytes."});
+    let size = json!({"oneOf":[{"type":"integer","minimum":0},{"type":"string"}],"description":"Integer bytes or e.g. 20 GB (decimal), 20 GiB (binary). Up to six fractional digits; bounds compare fractional thresholds exactly."});
     let formats = json!({"type":"array","items":{"type":"string","enum":SOURCE_FORMATS}});
     json!({"type":"object","additionalProperties":false,"description":"Strict AND filter: returns only results meeting every condition. Unknown/ambiguous facts do not pass. Values within one array are OR. All facts are source/title claims until inspected.","properties":{
         "formats":formats,"reject_formats":formats,"release_sources":{"type":"array","items":{"type":"string","enum":["bluray","web","hdtv","dvd"]},"description":"Source medium independently of Remux/encode; bluray also accepts explicitly Blu-ray Remux releases."},

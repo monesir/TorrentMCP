@@ -696,6 +696,20 @@ fn human_size_units_boundaries_and_precision_are_explicit() {
 }
 
 #[test]
+fn compares_integer_sizes_against_exact_fractional_bounds() {
+    use torrent_search::analysis::ReleaseConstraints;
+    let bounds = |range| {
+        serde_json::from_value::<ReleaseConstraints>(serde_json::json!({"size":range}))
+            .unwrap()
+            .size_bounds()
+    };
+    assert_eq!(bounds(serde_json::json!({"gte":"1.5 B"})).unwrap(), (Some(2), None));
+    assert_eq!(bounds(serde_json::json!({"lt":"1.5 B"})).unwrap(), (None, Some(1)));
+    assert_eq!(bounds(serde_json::json!({"lt":"0.5 B"})).unwrap(), (None, Some(0)));
+    assert!(bounds(serde_json::json!({"gte":"0.5 B","lt":"1 B"})).is_err());
+}
+
+#[test]
 fn conflicting_source_and_size_claims_never_pass_a_strict_filter() {
     let mut req = target("Film");
     req.filters = Some(
