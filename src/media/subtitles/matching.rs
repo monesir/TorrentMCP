@@ -1,7 +1,6 @@
 //! Match speech intervals and cue onsets together; ambiguous timing remains unknown.
 use super::{Cue, SubtitleReferenceSamples, Window};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
@@ -110,16 +109,24 @@ fn fit(
             end: c.end * scale,
         })
         .collect::<Vec<_>>();
-    let mut votes = HashMap::<i32, usize>::new();
+    // Accepted offsets are bounded by max_offset and rounded to tenths.
+    let outer_bin = (max_offset * 10.0).round() as i32;
+    let mut votes = vec![0_u32; (2 * outer_bin + 1) as usize];
     for r in reference {
         for c in &candidate {
             let delta = r.start - c.start;
             if delta.abs() <= max_offset {
-                *votes.entry((delta * 10.0).round() as i32).or_default() += 1;
+                let bin = (delta * 10.0).round() as i32;
+                votes[(outer_bin + bin) as usize] += 1;
             }
         }
     }
-    let mut peaks = votes.into_iter().collect::<Vec<_>>();
+    let mut peaks: Vec<_> = votes
+        .into_iter()
+        .enumerate()
+        .filter(|(_, count)| *count != 0)
+        .map(|(index, count)| (index as i32 - outer_bin, count))
+        .collect();
     peaks.sort_by(|a, b| {
         b.1.cmp(&a.1)
             .then_with(|| a.0.abs().cmp(&b.0.abs()))

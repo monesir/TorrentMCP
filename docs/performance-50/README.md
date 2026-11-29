@@ -66,3 +66,10 @@ Escaping Markdown cells in one pass reduced rendering 1,500 results from
 titles with characters requiring escapes. Full output digests matched.
 Reproduce with `perf_markdown_report` and `--modes simple escaped`. See
 `markdown-escape.json`.
+
+
+Replacing sparse hash-based timing votes with a bounded histogram reduced
+subtitle matching from 5.52 to 2.83 ms for a constant offset (48.7%) and from
+5.58 to 2.84 ms for FPS drift (49.2%). The entire report matched and the
+fixture asserted the expected verdicts. Reproduce with `perf_subtitle_match`
+and `--modes offset drift`. See `subtitle-votes.json`.
