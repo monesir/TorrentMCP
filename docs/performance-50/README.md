@@ -41,3 +41,8 @@ check from 2.0375 to 1.6531 ms on `ssh pc` (18.9%). The fixture checks episodes
 1–9,999 against 3,600 video files. The complete coverage digest matched.
 Reproduce with `perf_torrent_catalog` and `--modes coverage`. Raw timings and
 digest are in `episode-coverage.json`.
+
+
+A shared scan for release format and source provenance was rejected after
+paired measurements (1.4% strict and 2.7% unrestricted on the local analysis
+fixture, with no end-to-end search gain established). See `source-tags.json`.
