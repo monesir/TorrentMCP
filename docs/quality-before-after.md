@@ -54,3 +54,11 @@ Baseline: commit 007ed0f. The baseline library suite reported 191 passed and 2 i
 | 48 | Provider selection excluded audio—even an explicitly named track—and several supported video formats. | Reuse media classification, allow exact audio choices and retain automatic video preference in mixed packs. | `provider_download_accepts_audio_and_extended_video_formats` | `e045024` |
 | 49 | A provider manifest with Windows separators could put the directory name in the output filename. | Use the basename in either separator style and reject empty names. | `provider_download_uses_only_the_basename_on_windows_style_manifests` | `e045024` |
 | 50 | Slash variants of the same provider path could select the same file twice. | Reject duplicate normalized selections. | `provider_file_selection_rejects_duplicate_path_spelling` | `e045024` |
+
+## Verification
+
+- Baseline at `007ed0f`: `cargo test --lib --locked -q` reported 191 passed and 2 ignored.
+- Quality branch: `cargo test --lib --test release_analysis --test torrent_workflow --locked -q` passed 228 library tests and 26 release-analysis tests. Two library tests were ignored.
+- Final torrent-workflow rerun: 11 passed, including `catalog_reader_accepts_older_classification_for_newly_recognized_media` in `94ff7bc`.
+- MCP transport and contract suite: `cargo test --test mcp --locked -q` reported 8 passed.
+- Checks use deterministic fixtures and local provider mocks. Production installations and provider accounts were left untouched.
