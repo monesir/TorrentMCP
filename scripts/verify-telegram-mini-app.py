@@ -118,6 +118,24 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         self.assertFalse(self.trx.calls[-1][1]["allow_provider_download"])
 
+    async def test_native_progress_shows_completion_only_with_evidence(self):
+        choice = (await self.search())[0]["id"]
+        await self.client.post("/api/download", headers=self.auth, json={"id":choice})
+        job_id = "a" * 32
+        for phase, confirmed, expected, done in [
+            ("downloading", False, "downloading", 0),
+            ("completed", False, "submitted", 1),
+            ("completed", True, "completed", 1),
+        ]:
+            self.trx.call = lambda *_: asyncio.sleep(0, result={
+                "job_id":job_id, "state":"submitted", "completion_confirmed":confirmed,
+                "download_progress":{"state":phase,"files_total":1,"files_completed":done,
+                                     "target_path":"private path"},
+            })
+            response = await self.client.get(f"/api/download/{choice}", headers=self.auth)
+            self.assertEqual(await response.json(), {"state":expected,"job_id":job_id,
+                                                     "files_total":1,"files_completed":done})
+
     async def test_claim_survives_restart_and_unknown_submission_is_not_repeated(self):
         choice = (await self.search())[0]["id"]
         original = mini.Choices(self.state)

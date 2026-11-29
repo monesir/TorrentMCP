@@ -205,6 +205,15 @@ def public_receipt(value):
                      "provider_ready","cache_miss","submission_unknown","cancelled"):
         state = "submission_unknown"
     result = {"state":state}
+    progress = value.get("download_progress")
+    if state in ("submitted", "submission_unknown") and isinstance(progress, dict):
+        phase = progress.get("state")
+        if phase in ("submitted", "downloading", "download_failed", "completed"):
+            if phase != "completed" or value.get("completion_confirmed") is True:
+                result["state"] = phase
+            total, done = progress.get("files_total"), progress.get("files_completed")
+            if type(total) is int and type(done) is int and 0 <= done <= total and total > 0:
+                result.update(files_total=total, files_completed=done)
     identifier = value.get("job_id")
     if isinstance(identifier, str) and JOB_ID.fullmatch(identifier):
         result["job_id"] = identifier
@@ -365,7 +374,7 @@ class MiniApp:
     async def choice_status(self, owner, identifier):
         identifier = self.selection_id(identifier)
         saved = self.choices.status(identifier, owner)
-        if saved.get("job_id") and saved["state"] not in ("completed","failed","cache_miss","cancelled","waiting_provider","needs_selection"):
+        if saved.get("job_id") and saved["state"] not in ("completed","failed","download_failed","cache_miss","cancelled","waiting_provider","needs_selection"):
             try:
                 current = public_receipt(await self.trx.call("execution_status", {"job_id":saved["job_id"]}))
                 # A refresh can fail transiently, and local download receipts may

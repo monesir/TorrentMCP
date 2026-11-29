@@ -42,11 +42,14 @@ def auth(user):
 class Fixture:
     def __init__(self, identity):
         self.calls = []
+        self.fail_search = False
         self.reference = "magnet:?xt=urn:btih:" + identity * 40
 
     async def call(self, name, args):
         self.calls.append((name,args))
         if name == "search":
+            if self.fail_search:
+                raise mini.ToolError("fixture unavailable")
             assert args["cache"] == {"service":"torbox","mode":"prefer"}
             return {"status":"completed","result":{"results":[
                 {"title":"Controlled release","reference":{"kind":"magnet","uri":self.reference},
@@ -157,6 +160,13 @@ async def verify(args, folder):
             second_worker = device_module.Worker(http, origin, second["device_token"], second_app)
             assert await first_worker.post("/device/heartbeat")
             assert await second_worker.post("/device/heartbeat")
+            second_trx.fail_search = True
+            error_job = await request("POST","/api/search",auth(29),{"device":other,"query":"Sintel"}, expected=202)
+            assert await second_worker.once()
+            error = await request("GET","/api/jobs/"+error_job["pending"],auth(29))
+            assert error == {"error":"torrentx_unavailable"}
+            assert await second_worker.post("/device/heartbeat")
+            second_trx.calls.clear()
             queued = await request("POST","/api/search",auth(18),{"device":pc,"query":"Sintel"}, expected=202)
             job_url = "/api/jobs/" + queued["pending"]
             await request("GET",job_url,auth(29),expected=404)

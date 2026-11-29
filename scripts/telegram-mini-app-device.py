@@ -66,7 +66,9 @@ class Worker:
             return {"error":"provider_confirmation_required"}
         except web.HTTPBadRequest:
             return {"error":"invalid_request"}
-        except (ToolError, OSError):
+        except web.HTTPTooManyRequests:
+            return {"error":"device_busy"}
+        except (web.HTTPBadGateway, ToolError, OSError):
             return {"error":"torrentx_unavailable"}
         return {"error":"unsupported_operation"}
 
