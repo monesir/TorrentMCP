@@ -25,7 +25,7 @@ static EPISODES: LazyLock<Regex> = LazyLock::new(|| {
 static X_EPISODES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b([0-9]{1,2})x([0-9]{2})(?:-([0-9]{2}))?\b").unwrap());
 static PART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:part|pt)[ ._-]*([0-9]{1,2}|iii|ii|iv|vi|vii|viii|ix|x|v)\b").unwrap()
+    Regex::new(r"(?i)\b(?:part|pt)[ ._-]*([0-9]{1,2}|iii|ii|iv|vi|vii|viii|ix|x|v|i)\b").unwrap()
 });
 static RESOLUTION: LazyLock<Regex> = LazyLock::new(|| {
     // Russian trackers often type the suffix in Cyrillic: "1080р" (U+0440), "4К".
@@ -61,6 +61,7 @@ fn part_number(token: &str) -> Option<u16> {
         .parse()
         .ok()
         .or_else(|| match token.to_ascii_lowercase().as_str() {
+            "i" => Some(1),
             "ii" => Some(2),
             "iii" => Some(3),
             "iv" => Some(4),
@@ -212,9 +213,16 @@ pub(super) fn extract_release(
         let mut title_ranges = Vec::new();
         let mut range_evidence = Vec::new();
         let mut record_range = |start: &str, end: Option<&str>, token: &str, rule: &str| {
-            let start: u16 = start.parse().unwrap_or(0);
-            let end = end.and_then(|value| value.parse().ok()).unwrap_or(start);
-            if start == 0 || start > end || end > 9999 {
+            let Ok(start) = start.parse::<u16>() else {
+                analysis.issues.push("invalid_episode_range".into());
+                return;
+            };
+            let end = end.map_or(Ok(start), str::parse::<u16>);
+            let Ok(end) = end else {
+                analysis.issues.push("invalid_episode_range".into());
+                return;
+            };
+            if start > end || end > 9999 {
                 analysis.issues.push("invalid_episode_range".into());
                 return;
             }
@@ -457,5 +465,22 @@ mod tests {
         assert!(result.year.claims.is_empty());
         assert!(result.season.claims.is_empty());
         assert_eq!(result.resolution.claims.iter().map(|claim| claim.value).collect::<Vec<_>>(), [2160]);
+    }
+
+    #[test]
+    fn episode_zero_is_a_valid_explicit_target_and_claim() {
+        let request: AnalysisRequest = serde_json::from_value(serde_json::json!({
+            "target":{"title":"Work","season":2,"episodes":{"start":0,"end":0}}
+        })).unwrap();
+        request.validate().unwrap();
+        let result = extract("Work S02E00 1080p");
+        assert_eq!(result.episodes.claims[0].value, vec![EpisodeRange { start:0, end:0 }]);
+    }
+
+    #[test]
+    fn reads_unicode_dash_in_compact_episode_ranges_and_roman_part_one() {
+        let result = extract("Work Part I S02E01–E03 1080p");
+        assert_eq!(result.part.claims[0].value, 1);
+        assert!(result.episodes.claims[0].value.contains(&EpisodeRange { start:1, end:3 }));
     }
 }

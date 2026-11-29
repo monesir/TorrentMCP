@@ -175,7 +175,7 @@ impl AnalysisRequest {
                 .part
                 .is_some_and(|number| !(1..=99).contains(&number))
             || self.target.episodes.is_some_and(|range| {
-                range.start == 0 || range.start > range.end || range.end > 9999
+                range.start > range.end || range.end > 9999
             })
         {
             return Err(invalid(

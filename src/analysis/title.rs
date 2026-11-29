@@ -57,6 +57,8 @@ pub(super) fn normalize_title(raw: &str, source_id: &str) -> AnalyzedTitle {
         .map(|character| {
             if character.is_control() || character == '_' {
                 ' '
+            } else if matches!(character, '–' | '—' | '−') {
+                '-'
             } else {
                 normalize_digit(character)
             }
