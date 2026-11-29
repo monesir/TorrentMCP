@@ -73,3 +73,11 @@ subtitle matching from 5.52 to 2.83 ms for a constant offset (48.7%) and from
 5.58 to 2.84 ms for FPS drift (49.2%). The entire report matched and the
 fixture asserted the expected verdicts. Reproduce with `perf_subtitle_match`
 and `--modes offset drift`. See `subtitle-votes.json`.
+
+
+Initial MCP instructions fell from 1,177 to 442 tokens with `o200k_base`
+(62.45%) and from 1,174 to 443 with `cl100k_base` (62.27%), measured with
+tiktoken 0.12.0 on `ssh pc`. Counts cover the existing initialization
+instruction text once and exclude tool schemas, results, and client overhead.
+The edit changes instructions only, preserving tool definitions and data
+contracts. These are reference tokenizers. See `mcp-instructions-tokens.json`.
