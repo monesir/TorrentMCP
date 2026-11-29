@@ -85,17 +85,28 @@ pub struct TorrentFile {
 }
 
 pub fn media_kind(path: &str) -> &'static str {
-    match path
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "mkv" | "mp4" | "m4v" | "avi" | "m2ts" | "ts" | "webm" | "mov" | "mpg" | "mpeg" => "video",
-        "wav" | "flac" | "ogg" | "m4a" | "mp3" | "aac" => "audio",
-        "srt" | "ass" | "ssa" | "sub" | "vtt" => "subtitle",
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let extension = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+    match extension.to_ascii_lowercase().as_str() {
+        "mkv" | "mp4" | "m4v" | "avi" | "m2ts" | "mts" | "ts" | "webm" | "mov" | "mpg" | "mpeg" | "vob" | "wmv" => "video",
+        "wav" | "flac" | "ogg" | "opus" | "m4a" | "m4b" | "mp3" | "aac" | "alac" => "audio",
+        "srt" | "ass" | "ssa" | "sub" | "vtt" | "sup" => "subtitle",
         _ => "other",
+    }
+}
+
+#[cfg(test)]
+mod media_kind_tests {
+    use super::*;
+
+    #[test]
+    fn requires_filename_extension_and_recognizes_additional_media_types() {
+        assert_eq!(media_kind("mp4"), "other");
+        assert_eq!(media_kind(r"Outer.mp4\file"), "other");
+        assert_eq!(media_kind("Episode.MTS"), "video");
+        assert_eq!(media_kind("Book.m4b"), "audio");
+        assert_eq!(media_kind("Dialogue.opus"), "audio");
+        assert_eq!(media_kind("Arabic.sup"), "subtitle");
     }
 }
 
@@ -145,7 +156,7 @@ impl TorrentCatalog {
                     || !safe_components(&f.path)
                     || !paths.insert(f.path.to_ascii_lowercase())
                     || f.size_bytes > 16 * 1024u64.pow(4)
-                    || f.media_kind != media_kind(&f.path)
+                    || !catalog_kind_matches(f)
             })
         {
             return Err(SearchError::InvalidRequest(
@@ -192,6 +203,15 @@ impl TorrentCatalog {
                 )
             })
     }
+}
+
+fn catalog_kind_matches(file: &TorrentFile) -> bool {
+    file.media_kind == media_kind(&file.path)
+        || (file.media_kind == "other"
+            && file.path.rsplit_once('.').is_some_and(|(_, ext)| {
+                matches!(ext.to_ascii_lowercase().as_str(),
+                    "mts" | "vob" | "wmv" | "opus" | "m4b" | "alac" | "sup")
+            }))
 }
 
 /// Fill a magnet's omitted `info_hash_v1` from its `btih`, so a pasted magnet
