@@ -46,3 +46,9 @@ digest are in `episode-coverage.json`.
 A shared scan for release format and source provenance was rejected after
 paired measurements (1.4% strict and 2.7% unrestricted on the local analysis
 fixture, with no end-to-end search gain established). See `source-tags.json`.
+
+
+Precomputing seeders for result ranking was rejected. On replay with 20
+synthetic sources, 400 merged rows took 4.424 ms before and 4.431 ms after.
+On one source it regressed from 0.199 to 0.215 ms. Full output digests matched.
+The fixture is `perf_search_engine` and the evidence is `engine-ranked.json`.
