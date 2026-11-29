@@ -401,8 +401,9 @@ fn download_file(file: &Value, link: &Value) -> ProviderResult<DownloadFile> {
         .as_str()
         .ok_or("Provider returned invalid file path")?;
     let name = path
-        .rsplit('/')
+        .rsplit(['/', '\\'])
         .next()
+        .filter(|name| !name.is_empty())
         .ok_or("Provider returned invalid file path")?;
     Ok(DownloadFile {
         name: name.to_owned(),
@@ -414,23 +415,21 @@ fn choose_media<'a>(
     files: impl IntoIterator<Item = &'a Value>,
     selection: Selection<'_>,
 ) -> ProviderResult<Vec<&'a Value>> {
-    const EXTENSIONS: [&str; 6] = [".mkv", ".mp4", ".avi", ".ts", ".m2ts", ".webm"];
-    let media = files
+    let kind = |file: &Value| crate::torrent::media_kind(file["path"].as_str().unwrap_or_default());
+    let mut media = files
         .into_iter()
-        .filter(|file| {
-            let path = file["path"]
-                .as_str()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            EXTENSIONS.iter().any(|suffix| path.ends_with(suffix))
-        })
+        .filter(|file| matches!(kind(file), "video" | "audio"))
         .collect::<Vec<_>>();
     if let Some(paths) = selection.paths {
+        let mut selected_paths = std::collections::HashSet::new();
         return paths
             .iter()
             .map(|value| {
                 let error = "A selected file does not uniquely match the provider manifest";
                 let path = value.as_str().ok_or(error)?.trim_start_matches('/');
+                if !selected_paths.insert(path) {
+                    return Err("Choose each provider file only once");
+                }
                 let mut matches = media.iter().copied().filter(|file| {
                     file["path"]
                         .as_str()
@@ -443,6 +442,9 @@ fn choose_media<'a>(
                 Ok(matched)
             })
             .collect();
+    }
+    if media.iter().any(|file| kind(file) == "video") {
+        media.retain(|file| kind(file) == "video");
     }
     if selection.all_media && media.is_empty() {
         return Err("No media files are present");
@@ -458,6 +460,32 @@ fn choose_media<'a>(
 mod tests {
     use super::super::tests::mock;
     use super::*;
+
+    #[test]
+    fn provider_download_accepts_audio_and_extended_video_formats() {
+        let files = [json!({"path":"A/Film.MOV"}), json!({"path":"A/Commentary.opus"})];
+        let explicit = [json!("A/Commentary.opus")];
+        let chosen = choose_media(&files, Selection { paths:Some(&explicit), all_media:false }).unwrap();
+        assert_eq!(chosen, [&files[1]]);
+        let automatic = Selection { paths:None, all_media:false };
+        assert_eq!(choose_media(&files, automatic).unwrap(), [&files[0]]);
+        assert_eq!(choose_media(&files[1..], automatic).unwrap(), [&files[1]]);
+    }
+
+    #[test]
+    fn provider_file_selection_rejects_duplicate_path_spelling() {
+        let files = [json!({"path":"A/Film.mkv"})];
+        let paths = [json!("A/Film.mkv"), json!("/A/Film.mkv")];
+        assert!(choose_media(&files, Selection { paths:Some(&paths), all_media:false }).is_err());
+    }
+
+    #[test]
+    fn provider_download_uses_only_the_basename_on_windows_style_manifests() {
+        let link = json!("https://fixture.invalid/video");
+        let file = download_file(&json!({"path":r"Folder\Film.mkv"}), &link).unwrap();
+        assert_eq!(file.name, "Film.mkv");
+        assert!(download_file(&json!({"path":r"Folder\"}), &link).is_err());
+    }
 
     #[tokio::test]
     async fn torbox_adds_once_and_gets_only_the_selected_file_link() {
