@@ -90,3 +90,9 @@ already present in the magnet. Reconstructing that field from the preserved
 trackers, cache states, preferences and constraints. Separately verified that
 mixed, conflicting and unmatched identities retain the supplied field. The
 full view is unchanged. See `search-reference-tokens.json`.
+
+
+Reusing the clipped reference and its duration for all offset candidates
+lowered the constant-offset fixture from 2.808 to 2.479 ms (11.7%) and FPS
+drift from 2.795 to 2.492 ms (10.8%). Each complete output digest matched.
+The baseline includes the histogram change. See `subtitle-clipped.json`.

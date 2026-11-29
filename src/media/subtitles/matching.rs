@@ -26,30 +26,37 @@ fn merge(cues: impl Iterator<Item = Cue>) -> Vec<Cue> {
     merged
 }
 
-fn score(reference: &[Cue], candidate: &[Cue], window: &Window, offset: f64) -> (f64, usize) {
-    let clip = |c: Cue| Cue {
-        start: c.start.max(window.start),
-        end: c.end.min(window.end),
-    };
-    let a = merge(
-        reference
-            .iter()
-            .copied()
-            .filter(|c| c.start < window.end && c.end > window.start)
-            .map(clip),
-    );
-    let b = merge(
-        candidate
-            .iter()
+fn clipped_cues(cues: impl Iterator<Item = Cue>, window: &Window) -> Vec<Cue> {
+    merge(
+        cues.filter(|c| c.start < window.end && c.end > window.start)
             .map(|c| Cue {
-                start: c.start + offset,
-                end: c.end + offset,
-            })
-            .filter(|c| c.start < window.end && c.end > window.start)
-            .map(clip),
+                start: c.start.max(window.start),
+                end: c.end.min(window.end),
+            }),
+    )
+}
+
+fn cue_length(cues: &[Cue]) -> f64 {
+    cues.iter().map(|c| c.end - c.start).sum()
+}
+
+fn score(
+    reference: &[Cue],
+    clipped_reference: &[Cue],
+    reference_length: f64,
+    candidate: &[Cue],
+    window: &Window,
+    offset: f64,
+) -> (f64, usize) {
+    let a = clipped_reference;
+    let b = clipped_cues(
+        candidate.iter().map(|c| Cue {
+            start: c.start + offset,
+            end: c.end + offset,
+        }),
+        window,
     );
-    let length = |cues: &[Cue]| cues.iter().map(|c| c.end - c.start).sum::<f64>();
-    let total = length(&a) + length(&b);
+    let total = reference_length + cue_length(&b);
     if total <= 0.0 {
         return (0.0, 0);
     }
@@ -136,11 +143,20 @@ fn fit(
     if !peaks.iter().any(|(bin, _)| *bin == 0) {
         peaks.push((0, 0));
     }
+    let clipped_reference = clipped_cues(reference.iter().copied(), window);
+    let reference_length = cue_length(&clipped_reference);
     let mut fits = peaks
         .into_iter()
         .map(|(bin, _)| {
             let offset = bin as f64 / 10.0;
-            let (score, matched) = score(reference, &candidate, window, offset);
+            let (score, matched) = score(
+                reference,
+                &clipped_reference,
+                reference_length,
+                &candidate,
+                window,
+                offset,
+            );
             Fit {
                 offset,
                 score,
