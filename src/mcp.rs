@@ -336,6 +336,28 @@ impl Shared {
     }
 
     async fn call(&self, tool: &str, arguments: Value, cancel: CancellationToken) -> Value {
+        if tool == "read_batch" {
+            let calls = match read_batch_input(arguments) {
+                Ok(calls) => calls,
+                Err(error) => return tool_error(error),
+            };
+            let results = futures_util::future::join_all(calls.iter().map(|call| {
+                let cancel = cancel.child_token();
+                async move {
+                    let reply = Box::pin(self.call(&call.tool, call.arguments.clone(), cancel)).await;
+                    let result = reply.get("structuredContent").cloned().unwrap_or_else(|| {
+                        let text = reply["content"][0]["text"].as_str().unwrap_or_default();
+                        serde_json::from_str(text).unwrap_or_else(|_| json!(text))
+                    });
+                    json!({"id":call.id,"tool":call.tool,"is_error":reply["isError"] == true,"result":result})
+                }
+            })).await;
+            let errors = results.iter().filter(|result| result["is_error"] == true).count();
+            let failed = errors == results.len();
+            let report = json!({"state":if failed {"failed"}
+                else if errors > 0 {"partial"} else {"completed"}, "results":results});
+            return json!({"content":[{"type":"text","text":report.to_string()}],"isError":failed});
+        }
         // Presentation controls never reach the executor or change a page cursor.
         let (arguments, native_view) = if matches!(tool,
             "search_page" | "search_start" | "search_status" | "search_cancel" |
@@ -380,7 +402,7 @@ impl Shared {
         if matches!(tool, "search_start" | "search_status" | "search_cancel") {
             let value = match tool {
                 "search_start" => self.searches.start(arguments, self.sources.clone(), &self.shutdown),
-                "search_status" => self.searches.status(arguments, false),
+                "search_status" => self.searches.status_wait(arguments, cancel).await,
                 _ => self.searches.status(arguments, true),
             };
             return native_view_result(tool, value, native_view);
@@ -545,8 +567,46 @@ fn native_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
 }
 
-const TOOL_NAMES: [&str; 24] = [
+const BATCH_READ_TOOLS: [&str; 8] = [
+    "search", "torrent_files", "inspect_torrent", "inspect_stream", "provider_files",
+    "subtitle_search", "subtitle_tracks", "execution_status",
+];
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadBatchInput {
+    calls: Vec<ReadCall>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadCall {
+    id: String,
+    tool: String,
+    arguments: Value,
+}
+
+fn read_batch_input(arguments: Value) -> Result<Vec<ReadCall>, &'static str> {
+    let input: ReadBatchInput = serde_json::from_value(arguments)
+        .map_err(|_| "read_batch expects calls with id, tool and arguments")?;
+    if !(1..=4).contains(&input.calls.len()) {
+        return Err("read_batch accepts 1 to 4 independent calls");
+    }
+    let mut ids = std::collections::HashSet::new();
+    for call in &input.calls {
+        if call.id.is_empty() || call.id.len() > 64 || !ids.insert(&call.id) {
+            return Err("Each read_batch call needs a unique id of 1 to 64 bytes");
+        }
+        if !BATCH_READ_TOOLS.contains(&call.tool.as_str()) || !call.arguments.is_object() {
+            return Err("Each read_batch call must specify an allowed read tool and an arguments object");
+        }
+    }
+    Ok(input.calls)
+}
+
+const TOOL_NAMES: [&str; 25] = [
     "find",
+    "read_batch",
     "search",
     "torrent_files",
     "inspect_torrent",
@@ -814,13 +874,27 @@ fn tools() -> Value {
         .as_array_mut()
         .unwrap()
         .push(json!({"name":"subtitle_tracks","description":"List embedded subtitle tracks of ONE selected Matroska video using bounded container headers, without FFprobe/video/audio packet probing. Gives global index, codec, language/title tags and dispositions so YOU choose a full-dialogue timing reference. Does not choose a track or verify language/synchronization/quality. Unsupported containers remain explicit; no automatic full inspection. Supply source directly, not a boolean comparison flag.","inputSchema":crate::media::subtitles::tracks_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}}));
+    result.as_array_mut().unwrap().insert(1, json!({
+        "name":"read_batch",
+        "description":"Run 1–4 independent reads concurrently in one tool call. Use when checking multiple chosen candidates, or when subtitle and file lookups already have independent inputs. Results retain input order and each call's evidence or error. Arguments match the named tool. No dependent steps, file writes, release selection or download.",
+        "inputSchema":{"type":"object","additionalProperties":false,"required":["calls"],"properties":{
+            "calls":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object",
+                "additionalProperties":false,"required":["id","tool","arguments"],"properties":{
+                    "id":{"type":"string","minLength":1,"maxLength":64},
+                    "tool":{"type":"string","enum":BATCH_READ_TOOLS},
+                    "arguments":{"type":"object"}
+                }
+            }}
+        }},
+        "annotations":{"readOnlyHint":true,"openWorldHint":true}
+    }));
     result.as_array_mut().unwrap()
         .push(json!({"name":"prepare_subtitles","description":"Optional shortcut after YOU choose the release, embedded full-dialogue stream and 1..8 external subtitle records. Downloads selected candidates, optionally repairs diagnosed encoding only with repair_encoding=true, then compares all ready files against one bounded cached native reference. Keeps candidate IDs and per-stage failures/ZIP selections. Never searches, selects a winner, shifts timing, downloads the video or plays it. Existing independent tools remain available.","inputSchema":crate::subtitle_preparation::schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true},"outputSchema":{"type":"object","properties":{"state":{"type":"string"}},"required":["state"],"additionalProperties":true}}));
-    result.as_array_mut().unwrap().insert(8, json!({"name":"subtitle_extract","description":"Extract ONE explicitly selected embedded ASS/SSA/SubRip track from a Matroska file into a NEW local file. Supply source directly, global stream_index from subtitle_tracks, matching output extension, and optional time/read budgets. Reads all indexed subtitle blocks and reports index coverage separately: complete_track_verified remains false because Cues and packet-count tags cannot prove completeness. Missing/inconsistent indexes or unsupported codecs fail explicitly with no partial output. Preserves ASS styling/text and container timestamps; no full-video scan, OCR, translation, font extraction or synchronization.","inputSchema":crate::media::subtitles::extract_schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true}}));
+    result.as_array_mut().unwrap().insert(9, json!({"name":"subtitle_extract","description":"Extract ONE explicitly selected embedded ASS/SSA/SubRip track from a Matroska file into a NEW local file. Supply source directly, global stream_index from subtitle_tracks, matching output extension, and optional time/read budgets. Reads all indexed subtitle blocks and reports index coverage separately: complete_track_verified remains false because Cues and packet-count tags cannot prove completeness. Missing/inconsistent indexes or unsupported codecs fail explicitly with no partial output. Preserves ASS styling/text and container timestamps; no full-video scan, OCR, translation, font extraction or synchronization.","inputSchema":crate::media::subtitles::extract_schema(),"annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true}}));
     result.as_array_mut().unwrap().push(crate::paged_search::schema(analysis.clone()));
     result.as_array_mut().unwrap().extend([
         json!({"name":"search_start","description":"Start an agent-controlled progressive search. Returns job_id immediately. search_status returns completed-source results. TorBox cache is resolved once at the end; cache.mode only withholds rows until checked. Same strict filters as search. No automatic release choice, inspection or download. At most 4 active jobs; finished jobs expire after 300s.","inputSchema":{"type":"object","properties":{"search":search,"analysis":analysis,"limits":search_limits,"cache":crate::torbox_cache::search_schema(),"max_results":{"type":"integer","minimum":1,"maximum":200,"default":20}},"required":["search","analysis"],"additionalProperties":false}}),
-        json!({"name":"search_status","description":"Read a progressive search snapshot. pending_sources and partial disclose incomplete coverage. Results/ranks can change as more sources finish. Agent chooses whether to wait or cancel. Unknown/expired IDs never repeat a search.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}),
+        json!({"name":"search_status","description":"Read a progressive search snapshot. Set wait_ms up to 20000 to wait for completion or the deadline in one call. pending_sources and partial disclose incomplete coverage. Results/ranks can change as more sources finish. Agent chooses whether to wait or cancel. Unknown/expired IDs never repeat a search.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"},"wait_ms":{"type":"integer","minimum":0,"maximum":20000}},"required":["job_id"],"additionalProperties":false},"annotations":{"readOnlyHint":true,"openWorldHint":false}}),
         json!({"name":"search_cancel","description":"Cancel only this search job, retaining completed-source results. Cancelling is explicit; it does not select a release or cancel any download.","inputSchema":{"type":"object","properties":{"job_id":{"type":"string"}},"required":["job_id"],"additionalProperties":false}}),
     ]);
     result.as_array_mut().unwrap().push(json!({"name":"request_state","description":"Save/resume agent-authored work identity, criteria, chosen torrent/provider/local file and execution job IDs across MCP restarts. Never searches, selects or executes. create/read/update/list/archive; updates require expected_revision. Optional local artifact paths are hash-stamped; reads flag changed/missing files and evidence from another selection. Stage completed is an agent assertion, not execution or synchronization proof. No keys, signed URLs or raw reports. Archive keeps artifacts and immutable revision history.","inputSchema":crate::request_state::schema(search,analysis),"annotations":{"destructiveHint":false,"openWorldHint":false}}));

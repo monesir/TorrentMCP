@@ -62,6 +62,7 @@ struct Job {
     started: Instant,
     cancel: CancellationToken,
     state: Mutex<State>,
+    completed: tokio::sync::Notify,
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -161,6 +162,7 @@ impl Searches {
                 error: None,
                 final_result: None,
             }),
+            completed: tokio::sync::Notify::new(),
             task: Mutex::new(None),
         });
         jobs.insert(id.clone(), job.clone());
@@ -214,6 +216,8 @@ impl Searches {
             }
             state.finished = Some(Instant::now());
             state.revision += 1;
+            drop(state);
+            running.completed.notify_waiters();
         });
         *job.task.lock().unwrap() = Some(task);
         drop(jobs);
@@ -244,6 +248,32 @@ impl Searches {
             job.cancel.cancel();
         }
         self.snapshot(&input.job_id, &job)
+    }
+
+    pub(crate) async fn status_wait(&self, mut args: Value, cancel: CancellationToken) -> Value {
+        let wait_ms = match args.as_object_mut().and_then(|args| args.remove("wait_ms")) {
+            None => return self.status(args, false),
+            Some(value) => match value.as_u64() {
+                Some(ms @ 0..=20_000) => ms,
+                _ => return failure("wait_ms must be 0..20000"),
+            },
+        };
+        let Ok(input) = serde_json::from_value::<JobId>(args.clone()) else {
+            return self.status(args, false);
+        };
+        let job = self.jobs.lock().unwrap().get(&input.job_id).cloned();
+        if let Some(job) = job.filter(|_| wait_ms > 0) {
+            // Register before inspecting state so completion cannot be missed.
+            let completed = job.completed.notified();
+            if job.state.lock().unwrap().finished.is_none() {
+                tokio::select! {
+                    _ = completed => {},
+                    _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {},
+                    _ = cancel.cancelled() => return failure("Status wait cancelled; search keeps running"),
+                }
+            }
+        }
+        self.status(args, false)
     }
 
     fn snapshot(&self, id: &str, job: &Job) -> Value {
