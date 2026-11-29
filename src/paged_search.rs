@@ -57,7 +57,7 @@ mod tests {
             let rows = if page == 1 {
                 vec![(1, "Work.1080p.WEB-DL")]
             } else {
-                vec![(1, "Work.1080p.WEB-DL"), (2, "Work.2160p.BluRay.REMUX")]
+                vec![(1, "Work.2160p.BluRay.REMUX")]
             };
             Ok(SearchPage {
                 results: rows
@@ -150,12 +150,20 @@ mod tests {
             .await;
         assert_eq!(stale["state"], "failed");
     }
+
+    #[test]
+    fn page_identity_matches_web_and_magnet_for_the_same_infohash() {
+        let hash = "c".repeat(40);
+        let web = json!({"reference":{"uri":format!("https://example.org/download/{}.torrent", hash.to_uppercase())}});
+        let magnet = json!({"reference":{"uri":"magnet:?xt=urn:btih:fixture","info_hash_v1":hash}});
+        assert_eq!(page_identity(&web), page_identity(&magnet));
+    }
 }
 fn timeout() -> u64 {
     20
 }
 pub(crate) fn schema(analysis: Value) -> Value {
-    json!({"name":"search_page","description":"Fetch one real source page, then continue using next_cursor. Supports native nyaasi, sukebeisi and limetorrents. Initial call requires exactly one search.sources ID and analysis. Continuation accepts only cursor and preserves query, filters and cache. Each batch is ranked separately. Even zero matching results can have another page. Retrying retry_cursor replays the last successful page. Cursors expire after 600 seconds or server restart and can be evicted after eight sessions. Search and release selection remain agent-owned.",
+    json!({"name":"search_page","description":"Fetch one real source page, then continue using next_cursor. Supports native nyaasi, sukebeisi and limetorrents. Initial call requires exactly one search.sources ID and analysis. Continuation accepts only cursor and preserves query, filters and cache. Each batch is ranked separately. Only returned matching rows are deduplicated across pages. Even zero matching results can have another page. Retrying retry_cursor replays the last successful page. Cursors expire after 600 seconds or server restart and can be evicted after eight sessions. Search and release selection remain agent-owned.",
         "inputSchema":{"type":"object","properties":{
             "cursor":{"type":"string"},
             "search":{"type":"object","properties":{"query":{"type":"string"},"category":{"type":"string","default":"all"},"sources":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":1}},"required":["query","sources"],"additionalProperties":false},
@@ -164,6 +172,16 @@ pub(crate) fn schema(analysis: Value) -> Value {
             "timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":20}},
             "oneOf":[{"required":["cursor"]},{"required":["search","analysis"]}],"additionalProperties":false}})
 }
+fn page_identity(row: &Value) -> Option<String> {
+    let reference = &row["reference"];
+    let uri = reference["uri"].as_str()?;
+    Some(
+        reference["info_hash_v1"].as_str().map(str::to_ascii_lowercase)
+            .or_else(|| crate::reference::info_hash_in_url(uri))
+            .unwrap_or_else(|| uri.to_owned()),
+    )
+}
+
 struct State {
     page: u32,
     seen: HashSet<String>,
@@ -296,7 +314,7 @@ impl Pages {
             result=tokio::time::timeout(Duration::from_secs(q.timeout_seconds),session.source.search_page(&q.search,requested))=>
                 result.map_err(|_|"Page timed out".to_owned()).and_then(|result|result.map_err(|e|e.to_string())),
         };
-        let mut page = match fetched {
+        let page = match fetched {
             Ok(page) => page,
             Err(error) => {
                 return Ok(
@@ -313,22 +331,6 @@ impl Pages {
             return Err("Source page exceeds the result or byte limit".into());
         }
         let raw = page.results.len();
-        let mut additions = HashSet::new();
-        page.results.retain(|r| {
-            let identity = match &r.reference {
-                crate::TorrentReference::Magnet {
-                    info_hash_v1: Some(hash),
-                    ..
-                } => hash.to_ascii_lowercase(),
-                other => other.uri().to_owned(),
-            };
-            !state.seen.contains(&identity) && additions.insert(identity)
-        });
-        let new_bytes: usize = additions.iter().map(String::len).sum();
-        if state.seen.len() + additions.len() > 10_000 || state.seen_bytes + new_bytes > 1024 * 1024
-        {
-            return Err("Retention limit reached; narrow the query".into());
-        }
         let report = SourceReport {
             source_id: session.source.descriptor().id.clone(),
             status: SourceStatus::Completed,
@@ -351,9 +353,21 @@ impl Pages {
             analyze_report(found, q.analysis.clone()).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
+        if let Some(rows) = analyzed["results"].as_array_mut() {
+            rows.retain(|row| page_identity(row).is_some_and(|id| !state.seen.contains(&id)));
+        }
         enrich_search(&mut analyzed, q.cache, cancel.clone()).await;
         if cancel.is_cancelled() {
             return Err("Page cancelled; retry the same cursor".into());
+        }
+        let mut additions = HashSet::new();
+        if let Some(rows) = analyzed["results"].as_array_mut() {
+            rows.retain(|row| page_identity(row).is_some_and(|id| additions.insert(id)));
+        }
+        let new_bytes: usize = additions.iter().map(String::len).sum();
+        if state.seen.len() + additions.len() > 10_000 || state.seen_bytes + new_bytes > 1024 * 1024
+        {
+            return Err("Retention limit reached; narrow the query".into());
         }
         let has_more = page.has_more && requested < 1000;
         let output = json!({"state":"completed","source_id":session.source.descriptor().id,"page":requested,
