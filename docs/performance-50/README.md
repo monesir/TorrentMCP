@@ -28,3 +28,9 @@ with `--modes median media_kind` after building `perf_torrent_catalog`.
 | Classify media type across the catalog | 0.2958 ms | 0.0663 ms | 77.6% | Same media type for every entry |
 
 Durations are medians on `ssh pc`. Raw timings and digests are in `catalog.json`.
+
+
+The ASCII case-folding change was compared against the prepared-alias build
+using a fresh alternating run. Strict analysis improved from 21.49 to
+18.47 ms (14.0%). Unrestricted analysis improved from 16.45 to 13.49 ms
+(18.0%). Both report digests matched. Raw evidence is in `ascii-fold.json`.

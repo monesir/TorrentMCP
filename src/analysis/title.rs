@@ -84,6 +84,9 @@ fn words(text: &str) -> Vec<(usize, usize, String)> {
 
 /// Lowercase without diacritics, so "Shōgun" and "Shogun" compare equal.
 fn fold(word: &str) -> String {
+    if word.is_ascii() {
+        return word.to_ascii_lowercase();
+    }
     word.nfd()
         .filter(|character| !unicode_normalization::char::is_combining_mark(*character))
         .collect::<String>()
