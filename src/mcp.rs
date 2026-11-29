@@ -325,7 +325,7 @@ impl Shared {
                     .insert(key.clone(), token.clone());
                 let shared = self.clone();
                 Some(async move {
-                    let result = shared.call(&name, arguments, token).await;
+                    let result = shared.call(&name, arguments, token).await.into_wire();
                     shared.calls.lock().unwrap().remove(&key);
                     shared.send(result_reply(id, result));
                 })
@@ -341,7 +341,7 @@ impl Shared {
         }
     }
 
-    async fn call(&self, tool: &str, arguments: Value, cancel: CancellationToken) -> Value {
+    async fn call(&self, tool: &str, arguments: Value, cancel: CancellationToken) -> ToolReply {
         if tool == "read_batch" {
             let calls = match read_batch_input(arguments) {
                 Ok(calls) => calls,
@@ -351,11 +351,8 @@ impl Shared {
                 let cancel = cancel.child_token();
                 async move {
                     let reply = Box::pin(self.call(&call.tool, call.arguments, cancel)).await;
-                    let result = reply.get("structuredContent").cloned().unwrap_or_else(|| {
-                        let text = reply["content"][0]["text"].as_str().unwrap_or_default();
-                        serde_json::from_str(text).unwrap_or_else(|_| json!(text))
-                    });
-                    (index, json!({"id":call.id,"tool":call.tool,"is_error":reply["isError"] == true,"result":result}))
+                    let (failed, payload) = reply.into_batch();
+                    (index, json!({"id":call.id,"tool":call.tool,"is_error":failed,"result":payload}))
                 }
             }).buffer_unordered(MAX_BATCH_PARALLEL).collect::<Vec<_>>().await;
             indexed_results.sort_unstable_by_key(|(index, _)| *index);
@@ -364,7 +361,7 @@ impl Shared {
             let failed = errors == results.len();
             let report = json!({"state":if failed {"failed"}
                 else if errors > 0 {"partial"} else {"completed"}, "results":results});
-            return json!({"content":[{"type":"text","text":report.to_string()}],"isError":failed});
+            return ToolReply::json(report, failed, false);
         }
         // Presentation controls never reach the executor or change a page cursor.
         let (mut arguments, native_view) = if matches!(tool,
@@ -383,7 +380,10 @@ impl Shared {
             return native_result(crate::torbox_cache::call(arguments, cancel).await);
         }
         if tool == crate::mcp_dashboard::NAME {
-            return crate::mcp_dashboard::call(arguments).unwrap_or_else(tool_error);
+            return match crate::mcp_dashboard::call(arguments) {
+                Ok(wire) => ToolReply::Prebuilt(wire),
+                Err(error) => tool_error(error),
+            };
         }
         if tool == "provider_library" {
             return native_result(crate::provider_library::call(arguments, cancel).await);
@@ -447,7 +447,7 @@ impl Shared {
             )
             .await;
             let failed = matches!(value["state"].as_str(), Some("failed" | "cancelled"));
-            return json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed});
+            return ToolReply::json(value, failed, true);
         }
         if crate::execution::TOOLS.contains(&tool) {
             let value = self
@@ -462,7 +462,7 @@ impl Shared {
                 value["state"].as_str(),
                 Some("failed" | "cancelled" | "executor_timeout")
             );
-            return json!({"content":[{"type":"text","text":serde_json::to_string(&value).unwrap_or_default()}],"structuredContent":value,"isError":failed});
+            return ToolReply::json(value, failed, true);
         }
         let Value::Object(mut arguments) = arguments else {
             return tool_error("Tool arguments must be a JSON object");
@@ -574,8 +574,7 @@ impl Shared {
             }
         }
         preferences::annotate_search(&mut value, rank_by);
-        let text = serde_json::to_string(&value).unwrap_or_default();
-        json!({"content": [{"type": "text", "text": text}], "isError": failed})
+        ToolReply::json(value, failed, false)
     }
 }
 
@@ -596,7 +595,7 @@ fn take_view(mut arguments: Value) -> Result<(Value, View), &'static str> {
     Ok((arguments, view))
 }
 
-fn native_view_result(tool: &str, mut value: Value, view: View) -> Value {
+fn native_view_result(tool: &str, mut value: Value, view: View) -> ToolReply {
     if view == View::Compact {
         compact_native(tool, &mut value);
     }
@@ -642,13 +641,48 @@ fn error_reply(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-fn tool_error(message: &str) -> Value {
-    json!({"content": [{"type": "text", "text": message}], "isError": true})
+enum ToolReply {
+    Json { payload: Value, failed: bool, structured: bool },
+    Error(String),
+    Prebuilt(Value),
 }
 
-fn native_result(value: Value) -> Value {
+impl ToolReply {
+    fn json(payload: Value, failed: bool, structured: bool) -> Self {
+        Self::Json { payload, failed, structured }
+    }
+
+    fn into_wire(self) -> Value {
+        match self {
+            Self::Json { payload, failed, structured } => {
+                let text = payload.to_string();
+                let mut reply = json!({"content":[{"type":"text","text":text}],"isError":failed});
+                if structured {
+                    reply["structuredContent"] = payload;
+                }
+                reply
+            }
+            Self::Error(message) => json!({"content":[{"type":"text","text":message}],"isError":true}),
+            Self::Prebuilt(wire) => wire,
+        }
+    }
+
+    fn into_batch(self) -> (bool, Value) {
+        match self {
+            Self::Json { payload, failed, .. } => (failed, payload),
+            Self::Error(message) => (true, Value::String(message)),
+            Self::Prebuilt(_) => (true, json!("Unsupported reply type in read_batch")),
+        }
+    }
+}
+
+fn tool_error(message: &str) -> ToolReply {
+    ToolReply::Error(message.into())
+}
+
+fn native_result(value: Value) -> ToolReply {
     let failed = value["state"] == "failed";
-    json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
+    ToolReply::json(value, failed, true)
 }
 
 const BATCH_READ_TOOLS: [&str; 14] = [
@@ -685,6 +719,9 @@ fn read_batch_input(arguments: Value) -> Result<Vec<ReadCall>, &'static str> {
         }
         if !BATCH_READ_TOOLS.contains(&call.tool.as_str()) || !call.arguments.is_object() {
             return Err("Each read_batch call must specify an allowed read tool and an arguments object");
+        }
+        if call.tool == "inspect_stream" && call.arguments["allow_provider_download"] == true {
+            return Err("Use standalone inspect_stream when permitting a provider to enqueue a download");
         }
     }
     Ok(input.calls)

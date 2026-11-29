@@ -82,7 +82,7 @@ fn search_compaction_preserves_magnet_resolution_cache_and_conflicts() {
 fn full_native_view_and_input_controls_are_lossless() {
     let original =
         json!({"state":"completed","media":{"streams":[{"tags":{"BPS":"10"}}]},"empty":null});
-    let reply = native_view_result("inspect_stream", original.clone(), View::Full);
+    let reply = native_view_result("inspect_stream", original.clone(), View::Full).into_wire();
     assert_eq!(reply["structuredContent"], original);
     assert_eq!(
         serde_json::from_str::<Value>(reply["content"][0]["text"].as_str().unwrap()).unwrap(),
@@ -111,6 +111,21 @@ fn full_native_view_and_input_controls_are_lossless() {
             json!(["compact", "full"])
         );
     }
+}
+
+#[test]
+fn batch_retains_the_original_numeric_evidence_and_error_text() {
+    let evidence = json!({
+        "elapsed_ms": 125,
+        "candidate": {"score": 0.9999999999999885_f64, "reference_id": "exact"},
+        "matches": [9_007_199_254_740_993_u64]
+    });
+    let (failed, payload) = ToolReply::json(evidence.clone(), false, false).into_batch();
+    assert!(!failed);
+    assert_eq!(payload, evidence);
+    let (failed, message) = tool_error("Missing exact file id").into_batch();
+    assert!(failed);
+    assert_eq!(message, "Missing exact file id");
 }
 
 /// Feed identical saved real responses into the presentation layer, without any

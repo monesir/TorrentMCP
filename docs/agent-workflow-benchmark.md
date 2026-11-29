@@ -117,3 +117,9 @@ listing plus extraction with one call. The same 470-cue file had identical
 SHA-256. The measured path was 40 → 32 ms and 84,612 → 80,516 charged bytes.
 A sparse Matroska test verifies Arabic output byte-for-byte and confirms that
 untagged, multiple and signs-only tracks leave selection to the caller.
+
+Portable `typed-mcp-portable-1` passed exact equality for all computed subtitle
+results, including the underlying floating-point values. Internal batch replies
+now carry the values without rendering and reparsing each subreply's JSON. The
+read-only batch rejects provider-enqueue consent on stream inspection; approved
+provider mutations still use the standalone tool.

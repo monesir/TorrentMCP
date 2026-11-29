@@ -599,6 +599,13 @@ async fn read_batch_matches_sequential_evidence_and_rejects_mutations() {
         {"id":"same","tool":"search","arguments":args}, {"id":"same","tool":"search","arguments":args}
     ]})).await;
     assert!(duplicate);
+    let (rejected, reason) = client.call(3, "read_batch", json!({"calls":[
+        {"id":"stream","tool":"inspect_stream","arguments":{
+            "stream_id":"a".repeat(32),"allow_provider_download":true
+        }}
+    ]})).await;
+    assert!(rejected);
+    assert!(reason.as_str().unwrap().contains("standalone inspect_stream"));
     let mut before = Vec::new();
     let mut after = Vec::new();
     let mut bytes = None;

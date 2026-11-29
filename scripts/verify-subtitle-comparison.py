@@ -192,7 +192,12 @@ def main():
                 if isinstance(value, list):
                     return [stable(item) for item in value]
                 return round(value, 12) if isinstance(value, float) else value
-            assert stable([item["candidates"][0] for item in comparisons]) == stable([results[name] for name in ids])
+            actual = [item["candidates"][0] for item in comparisons]
+            expected = [results[name] for name in ids]
+            if args.shared_reference == "baseline":
+                assert stable(actual) == stable(expected)
+            else:
+                assert actual == expected
             hits = sum(item["reference"]["cache_hit"] for item in comparisons)
             assert hits == (0 if args.shared_reference == "baseline" else 3), comparisons
             audit["shared_reference"] = {
