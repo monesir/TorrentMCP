@@ -192,3 +192,15 @@ launch path retain their existing contracts. The isolated loopback fixture
 launcher disables CA verification only for its local test URLs because the PC
 aria2 build uses Schannel. The downloaded bytes are independently checked by
 SHA-256, and no trust-store setting is changed.
+
+### Remote worker status over one SSH connection
+
+On `ssh pc` a controlled PowerShell fixture moved an 8,192-byte output into
+place and atomically published completion after 12 seconds. Two immediate
+status calls took 12.146 seconds. One bounded call took 12.164 seconds and
+returned the same terminal state and exact byte count. The wait stays on the
+destination and does not alter or restart the worker. This test measures real
+SSH and the worker receipt path, with a controlled writer in place of a
+provider download. Reproduce with
+`python scripts/verify-remote-status-wait.py --host pc`. Six remote-download
+Python tests and 69 Rust execution tests passed.

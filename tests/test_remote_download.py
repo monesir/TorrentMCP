@@ -16,6 +16,32 @@ import remote_download
 
 
 class RemoteDownloadTests(unittest.TestCase):
+    def test_status_wait_is_one_bounded_ssh_rpc(self):
+        reply = subprocess.CompletedProcess([], 0, '{"state":"completed","completion_confirmed":true}', "")
+        with patch.object(subprocess, "run", return_value=reply) as run:
+            result = remote_download.call("my-host", "status", "a" * 32, {"wait_ms": 19_999})
+        self.assertTrue(result["completion_confirmed"])
+        self.assertEqual(run.call_count, 1)
+        self.assertAlmostEqual(run.call_args.kwargs["timeout"], 44.999)
+        count, *chunks = run.call_args.kwargs["input"].splitlines()
+        self.assertEqual(int(count), len(chunks))
+        payload = json.loads(gzip.decompress(base64.b64decode("".join(chunks))))
+        self.assertEqual(payload["request"], {"wait_ms": 19_999})
+        with self.assertRaises(ValueError):
+            remote_download.call("my-host", "status", "a" * 32, {"wait_ms": 20_001})
+
+    def test_execution_forwards_valid_wait_and_rejects_invalid_wait(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TORRENTX_CONFIG_DIR": directory}):
+            job = "a" * 32
+            record = Path(directory) / "torrentx-execution" / (job + ".json")
+            record.parent.mkdir()
+            record.write_text(json.dumps({"result":{"state":"submitted","remote_host":"my-host"}}))
+            args = {"schema_version":1, "operation":"status", "job_id":job, "wait_ms":10}
+            with patch.object(remote_download, "call", return_value={"state":"completed"}) as rpc:
+                self.assertEqual(execution.execute(args)["state"], "completed")
+                rpc.assert_called_once_with("my-host", "status", job, {"wait_ms":10})
+                self.assertEqual(execution.execute({**args, "wait_ms":True})["state"], "failed")
+
     def test_waiting_torbox_resumes_same_job_and_transfer_without_magnet(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TORRENTX_CONFIG_DIR": directory}):
             record = Path(directory) / "torrentx-execution" / ("b" * 32 + ".json")

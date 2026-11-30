@@ -157,10 +157,9 @@ function Get-TransferBytes($result) {
     return $bytes
 }
 
-if ($Action -eq 'status') {
+function Read-WorkerReceipt {
     if (-not [IO.File]::Exists($receipt)) {
-        Output-Receipt @{ state = 'remote_job_not_found'; completion_confirmed = $false }
-        return
+        return [PSCustomObject]@{state='remote_job_not_found';completion_confirmed=$false}
     }
     $result = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
     $workerId = $result.process_id
@@ -173,20 +172,32 @@ if ($Action -eq 'status') {
         $result = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
         if ($result.state -in @('submitted','downloading')) {
             $result.state = 'failed'
-            $result | Add-Member -NotePropertyName error -NotePropertyValue @{code='remote_worker_stopped';message='Remote worker exited without reporting completion'}
+            $result | Add-Member -Force -NotePropertyName error -NotePropertyValue @{code='remote_worker_stopped';message='Remote worker exited without reporting completion'}
         }
     }
-    if ($result.state -eq 'downloading') {
-        $before = Get-TransferBytes $result
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        Start-Sleep -Milliseconds 350
-        $latest = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
-        if ($latest.state -eq 'downloading') {
-            $now = Get-TransferBytes $latest
-            $latest | Add-Member -Force -NotePropertyName bytes_downloaded -NotePropertyValue $now
-            $latest | Add-Member -Force -NotePropertyName download_speed_bps -NotePropertyValue ([int64][Math]::Max(0, ($now - $before) / $timer.Elapsed.TotalSeconds))
+    return $result
+}
+
+if ($Action -eq 'status') {
+    $requestedWait = if ($null -eq $Request.wait_ms) { 0 } else { [int]$Request.wait_ms }
+    if ($requestedWait -lt 0 -or $requestedWait -gt 20000) { throw 'Invalid status wait' }
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    $result = Read-WorkerReceipt
+    if ($requestedWait -eq 0 -and $result.state -eq 'downloading') { $requestedWait = 350 }
+    while ($result.state -in @('submitted','downloading')) {
+        $remaining = $requestedWait - [int]$deadline.ElapsedMilliseconds
+        if ($remaining -le 0) { break }
+        $wasDownloading = $result.state -eq 'downloading'
+        $before = if ($wasDownloading) { Get-TransferBytes $result } else { 0 }
+        $sample = [Diagnostics.Stopwatch]::StartNew()
+        $interval = if ($Request.wait_ms -gt 0) { 250 } else { 350 }
+        Start-Sleep -Milliseconds ([Math]::Min($remaining, $interval))
+        $result = Read-WorkerReceipt
+        if ($result.state -eq 'downloading' -and $wasDownloading) {
+            $now = Get-TransferBytes $result
+            $result | Add-Member -Force -NotePropertyName bytes_downloaded -NotePropertyValue $now
+            $result | Add-Member -Force -NotePropertyName download_speed_bps -NotePropertyValue ([int64][Math]::Max(0, ($now - $before) / $sample.Elapsed.TotalSeconds))
         }
-        $result = $latest
     }
     Output-Receipt $result
     return

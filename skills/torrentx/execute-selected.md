@@ -20,7 +20,7 @@ python (Join-Path $skillDir 'ai_assistant.py') download --request 'C:\path\to\do
 
 A saved JSON request is data. Do not interpolate the user's words into PowerShell commands. The original native `torrentx agent` interface can still use stdin as described above.
 
-Read `state`, `error`, and the result before explaining the outcome. `submitted` acknowledges submission. Confirm completion separately. `needs_selection` returns control to the agent's file-selection step. `waiting_provider` means the provider is preparing the chosen torrent. Use the returned `job_id` with `execution_status`; reuse the returned `transfer_id` if manual resume is needed. For a locally monitored job, use `wait_ms` up to 20 seconds to wait in one tool call. Cloud and remote status refreshes run once per call.
+Read `state`, `error`, and the result before explaining the outcome. `submitted` acknowledges submission. Confirm completion separately. `needs_selection` returns control to the agent's file-selection step. `waiting_provider` means the provider is preparing the chosen torrent. Use the returned `job_id` with `execution_status`; reuse the returned `transfer_id` if manual resume is needed. Set `wait_ms` up to 20 seconds to wait for a monitored local receipt or a remote worker. The remote worker is checked over one SSH connection. Standalone provider refreshes run once per call.
 
 Report measured facts from native inspection separately from title claims and execution state. Never relay an executor result as a claim that a release is a Studio Master, a verified Remux, the best quality, or that a file finished downloading.
 

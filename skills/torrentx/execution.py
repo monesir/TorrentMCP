@@ -23,7 +23,7 @@ FIELDS = {
     "subtitle_sync": ({"video_path", "reference_subtitle_path", "reference_stream", "subtitle_path", "output_path", "tool", "timeout_seconds"}, {"subtitle_path"}),
     "subtitle_shift": ({"subtitle_path", "offset_seconds", "output_path"}, {"subtitle_path", "offset_seconds"}),
     "subtitle_repair_encoding": ({"subtitle_path", "output_path"}, {"subtitle_path"}),
-    "status": ({"job_id"}, {"job_id"}),
+    "status": ({"job_id", "wait_ms"}, {"job_id"}),
 }
 
 
@@ -125,6 +125,9 @@ def validate(request):
     elif operation == "status":
         if not re.fullmatch(r"[a-f0-9]{32}", request["job_id"]):
             raise ValueError("Invalid job_id")
+        wait = request.get("wait_ms", 0)
+        if type(wait) is not int or not 0 <= wait <= 20_000:
+            raise ValueError("wait_ms must be 0..20000")
     elif operation == "play":
         if request.get("player", "auto") not in ("auto", "mpc", "mpv", "potplayer", "vlc"):
             raise ValueError("Invalid player")
@@ -172,7 +175,9 @@ def status(request):
     result = record["result"]
     if result.get("remote_host") and result.get("state") in ("submitted", "submission_unknown"):
         from remote_download import call
-        live = call(result["remote_host"], "status", request["job_id"])
+        wait = request.get("wait_ms", 0)
+        fields = {"wait_ms": wait} if wait else None
+        live = call(result["remote_host"], "status", request["job_id"], fields)
         return {**result, **live, "job_id": request["job_id"]}
     if (not result.get("remote_auto_wait") and result.get("state") in
             ("waiting_provider", "needs_selection", "provider_ready", "cache_miss") and result.get("transfer_id")):

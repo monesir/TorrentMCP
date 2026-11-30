@@ -243,10 +243,16 @@ impl ExecutionBridge {
                 Ok(ms) => ms,
                 Err(error) => return failure("invalid_request", error),
             };
+            let started = tokio::time::Instant::now();
             let receipt = Box::pin(status::wait_for_receipt(
                 &fields, stream_profile, wait_ms, cancel.clone(),
             )).await;
             if status::requires_remote_poll(&receipt) {
+                let remaining = std::time::Duration::from_millis(wait_ms)
+                    .saturating_sub(started.elapsed()).as_millis() as u64;
+                if remaining > 0 {
+                    fields.insert("wait_ms".into(), json!(remaining));
+                }
                 return Box::pin(self.run_compatible_operation("status", Value::Object(fields), cancel, stream_profile)).await;
             }
             return receipt;
@@ -760,7 +766,7 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "execution_status",
-            "Read an execution job result. Optional wait_ms waits for updates to a locally monitored pending receipt. Returns the latest receipt with the same job ID. Remote worker and provider refreshes are single checks. Remote TorBox jobs continue on their own after cloud readiness. Desktop-client completion is not monitored.",
+            "Read an execution job result. Optional wait_ms waits for local receipts or for a remote worker in one SSH connection. Returns the latest receipt with the same job ID. Provider refreshes are single checks. Remote TorBox jobs continue on their own after cloud readiness. Desktop-client completion is not monitored.",
             json!({"job_id":{"type":"string","pattern":"^[a-f0-9]{32}$"},"wait_ms":{"type":"integer","minimum":0,"maximum":status::MAX_WAIT_MS}}),
             vec!["job_id"],
         ),

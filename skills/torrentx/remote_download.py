@@ -62,7 +62,10 @@ def call(alias, action, job_id, request=None):
     chunks = [payload[index:index + 768] for index in range(0, len(payload), 768)]
     payload = "\n".join([str(len(chunks)), *chunks, ""])
     encoded = base64.b64encode(BOOTSTRAP.encode("utf-16-le")).decode()
-    for timeout in (10, 15) if action == "preflight" else (25,):
+    wait_ms = (request or {}).get("wait_ms", 0) if action == "status" else 0
+    if type(wait_ms) is not int or not 0 <= wait_ms <= 20_000:
+        raise ValueError("wait_ms must be 0..20000")
+    for timeout in (10, 15) if action == "preflight" else (25 + wait_ms / 1000,):
         try:
             response = subprocess.run(
                 ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
