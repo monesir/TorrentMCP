@@ -471,3 +471,18 @@ The regression and the full library suite ran on `ssh pc`: 210 tests
 passed and two were skipped by their existing test configuration. The
 fixture verifies that the unreadable case exits before resolving a
 stream. It does not measure live provider or model latency.
+
+### Compare subtitles directly against an existing provider file
+
+The subtitle comparison accepts the same exact provider file reference
+as stream inspection. It can use a ready owned file without a separate
+Torrentio lookup. The bounded read takes the known manifest size when
+available. The tool rejects ambiguous source arguments and ignores no
+provider-side permissions: Torrentio authorization is only for its own
+resolution route. Signed URLs and private cache identifiers are kept
+inside the resolver.
+
+The execution suite on `ssh pc` passed 78 tests. The new test verifies
+the exact-file path selects the isolated provider profile, rejects
+incomplete identities or caller-provided URLs, and stays separate from
+Torrentio consent. A live paid-provider or model timing was not taken.

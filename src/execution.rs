@@ -534,7 +534,7 @@ impl ExecutionBridge {
         }
         let provider_file = request.provider_file.is_some();
         let resolved = if let Some(file) = request.provider_file {
-            Box::pin(provider_files::resolve(file, cancel.clone())).await
+            Box::pin(provider_files::resolve(file, cancel.clone(), stream_profile)).await
         } else {
             Box::pin(torrentio_registry::resolve(
                 request.stream_id.as_deref().unwrap_or_default(),request.allow_provider_download,
@@ -553,21 +553,27 @@ impl ExecutionBridge {
         let started = Instant::now();
         let object = arguments.as_object_mut().unwrap();
         let stream_id = object.remove("stream_id");
+        let provider_file = object.remove("provider_file");
         let allowed = object
             .remove("allow_provider_download")
             .unwrap_or(json!(false));
-        if stream_id.as_ref().and_then(Value::as_str).is_none_or(|s| {
-            s.len() != 32
-                || !s
-                    .bytes()
-                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-        }) || !allowed.is_boolean()
+        if stream_id.is_some() == provider_file.is_some()
+            || stream_id.as_ref().is_some_and(|id| id.as_str().is_none_or(|s| {
+                s.len() != 32 || !s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+            }))
+            || !allowed.is_boolean()
+            || (provider_file.is_some() && allowed == true)
             || object.contains_key("source")
         {
             return failure(
                 "invalid_request",
-                "Supply one stream_id, an optional boolean allow_provider_download, stream_index and local candidates; omit source",
+                "Supply exactly one stream_id or provider_file, an embedded stream_index and local candidates; allow_provider_download applies only to Torrentio",
             );
+        }
+        if let Some(file) = &provider_file
+            && let Err(message) = provider_files::validate_resolution(file)
+        {
+            return failure("invalid_request", message);
         }
         object.insert(
             "source".into(),
@@ -594,13 +600,23 @@ impl ExecutionBridge {
         if let Some(result) = parsed.unreadable_result() {
             return result;
         }
-        let token=stream_id.as_ref().and_then(Value::as_str).expect("validated stream ID");
         let permission = allowed.as_bool().expect("validated permission");
-        let resolve = torrentio_registry::resolve(
-            token, permission, cancel.clone(), request.limits.timeout_seconds, stream_profile);
-        let Ok(mut resolved) = tokio::time::timeout_at(deadline, Box::pin(resolve)).await else {
+        let existing_file = provider_file.is_some();
+        let resolve = async {
+            if let Some(file) = provider_file {
+                Box::pin(provider_files::resolve(file, cancel.clone(), stream_profile)).await
+            } else {
+                let token = stream_id.as_ref().and_then(Value::as_str).expect("validated stream ID");
+                Box::pin(torrentio_registry::resolve(
+                    token, permission, cancel.clone(), request.limits.timeout_seconds, stream_profile)).await
+            }
+        };
+        let Ok(mut resolved) = tokio::time::timeout_at(deadline, resolve).await else {
             return json!({"state":"executor_timeout","side_effects_unknown":permission});
         };
+        if let Some(fields) = resolved.as_object_mut() {
+            fields.remove("_info_hash_v1");
+        }
         let url = resolved
             .as_object_mut()
             .and_then(|o| o.remove("url"))
@@ -620,7 +636,7 @@ impl ExecutionBridge {
         request.source = crate::media::subtitles::SubtitleSource::Media {
             input: MediaInput::RemoteHttps {
                 url,
-                size_bytes: None,
+                size_bytes: if existing_file { resolved["stream"]["size_bytes"].as_u64() } else { None },
             },
         };
         match crate::media::subtitles::compare_parsed(
@@ -637,6 +653,9 @@ impl ExecutionBridge {
             Ok(mut value) => {
                 value["operation"] = json!("compare_stream_subtitles");
                 value["stream"] = resolved["stream"].clone();
+                if existing_file {
+                    value["cloud_download_started"] = json!(false);
+                }
                 value["elapsed_ms"] = json!(started.elapsed().as_millis());
                 value
             }
@@ -827,7 +846,7 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "compare_stream_subtitles",
-            "Compare chosen local subtitle candidates against small embedded-reference samples from one exact Torrentio stream. Same bounded matching/cache as compare_subtitles. Whole-call default 12 seconds/8 MiB includes provider resolution; allow_provider_download=true is needed because resolution may enqueue. No full read or audio fallback, no file changes. P2P uses native compare_subtitles with a torrent catalog.",
+            "Compare local subtitle candidates with bounded samples from one exact provider_file or Torrentio stream_id. Use provider_file for an existing ready cloud file. Only Torrentio requires allow_provider_download=true. Default 12 seconds/8 MiB includes resolution. No full media read, audio fallback or file changes.",
             {
                 let schema = crate::media::subtitles::schema();
                 let mut fields = schema["properties"].as_object().unwrap().clone();
@@ -842,7 +861,7 @@ pub fn tools() -> Vec<Value> {
                 );
                 Value::Object(fields)
             },
-            vec!["stream_id", "stream_index", "candidates"],
+            vec!["stream_index", "candidates"],
         ),
     ];
     let mut completion_properties = definitions.iter()
@@ -859,7 +878,7 @@ pub fn tools() -> Vec<Value> {
         "annotations":{"readOnlyHint":matches!(name,"provider_files"|"execution_status"|"subtitle_search"|"torrentio_streams"|"subtitle_deduplicate"),"destructiveHint":false,"openWorldHint":!matches!(name,"storage"|"subtitle_deduplicate"|"media_mux"|"download_watch"|"subtitle_shift"|"subtitle_repair_encoding"|"subtitle_sync")},
         "outputSchema":{"type":"object","properties":{"state":{"type":"string"}},"required":["state"],"additionalProperties":true}
         });
-        if name == "inspect_stream" {
+        if matches!(name, "inspect_stream" | "compare_stream_subtitles") {
             definition["inputSchema"]["properties"]["provider_file"] = json!({"type":"object","properties":{
                 "service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},
                 "transfer_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},
@@ -1171,11 +1190,41 @@ print(json.dumps(pending))
     #[test]
     fn provider_file_tools_expose_exclusive_source_schemas() {
         let definitions=tools();
-        for name in ["provider_files","inspect_stream"] {
+        for name in ["provider_files","inspect_stream","compare_stream_subtitles"] {
             let tool=definitions.iter().find(|tool|tool["name"]==name).unwrap();
             assert_eq!(tool["inputSchema"]["oneOf"].as_array().unwrap().len(),2);
         }
         assert_eq!(definitions.iter().find(|t|t["name"]=="provider_files").unwrap()["annotations"]["readOnlyHint"],true);
+    }
+
+    #[tokio::test]
+    async fn subtitle_comparison_accepts_one_owned_file_and_uses_the_isolated_profile() {
+        let (directory, bridge) = fixture("ai_assistant.py", "raise AssertionError('native provider path')");
+        let profile = directory.path().join("isolated-profile");
+        std::fs::create_dir(&profile).unwrap();
+        std::fs::write(profile.join("debrid.json"), "{}").unwrap();
+        let candidate = directory.path().join("chosen.srt");
+        std::fs::write(&candidate, "1\n00:00:01,000 --> 00:00:02,000\nText\n").unwrap();
+        let exact = json!({"provider_file":{"service":"torbox","transfer_id":"42","file_id":"2"},
+                           "stream_index":1,"candidates":[{"id":"chosen","path":candidate}]});
+        let call = |args| bridge.call_with_stream_profile(
+            "compare_stream_subtitles", args, Path::new("unused"),
+            CancellationToken::new(), Some(&profile),
+        );
+        let missing_key = call(exact.clone()).await;
+        assert_eq!(missing_key["error"]["message"], "Provider API key is not configured");
+        for (key, value) in [
+            ("stream_id", json!("a".repeat(32))),
+            ("allow_provider_download", json!(true)),
+            ("provider_file", json!({"service":"torbox","transfer_id":"42"})),
+            ("provider_file", json!({"service":"torbox","transfer_id":"42","file_id":"2",
+                                    "url":"https://example.invalid/private"})),
+        ] {
+            let mut invalid = exact.clone();
+            invalid[key] = value;
+            assert_eq!(call(invalid).await["error"]["code"], "invalid_request");
+        }
+        assert!(!missing_key.to_string().contains("https://"));
     }
 
     #[tokio::test]

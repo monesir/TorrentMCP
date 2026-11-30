@@ -82,7 +82,7 @@ pub(super) async fn catalog(mut args: Value, cancel: CancellationToken) -> Value
         Err(_) => return json!({"schema_version":1,"operation":"provider_files","state":"failed",
             "error":{"code":"ValueError","message":"episode_filter needs an episode and an optional season"}}),
     };
-    let mut result = process(args, false, cancel).await;
+    let mut result = process(args, false, cancel, None).await;
     if let Some(filter) = filter {
         filter_episodes(&mut result, filter);
     }
@@ -115,8 +115,12 @@ fn filter_episodes(result: &mut Value, filter: EpisodeFileFilter) {
         "uncertain_videos":uncertain_videos});
 }
 
-pub(super) async fn resolve(args: Value, cancel: CancellationToken) -> Value {
-    process(args, true, cancel).await
+pub(super) fn validate_resolution(args: &Value) -> ProviderResult<()> {
+    Request::parse(args, true).map(|_| ())
+}
+
+pub(super) async fn resolve(args: Value, cancel: CancellationToken, profile: Option<&Path>) -> Value {
+    process(args, true, cancel, profile).await
 }
 
 pub(super) async fn refresh(directory: &Path, service: &str, transfer_id: &str) -> Value {
@@ -161,7 +165,7 @@ async fn query(request: &Request<'_>, directory: Option<&Path>) -> ProviderResul
     request.run(&transport).await
 }
 
-async fn process(args: Value, resolve: bool, cancel: CancellationToken) -> Value {
+async fn process(args: Value, resolve: bool, cancel: CancellationToken, profile: Option<&Path>) -> Value {
     let render = |value: Result<Value, (&str, &str)>| {
         let mut value = match value {
             Ok(value) => value,
@@ -182,7 +186,7 @@ async fn process(args: Value, resolve: bool, cancel: CancellationToken) -> Value
     tokio::select! {
         biased;
         _ = cancel.cancelled() => json!({"schema_version":1,"state":"cancelled"}),
-        result = tokio::time::timeout(Duration::from_secs(45),query(&request,None)) => match result {
+        result = tokio::time::timeout(Duration::from_secs(45),query(&request,profile)) => match result {
             Ok(Ok(value)) => render(Ok(value)),
             Ok(Err(message)) => render(Err((provider_error_code(message),message))),
             Err(_) => json!({"schema_version":1,"state":"executor_timeout","side_effects_unknown":false}),

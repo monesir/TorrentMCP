@@ -207,9 +207,10 @@ The native JSON CLI adds `schema_version:1`, `operation:"compare_subtitles"`.
 `torrent` catalog (`torrent_files` with `view:"full"`) plus the exact video
 `file_id`; it verifies that catalog before opening the P2P file.
 
-For Torrentio's opaque cloud `stream_id`, use `compare_stream_subtitles` with
-`stream_id`, `stream_index`, `candidates` and the same optional limits/options,
-omitting `comparison` and `source`. Resolving requires
+For an existing ready cloud file, use `compare_stream_subtitles` with
+`provider_file:{service,transfer_id,file_id}` from `provider_files`, the exact
+embedded `stream_index`, and local `candidates`. For Torrentio, use its opaque
+`stream_id` in place of `provider_file`. Torrentio resolution requires
 `allow_provider_download:true`; cache claims alone never authorize resolving.
 The tool reads the selected candidates before requesting provider resolution.
 When none can be read, fix the reported candidate error before retrying. The
