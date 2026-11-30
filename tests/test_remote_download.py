@@ -45,12 +45,17 @@ class RemoteDownloadTests(unittest.TestCase):
     def test_waiting_torbox_resumes_same_job_and_transfer_without_magnet(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TORRENTX_CONFIG_DIR": directory}):
             record = Path(directory) / "torrentx-execution" / ("b" * 32 + ".json")
-            options = {"remote_host": "my-host", "output_dir": r"E:\Movies"}
+            local = Path(directory) / "chosen.srt"
+            local.write_bytes(b"original subtitle")
+            attachment = remote_download.prepare_subtitle(local)
+            options = {"remote_host": "my-host", "output_dir": r"E:\Movies", "remote_subtitle_path": str(local)}
             with patch("download_watch.detached", return_value=123):
                 pending = remote_download.schedule_wait(
                     {"reference": {"kind": "magnet", "uri": "magnet:?private"}, "download": options},
                     {"service": "torbox", "state": "waiting_provider", "transfer_id": "42"}, "b" * 32, record,
+                    subtitle=attachment,
                 )
+            local.write_bytes(b"changed subtitle")
             manifest = record.with_suffix(".remote-wait")
             self.assertNotIn("magnet:", manifest.read_text())
             self.assertTrue(pending["remote_auto_wait"])
@@ -66,6 +71,8 @@ class RemoteDownloadTests(unittest.TestCase):
                              {"kind": "provider_transfer", "service": "torbox", "id": "42"})
             self.assertEqual(deliver.call_args.args[2], "b" * 32)
             self.assertEqual(deliver.call_args.kwargs["ready_transfer"]["transfer_id"], "42")
+            self.assertEqual(deliver.call_args.kwargs["subtitle"], attachment)
+            self.assertNotIn("remote_subtitle_path", deliver.call_args.args[0]["download"])
             final = json.loads(record.read_text())["result"]
             self.assertEqual(final["state"], "submitted")
             self.assertFalse(final["remote_auto_wait"])
@@ -240,6 +247,27 @@ class RemoteDownloadTests(unittest.TestCase):
             ]
             for case in invalid:
                 self.assertEqual(execution.execute(case)["state"], "failed")
+            ssh.assert_not_called()
+
+    def test_remote_subtitle_sends_only_selected_bytes_and_rejects_invalid_sources(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TORRENTX_CONFIG_DIR":directory}), \
+             patch.object(remote_download, "call", return_value={"state":"submitted"}) as ssh:
+            local = Path(directory) / "prepared.srt"
+            data = "1\r\n00:00:00,000 --> 00:00:01,000\r\nأهلًا\r\n".encode("utf-8-sig")
+            local.write_bytes(data)
+            options = {"remote_host":"my-host","output_dir":r"E:\Movies","remote_subtitle_path":str(local)}
+            request = {"schema_version":1,"operation":"download","reference":{
+                       "kind":"https","uri":"https://example.test/video.mkv"},"download":options}
+            self.assertEqual(execution.execute(request)["state"], "submitted")
+            prepared = ssh.call_args.args[3]["subtitle"]
+            self.assertEqual(base64.b64decode(prepared["data"]), data)
+            self.assertEqual(prepared["extension"], ".srt")
+            self.assertNotIn(str(local), json.dumps(ssh.call_args.args[3]))
+            ssh.reset_mock()
+            for invalid in ["relative.srt", str(local.with_suffix(".exe")), str(local.with_name("missing.srt"))]:
+                self.assertEqual(execution.execute({**request,"download":{**options,"remote_subtitle_path":invalid}})["state"],"failed")
+            local.write_bytes(b"x" * (remote_download.MAX_SUBTITLE_BYTES + 1))
+            self.assertEqual(execution.execute(request)["state"],"failed")
             ssh.assert_not_called()
 
 

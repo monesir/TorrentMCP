@@ -367,3 +367,21 @@ Independent rechecks outside the timed window confirmed identical bytes.
 A wrong digest returned `remote_integrity_mismatch`; the target and
 partial paths were independently confirmed absent. No provider account
 or model was used in this test.
+
+### Deliver a prepared subtitle with an SSH download
+
+`download.remote_subtitle_path` attaches one locally prepared subtitle
+to one chosen remote file. The SSH worker verifies the subtitle bytes,
+writes them beside the selected file, and acknowledges both. TorBox
+waiting preserves the selected bytes even if the original changes
+while the provider is preparing the torrent.
+
+On `ssh pc`, two alternating runs used the same 18,504-byte HTTPS
+fixture and the same Arabic SRT, including its UTF-8 BOM and CRLF.
+The separate download and SCP routes took 2,944 / 2,604 ms and two
+connections. The combined request took 2,187 / 2,200 ms and one
+connection. Independent remote hashes matched both inputs, and the
+local SRT remained unchanged. An existing remote subtitle was
+preserved and prevented submission. A wrong media digest published
+neither file. This measures file delivery and does not time subtitle
+search, synchronization, or model inference.

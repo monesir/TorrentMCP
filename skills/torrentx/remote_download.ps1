@@ -59,6 +59,19 @@ function Get-DownloadEngine {
     @{ client = 'powershell' }
 }
 
+function Get-SubtitleTarget($plan, [string]$directory) {
+    if ($null -eq $plan.subtitle) { return }
+    if ($plan.files.Count -ne 1 -or $plan.subtitle.extension -cnotin @('.srt','.ass','.ssa','.vtt') -or
+        $plan.subtitle.size_bytes -lt 1 -or $plan.subtitle.size_bytes -gt 1048576 -or
+        $plan.subtitle.sha256 -notmatch '\A[0-9a-f]{64}\z') {
+        throw 'Invalid subtitle attachment'
+    }
+    $mediaName = $plan.files[0].name
+    $name = [IO.Path]::GetFileNameWithoutExtension($mediaName) + $plan.subtitle.extension
+    if ($name -ieq $mediaName) { throw 'Subtitle target is the media target' }
+    return Join-Path $directory $name
+}
+
 function Get-HttpMetadata([string]$url) {
     try {
         $http = [Net.HttpWebRequest]::Create($url)
@@ -256,6 +269,14 @@ if ($Action -eq 'submit') {
             }
             if ($file.size_bytes -gt 0) { $remaining -= [decimal]$file.size_bytes }
         }
+        $subtitleTarget = Get-SubtitleTarget $Request $directory.path
+        if ($subtitleTarget) {
+            if (Test-Path -LiteralPath $subtitleTarget) {
+                $reason = 'remote_subtitle_target_exists'
+                throw 'Subtitle destination exists'
+            }
+            $remaining -= [decimal]$Request.subtitle.size_bytes
+        }
         if ($remaining -lt 0) {
             $reason = 'remote_insufficient_space'
             throw 'Insufficient space'
@@ -294,6 +315,7 @@ if ($Action -eq 'submit') {
 $state = @{state='downloading';completion_confirmed=$false;process_id=$PID;submissions=@();total_bytes=0}
 $failureCode = 'remote_download_failed'
 $failureMessage = 'The remote downloader failed, or the destination or file size did not match'
+$subtitlePart = $null
 try {
     try { $request = [IO.File]::ReadAllText($inputPath) | ConvertFrom-Json }
     finally { [IO.File]::Delete($inputPath) }
@@ -302,6 +324,7 @@ try {
         throw 'Invalid integrity check'
     }
     $directory = Get-RemoteDirectory $request.directory
+    $subtitleTarget = Get-SubtitleTarget $request $directory.path
     $engine = Get-DownloadEngine
     [IO.Directory]::CreateDirectory($directory.path) | Out-Null
     $state.client = $engine.client
@@ -333,12 +356,34 @@ try {
                 throw 'SHA-256 mismatch'
             }
         }
+        if ($subtitleTarget) {
+            $subtitleBytes = [Convert]::FromBase64String($request.subtitle.data)
+            if ($subtitleBytes.Length -ne $request.subtitle.size_bytes) { throw 'Subtitle size mismatch' }
+            $sha256 = [Security.Cryptography.SHA256]::Create()
+            try { $subtitleHash = [BitConverter]::ToString($sha256.ComputeHash($subtitleBytes)).Replace('-','') }
+            finally { $sha256.Dispose() }
+            if ($subtitleHash -ine $request.subtitle.sha256) { throw 'Subtitle integrity mismatch' }
+            $subtitleTemporary = "$subtitleTarget.$JobId.part"
+            $stream = [IO.File]::Open($subtitleTemporary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+            $subtitlePart = $subtitleTemporary
+            try {
+                $stream.Write($subtitleBytes, 0, $subtitleBytes.Length)
+            } finally { $stream.Dispose() }
+        }
         [IO.File]::Move($part, $target)
         $item.state = 'completed'
         $item.size_bytes = $length
         if ($request.expected_sha256) {
             $item.integrity_verified = $true
             $state.integrity_verified = $true
+        }
+        if ($subtitleTarget) {
+            $failureCode = 'remote_subtitle_publish_failed'
+            $failureMessage = 'The media completed, but the subtitle destination could not be published'
+            [IO.File]::Move($subtitlePart, $subtitleTarget)
+            $subtitlePart = $null
+            $state.subtitle = @{state='completed';target_path=$subtitleTarget;
+                                size_bytes=$subtitleBytes.Length;integrity_verified=$true}
         }
     }
     $state.state = 'completed'
@@ -347,7 +392,11 @@ try {
     $state.total_bytes = $state.bytes_downloaded
 } catch {
     if ($item -and $item.state -eq 'downloading') { $item.state = 'failed' }
-    $state.state = 'failed'
+    $state.state = if ($failureCode -eq 'remote_subtitle_publish_failed') { 'partial' } else { 'failed' }
     $state.error = @{code=$failureCode;message=$failureMessage}
+} finally {
+    if ($subtitlePart) {
+        try { [IO.File]::Delete($subtitlePart) } catch {}
+    }
 }
 Save-Receipt $state

@@ -104,7 +104,7 @@ def validate(request):
         if selection.get("paths") and (selection.get("all_media") or len(set(selection["paths"])) != len(selection["paths"])):
             raise ValueError("Conflicting or duplicate file selection")
         options = request.get("download", {})
-        if not isinstance(options, dict) or set(options) - {"service", "client", "output_dir", "remote_host", "remote_wait_ms", "remote_expected_sha256"}:
+        if not isinstance(options, dict) or set(options) - {"service", "client", "output_dir", "remote_host", "remote_wait_ms", "remote_expected_sha256", "remote_subtitle_path"}:
             raise ValueError("Invalid download fields")
         if options.get("service", "auto") not in ("auto", "none", *SERVICES) or options.get("client", "auto") not in ("auto", "aria2", "qbittorrent", "idm", "fdm"):
             raise ValueError("Unsupported download service/client")
@@ -129,6 +129,12 @@ def validate(request):
                 raise ValueError("remote_expected_sha256 requires remote_host and 64 hexadecimal characters")
             if kind in ("provider_transfer", "magnet") and len(selection.get("paths", ())) != 1:
                 raise ValueError("remote_expected_sha256 requires exactly one selected manifest path")
+        if "remote_subtitle_path" in options:
+            path = options["remote_subtitle_path"]
+            if "remote_host" not in options or not isinstance(path, str) or not path or any(c in path for c in "\r\n\x00"):
+                raise ValueError("remote_subtitle_path requires remote_host and a local subtitle path")
+            if kind in ("provider_transfer", "magnet") and len(selection.get("paths", ())) != 1:
+                raise ValueError("remote_subtitle_path requires exactly one selected manifest path")
         for key, value in (("output_dir", options.get("output_dir")), ("filename", request.get("filename"))):
             if value is not None and (not isinstance(value, str) or not value.strip() or any(c in value for c in "\r\n\x00")):
                 raise ValueError("Invalid " + key)
@@ -213,6 +219,10 @@ def execute(request, *, prior_sync_seconds=0):
     identifier = None
     try:
         operation = validate(request)
+        subtitle = None
+        if operation == "download" and "remote_subtitle_path" in request.get("download", {}):
+            from remote_download import prepare_subtitle
+            subtitle = prepare_subtitle(request["download"]["remote_subtitle_path"])
         if operation not in ("provider_files", "status", "subtitle_search", "subtitle_deduplicate", "monitor_manage"):
             identifier = uuid.uuid4().hex
             record_path = config_dir() / "torrentx-execution" / (identifier + ".json")
@@ -266,11 +276,11 @@ def execute(request, *, prior_sync_seconds=0):
         elif operation == "download":
             import debrid_manager as manager
             from download_execution import submit
-            result = submit(request, manager, identifier)
+            result = submit(request, manager, identifier, subtitle=subtitle)
             if (request.get("download", {}).get("remote_host") and result.get("state") == "waiting_provider"
                     and result.get("service") == "torbox" and result.get("transfer_id")):
                 from remote_download import schedule_wait
-                result = schedule_wait(request, result, identifier, record_path)
+                result = schedule_wait(request, result, identifier, record_path, subtitle=subtitle)
                 return {"schema_version": 1, "operation": operation, **result}
         elif operation == "play":
             import debrid_manager as manager

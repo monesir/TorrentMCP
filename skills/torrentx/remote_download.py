@@ -1,6 +1,7 @@
 """Submit selected HTTPS files to a Windows SSH host. Provider credentials stay local."""
 import base64
 import gzip
+import hashlib
 from ipaddress import IPv6Address
 import json
 import os
@@ -12,6 +13,24 @@ import time
 from urllib.parse import unquote, urlsplit
 
 from runtime_config import config_dir, read_json, safe_filename, write_json
+
+MAX_SUBTITLE_BYTES = 1024 * 1024
+SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".vtt"}
+
+
+def prepare_subtitle(path):
+    from download_execution import ExecutionError
+    source = Path(path)
+    extension = source.suffix.lower()
+    if not source.is_absolute() or extension not in SUBTITLE_EXTENSIONS or not source.is_file():
+        raise ExecutionError("Supply an absolute path to an existing SRT, ASS, SSA or VTT file")
+    with source.open("rb") as stream:
+        content = stream.read(MAX_SUBTITLE_BYTES + 1)
+    if not content or len(content) > MAX_SUBTITLE_BYTES:
+        raise ExecutionError("The remote subtitle must contain between 1 byte and 1 MiB")
+    return {"extension":extension, "size_bytes":len(content),
+            "data":base64.b64encode(content).decode("ascii"),
+            "sha256":hashlib.sha256(content).hexdigest()}
 
 
 def validate(alias, directory):
@@ -92,7 +111,7 @@ def preflight(options, job_id):
     return call(options["remote_host"], "preflight", job_id, {"directory": options["output_dir"]})
 
 
-def submit(files, options, job_id):
+def submit(files, options, job_id, *, subtitle=None):
     from download_execution import ExecutionError
     batch = []
     for file in files:
@@ -113,6 +132,10 @@ def submit(files, options, job_id):
     if not batch or len({f["name"].casefold() for f in batch}) != len(batch):
         raise ExecutionError("Remote file targets must be unique")
     request = {"directory": options["output_dir"], "files": batch}
+    if subtitle is not None:
+        if len(batch) != 1:
+            raise ExecutionError("A remote subtitle belongs to exactly one selected media file")
+        request["subtitle"] = subtitle
     if "remote_expected_sha256" in options:
         digest = options["remote_expected_sha256"]
         if len(batch) != 1 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
@@ -125,7 +148,7 @@ def submit(files, options, job_id):
     )}
 
 
-def schedule_wait(request, transfer, job_id, record_path):
+def schedule_wait(request, transfer, job_id, record_path, *, subtitle=None):
     """Hand an already added transfer to a detached local coordinator."""
     from download_watch import LaunchUncertain, detached
 
@@ -138,8 +161,10 @@ def schedule_wait(request, transfer, job_id, record_path):
     manifest = record_path.with_suffix(".remote-wait")
     continued = {"reference": {"kind": "provider_transfer", "service": "torbox", "id": transfer["transfer_id"]},
                  "selection": request.get("selection", {}), "download": options}
+    if subtitle is not None:
+        continued["download"] = {key:value for key,value in options.items() if key != "remote_subtitle_path"}
     write_json(manifest, {"request": continued, "record_path": str(record_path.resolve()),
-                          "config": str(config_dir().resolve()), "pending": pending})
+                          "config": str(config_dir().resolve()), "pending": pending, "subtitle": subtitle})
     write_json(record_path, {"operation": "download", "result": pending})
     bootstrap = ("import runpy,sys;from pathlib import Path;p=sys.argv[1];"
                  "sys.path.insert(0,str(Path(p).parent));sys.argv=[p,sys.argv[2]];"
@@ -170,7 +195,8 @@ def wait_for_provider(manifest):
             try:
                 transfer = read_transfer(manager, pending["transfer_id"], "torbox")
                 if transfer["state"] == "provider_ready":
-                    result = execute_download(request, manager, pending["job_id"], ready_transfer=transfer)
+                    result = execute_download(request, manager, pending["job_id"], ready_transfer=transfer,
+                                              subtitle=data.get("subtitle"))
                     if result["state"] != "waiting_provider":
                         break
                 failures = 0

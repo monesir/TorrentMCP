@@ -10,6 +10,7 @@ For a local Windows aria2 download, use `download.on_completion` when the user h
 
 For a download on a Windows SSH host, set `download.remote_wait_ms` up to 20,000 when you need a completion receipt immediately. Submission and receipt waiting share one SSH connection. If the job is still pending, use `execution_status` with its original job ID.
 If you already have a trusted SHA-256 for that exact remote file, pass `download.remote_expected_sha256`. For a provider manifest, supply one exact path in `selection.paths`. The worker verifies before putting the file at its final path and reports `integrity_verified:true` when it matches.
+If you already prepared a chosen subtitle for that release, pass its absolute local path in `download.remote_subtitle_path`. The SSH worker puts it beside the one selected file with the same basename and the original SRT, ASS, SSA or VTT extension. The limit is 1 MiB. Check the returned `subtitle` receipt before confirming delivery. This option copies the prepared bytes, so complete any required synchronization before submitting it.
 
 For MCP external subtitle discovery, use `subtitle_search` with `view:"compact"` and choose from `subtitles`. Each record retains the fields needed by `subtitle_download` and its match evidence. Each provider retains its status and candidate count.
 

@@ -67,7 +67,7 @@ def choose_client(manager, configured, kind):
     return config.get("default_downloader", "aria2")
 
 
-def submit(request, manager, job_id=None, *, ready_transfer=None):
+def submit(request, manager, job_id=None, *, ready_transfer=None, subtitle=None):
     reference = request["reference"]
     options = request.get("download", {})
     selection = request.get("selection", {})
@@ -89,7 +89,7 @@ def submit(request, manager, job_id=None, *, ready_transfer=None):
                 return check
     def deliver(files):
         if remote:
-            return remote_submit(files, options, job_id)
+            return remote_submit(files, options, job_id, subtitle=subtitle)
         client = choose_client(manager, options.get("client", "auto"), "https")
         return launch(files, client, options.get("output_dir"), manager)
 
