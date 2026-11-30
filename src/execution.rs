@@ -418,10 +418,11 @@ impl ExecutionBridge {
         if let Err(error) = watch::validate_plan(&plan, self, ffprobe) {
             return failure("invalid_request", &error);
         }
-        let download = Box::pin(direct_download::download(&args, stream_profile, cancel.clone())).await;
+        let mut download = Box::pin(direct_download::download(&args, stream_profile, cancel.clone())).await;
         let Some(download_id) = download["job_id"].as_str().filter(|_| download["state"] == "submitted") else {
             return download;
         };
+        let download_id = download_id.to_owned();
         plan.insert("download_job_id".into(), json!(download_id));
         plan.insert("wait_ms".into(), json!(wait_ms));
         let watcher = Box::pin(self.watch_with_wait(plan, ffprobe, stream_profile, cancel)).await;
@@ -430,8 +431,9 @@ impl ExecutionBridge {
             Some(state) => state,
         };
         let watcher_id = watcher["watch_job_id"].as_str().or_else(|| watcher["job_id"].as_str());
+        direct_download::compact_provider_completion(&args, &mut download);
         json!({"operation":"download","schema_version":1,"state":state,
-            "download_job_id":download_id,"job_id":watcher_id.unwrap_or(download_id),
+            "download_job_id":download_id,"job_id":watcher_id.unwrap_or(&download_id),
             "watch_job_id":watcher_id,"download":download,"watcher":watcher})
     }
 

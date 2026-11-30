@@ -330,3 +330,10 @@ by changing the TorBox base in `src/execution/provider_files.rs` to
 sequentially using modes `before` and `single`, distinct trial labels,
 and the same root. No installed binary or configured TorBox account is used.
 Audits are under `download-subtitle-provider-agent-1` on the test host.
+
+For a successful submitted completion plan, the immediate nested download
+receipt includes only the exact selected entry if a larger manifest was
+returned. It keeps the manifest count and submission evidence. The saved
+job retains the full receipt. On `ssh pc`, the nested receipt for a
+1,200-file fixture shrank from 84,339 to 280 JSON bytes. Missing or
+ambiguous matches are left intact. All 75 execution unit tests passed.

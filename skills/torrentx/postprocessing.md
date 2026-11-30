@@ -121,6 +121,9 @@ and the selected file's size in bytes in the watcher plan. Put the plan in
 `target_path` and `download_job_id` because the tool binds them from the download.
 The result contains both receipts. If the watcher fails after submission, use
 the saved download job ID to recover without submitting again.
+When the submitted provider receipt includes a larger manifest, the immediate
+reply keeps the selected file and the total manifest count. The download job
+retains its complete receipt.
 
 For a previously submitted transfer, call `download_watch` separately:
 
