@@ -290,9 +290,10 @@ impl ExecutionBridge {
                 .compare_stream_subtitles(arguments, ffprobe, cancel,stream_profile)
                 .await;
         }
-        if tool == "monitor_manage"
-            || (tool == "download" && arguments["download"].get("remote_host").is_some())
-        {
+        if tool == "download" && arguments["download"].get("remote_host").is_some() {
+            return Box::pin(self.remote_download_with_wait(arguments, stream_profile, cancel)).await;
+        }
+        if tool == "monitor_manage" {
             return Box::pin(self.run_compatible_operation(tool, arguments, cancel, stream_profile)).await;
         }
         #[cfg(windows)]
@@ -350,6 +351,37 @@ impl ExecutionBridge {
             return self.run_legacy_executor("ai_assistant.py", arguments, cancel, seconds).await;
         }
         failure("invalid_request", "Choose one supported operation")
+    }
+
+    async fn remote_download_with_wait(
+        &self,
+        args: Value,
+        profile: Option<&Path>,
+        cancel: CancellationToken,
+    ) -> Value {
+        let wait_ms = args["download"]["remote_wait_ms"].as_u64()
+            .filter(|wait| *wait <= status::MAX_WAIT_MS).unwrap_or(0);
+        let started = tokio::time::Instant::now();
+        let submitted = self.run_compatible_operation("download", args, cancel.clone(), profile).await;
+        let Some(id) = submitted["job_id"].as_str().filter(|_| {
+            submitted["state"] == "waiting_provider" && submitted["remote_auto_wait"] == true
+        }) else {
+            return submitted;
+        };
+        let remaining = std::time::Duration::from_millis(wait_ms)
+            .saturating_sub(started.elapsed()).as_millis() as u64;
+        if remaining == 0 {
+            return submitted;
+        }
+        let fields = serde_json::Map::from_iter([("job_id".into(), json!(id))]);
+        // The existing coordinator owns provider polling and remote submission.
+        // Observe that same durable job without starting a second transfer.
+        let mut latest = status::wait_for_receipt(&fields, profile, remaining, cancel).await;
+        if latest["job_id"] != id {
+            return submitted;
+        }
+        latest["operation"] = json!("download");
+        latest
     }
 
     #[cfg(windows)]
@@ -739,7 +771,7 @@ pub fn tools() -> Vec<Value> {
         (
             "download",
             "Submit only the chosen reference to a downloader. On Windows, on_completion optionally watches one named direct HTTPS aria2 download or one explicitly selected file in an existing provider transfer and runs its explicit local subtitle plan. No search, release selection or playback. torrentio_stream uses an opaque stream ID; resolving may enqueue at the provider. submitted is not completed.",
-            json!({"reference":reference,"selection":{"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"}},"all_media":{"type":"boolean"}},"additionalProperties":false},"download":{"type":"object","properties":{"service":{"type":"string","enum":["auto","none","realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},"client":{"type":"string","enum":["auto","aria2","qbittorrent","idm","fdm"]},"output_dir":{"type":"string"},"remote_host":{"type":"string","description":"Trusted Windows SSH alias, for example pc. Supply an absolute output_dir on that device. TorBox resolution stays local; remote downloader is automatic."},"remote_wait_ms":{"type":"integer","minimum":0,"maximum":20000,"description":"Optional completion wait on the same SSH connection after worker submission."},"remote_expected_sha256":{"type":"string","pattern":"^[0-9a-fA-F]{64}$","description":"Optional SHA-256 for one selected remote file. Verified before publishing that file."},"remote_subtitle_path":{"type":"string","description":"Optional absolute local path to a prepared subtitle, delivered beside one selected remote file."}},"additionalProperties":false},"filename":{"type":"string"},"allow_provider_download":{"type":"boolean","default":false}}),
+            json!({"reference":reference,"selection":{"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"}},"all_media":{"type":"boolean"}},"additionalProperties":false},"download":{"type":"object","properties":{"service":{"type":"string","enum":["auto","none","realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},"client":{"type":"string","enum":["auto","aria2","qbittorrent","idm","fdm"]},"output_dir":{"type":"string"},"remote_host":{"type":"string","description":"Trusted Windows SSH alias, for example pc. Supply an absolute output_dir on that device. TorBox resolution stays local; remote downloader is automatic."},"remote_wait_ms":{"type":"integer","minimum":0,"maximum":20000,"description":"Optional completion wait. Waits on the SSH submission connection or the existing TorBox coordinator if still pending."},"remote_expected_sha256":{"type":"string","pattern":"^[0-9a-fA-F]{64}$","description":"Optional SHA-256 for one selected remote file. Verified before publishing that file."},"remote_subtitle_path":{"type":"string","description":"Optional absolute local path to a prepared subtitle, delivered beside one selected remote file."}},"additionalProperties":false},"filename":{"type":"string"},"allow_provider_download":{"type":"boolean","default":false}}),
             vec!["reference"],
         ),
         (
@@ -926,6 +958,69 @@ mod tests {
             assert_eq!(result["request"], request);
             assert_eq!(Path::new(result["profile"].as_str().unwrap()), profile);
         }
+    }
+
+    #[tokio::test]
+    async fn remote_download_can_wait_for_the_same_pending_provider_job() {
+        let script = r#"
+import json, os, sys
+from pathlib import Path
+request = json.load(sys.stdin)
+assert request["operation"] == "download"
+profile = Path(os.environ["TORRENTX_CONFIG_DIR"])
+job_id = "a" * 32
+pending = {"state":"waiting_provider","remote_auto_wait":True,"job_id":job_id,
+           "transfer_id":"42","remote_host":"media-host","completion_confirmed":False}
+jobs = profile / "torrentx-execution"
+jobs.mkdir(parents=True)
+record = jobs / (job_id + ".json")
+record.write_text(json.dumps({"operation":"download","result":pending}))
+print(json.dumps(pending))
+"#;
+        let mut measured = Vec::new();
+        for wait_ms in [0, 3000] {
+            let (directory, bridge) = fixture("ai_assistant.py", script);
+            let profile = directory.path().join("profile");
+            let job_id = "a".repeat(32);
+            let record = profile.join("torrentx-execution").join(format!("{job_id}.json"));
+            let writing = record.clone();
+            let writer = tokio::spawn(async move {
+                tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                    while !writing.exists() {
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                }).await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                local_job::write_record(&writing, &json!({"operation":"download","result":{
+                    "job_id":"a".repeat(32),"transfer_id":"42","remote_host":"media-host",
+                    "state":"completed","remote_auto_wait":false,"completion_confirmed":true,
+                    "subtitle":{"state":"completed","integrity_verified":true}
+                }})).unwrap();
+            });
+            let start = tokio::time::Instant::now();
+            let first = bridge.call_with_stream_profile(
+                "download", json!({"download":{"remote_host":"media-host","remote_wait_ms":wait_ms}}),
+                Path::new("unused"), CancellationToken::new(), Some(&profile),
+            ).await;
+            assert_eq!(first["job_id"], job_id);
+            let final_receipt = if wait_ms == 0 {
+                assert_eq!(first["state"], "waiting_provider");
+                bridge.call_with_stream_profile(
+                    "execution_status", json!({"job_id":job_id,"wait_ms":3000}),
+                    Path::new("unused"), CancellationToken::new(), Some(&profile),
+                ).await
+            } else {
+                assert_eq!(first["operation"], "download");
+                first
+            };
+            measured.push(start.elapsed().as_millis());
+            writer.await.unwrap();
+            assert_eq!(final_receipt["state"], "completed");
+            assert_eq!(final_receipt["transfer_id"], "42");
+            assert_eq!(final_receipt["completion_confirmed"], true);
+            assert_eq!(final_receipt["subtitle"]["integrity_verified"], true);
+        }
+        println!("remote_provider_two_calls_ms={} single_call_ms={}", measured[0], measured[1]);
     }
 
     #[tokio::test]

@@ -428,3 +428,16 @@ and job identity and completion verdict. The Python test separately
 confirmed that persisting a live completion keeps the full manifest,
 and that both views read it after one SSH request. All 76 Rust
 execution tests and 16 Python remote-download tests passed.
+
+### Wait for the pending TorBox coordinator from the download call
+
+A remote MCP download with a requested wait can observe the existing
+provider coordinator in the same call. It uses only the remaining wait
+budget and the original job ID. The coordinator still owns provider
+polling and remote submission.
+
+On `ssh pc`, a simulated coordinator published the matching download
+and subtitle receipts after 350 ms. Separate download and status
+calls took 523 ms. The combined call took 514 ms and returned the same
+transfer ID and integrity verdict. This compares bridge calls with a
+controlled coordinator. All 77 execution tests passed.
