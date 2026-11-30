@@ -128,6 +128,24 @@ fn batch_retains_the_original_numeric_evidence_and_error_text() {
     assert_eq!(message, "Missing exact file id");
 }
 
+#[test]
+fn repeated_tool_discovery_reuses_identical_schema() {
+    let count = 64;
+    let expected = tools();
+    let start = std::time::Instant::now();
+    for _ in 0..count {
+        std::hint::black_box(build_tool_definitions());
+    }
+    let rebuilt_us = start.elapsed().as_micros();
+    let start = std::time::Instant::now();
+    for _ in 0..count {
+        assert!(std::ptr::eq(expected, std::hint::black_box(tools())));
+    }
+    let reused_us = start.elapsed().as_micros();
+    assert_eq!(expected, &build_tool_definitions());
+    println!("schema_discovery_count={count} rebuilt_us={rebuilt_us} reused_us={reused_us}");
+}
+
 /// Feed identical saved real responses into the presentation layer, without any
 /// network requests. Used by scripts/measure-mcp-output.py for token accounting.
 #[test]

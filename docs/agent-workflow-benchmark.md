@@ -123,3 +123,10 @@ results, including the underlying floating-point values. Internal batch replies
 now carry the values without rendering and reparsing each subreply's JSON. The
 read-only batch rejects provider-enqueue consent on stream inspection; approved
 provider mutations still use the standalone tool.
+
+MCP initialization guidance went from 6,171 to 1,946 UTF-8 bytes and now
+routes ordinary TorBox checking through search first. The static tool definitions
+are built once per process. In the debug fixture, rebuilding the 42-tool schema
+64 times took 1,542,818 microseconds, versus 3 microseconds for cached lookup.
+This isolates schema construction from response encoding, transport and agent
+inference. The suite confirms the cached schema equals a fresh build.
