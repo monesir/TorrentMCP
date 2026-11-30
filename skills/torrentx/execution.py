@@ -104,7 +104,7 @@ def validate(request):
         if selection.get("paths") and (selection.get("all_media") or len(set(selection["paths"])) != len(selection["paths"])):
             raise ValueError("Conflicting or duplicate file selection")
         options = request.get("download", {})
-        if not isinstance(options, dict) or set(options) - {"service", "client", "output_dir", "remote_host"}:
+        if not isinstance(options, dict) or set(options) - {"service", "client", "output_dir", "remote_host", "remote_wait_ms"}:
             raise ValueError("Invalid download fields")
         if options.get("service", "auto") not in ("auto", "none", *SERVICES) or options.get("client", "auto") not in ("auto", "aria2", "qbittorrent", "idm", "fdm"):
             raise ValueError("Unsupported download service/client")
@@ -119,6 +119,10 @@ def validate(request):
                 raise ValueError("Remote downloads automatically select aria2, curl or PowerShell")
             if kind == "magnet" and options.get("service") == "none":
                 raise ValueError("Remote delivery of a magnet requires a local debrid provider")
+        if "remote_wait_ms" in options:
+            wait = options["remote_wait_ms"]
+            if "remote_host" not in options or type(wait) is not int or not 0 <= wait <= 20_000:
+                raise ValueError("remote_wait_ms requires remote_host and must be 0..20000")
         for key, value in (("output_dir", options.get("output_dir")), ("filename", request.get("filename"))):
             if value is not None and (not isinstance(value, str) or not value.strip() or any(c in value for c in "\r\n\x00")):
                 raise ValueError("Invalid " + key)
@@ -173,7 +177,7 @@ def status(request):
         raise ValueError("Unknown job_id")
     record = read_json(path)
     result = record["result"]
-    if result.get("remote_host") and result.get("state") in ("submitted", "submission_unknown"):
+    if result.get("remote_host") and result.get("state") in ("submitted", "submission_unknown", "downloading"):
         from remote_download import call
         wait = request.get("wait_ms", 0)
         fields = {"wait_ms": wait} if wait else None

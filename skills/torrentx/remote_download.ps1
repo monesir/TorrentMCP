@@ -178,9 +178,7 @@ function Read-WorkerReceipt {
     return $result
 }
 
-if ($Action -eq 'status') {
-    $requestedWait = if ($null -eq $Request.wait_ms) { 0 } else { [int]$Request.wait_ms }
-    if ($requestedWait -lt 0 -or $requestedWait -gt 20000) { throw 'Invalid status wait' }
+function Wait-WorkerReceipt([int]$requestedWait) {
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     $result = Read-WorkerReceipt
     if ($requestedWait -eq 0 -and $result.state -eq 'downloading') { $requestedWait = 350 }
@@ -204,7 +202,16 @@ if ($Action -eq 'status') {
             $result | Add-Member -Force -NotePropertyName download_speed_bps -NotePropertyValue ([int64][Math]::Max(0, ($now - $before) / $sample.Elapsed.TotalSeconds))
         }
     }
-    Output-Receipt $result
+    return $result
+}
+
+if ($Action -eq 'status' -or $Action -eq 'submit') {
+    $requestedWait = if ($null -eq $Request.wait_ms) { 0 } else { [int]$Request.wait_ms }
+    if ($requestedWait -lt 0 -or $requestedWait -gt 20000) { throw 'Invalid status wait' }
+}
+
+if ($Action -eq 'status') {
+    Output-Receipt (Wait-WorkerReceipt $requestedWait)
     return
 }
 
@@ -221,7 +228,10 @@ if ($Action -eq 'preflight') {
 
 if ($Action -eq 'submit') {
     if ([IO.Directory]::Exists($job)) {
-        if ([IO.File]::Exists($receipt)) { [IO.File]::ReadAllText($receipt) }
+        if ($requestedWait -gt 0 -and [IO.File]::Exists($receipt)) {
+            Output-Receipt (Wait-WorkerReceipt $requestedWait)
+        }
+        elseif ([IO.File]::Exists($receipt)) { [IO.File]::ReadAllText($receipt) }
         else { Output-Receipt @{state='submission_unknown';completion_confirmed=$false} }
         return
     }
@@ -252,7 +262,7 @@ if ($Action -eq 'submit') {
         $process = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$command}
         if ($process.ReturnValue -ne 0 -or -not $process.ProcessId) { throw 'Worker launch failed' }
         try { [IO.File]::WriteAllText($pidPath, [string]$process.ProcessId, $utf8) } catch {}
-        Output-Receipt @{state='submitted';process_id=$process.ProcessId;completion_confirmed=$false;monitoring='remote_status';evidence_source='remote_worker_acknowledgement'}
+        $accepted = @{state='submitted';process_id=$process.ProcessId;completion_confirmed=$false;monitoring='remote_status';evidence_source='remote_worker_acknowledgement'}
     } catch {
         $failure = @{state='failed';completion_confirmed=$false;error=@{code=$reason;message='The SSH host did not accept the download'}}
         if ([IO.Directory]::Exists($job)) {
@@ -260,6 +270,14 @@ if ($Action -eq 'submit') {
             Save-Receipt $failure
         }
         Output-Receipt $failure
+        return
+    }
+    if ($requestedWait -gt 0) {
+        # A failed read after launch must not overwrite the worker's receipt.
+        try { Output-Receipt (Wait-WorkerReceipt $requestedWait) }
+        catch { Output-Receipt $accepted }
+    } else {
+        Output-Receipt $accepted
     }
     return
 }

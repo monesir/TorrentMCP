@@ -110,6 +110,27 @@ class RemoteDownloadTests(unittest.TestCase):
         self.assertEqual(rpc.call_args.args[1], "submit")
         self.assertEqual(result["error"]["code"], "remote_target_exists")
 
+    def test_submit_can_wait_for_receipt_and_resume_downloading_state(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TORRENTX_CONFIG_DIR": directory}), \
+             patch.object(remote_download, "call", side_effect=[
+                 {"state":"downloading","bytes_downloaded":99},
+                 {"state":"completed","completion_confirmed":True},
+             ]) as rpc:
+            request = {
+                "schema_version":1,"operation":"download",
+                "reference":{"kind":"https","uri":"https://example.test/video.mkv"},
+                "download":{"remote_host":"my-host","output_dir":r"E:\Movies","remote_wait_ms":2500},
+            }
+            pending = execution.execute(request)
+            self.assertEqual(pending["state"], "downloading")
+            self.assertEqual(rpc.call_args.args[3]["wait_ms"], 2500)
+            completed = execution.execute({"schema_version":1,"operation":"status","job_id":pending["job_id"]})
+            self.assertTrue(completed["completion_confirmed"])
+            self.assertEqual(rpc.call_args.args[2], pending["job_id"])
+            invalid = dict(request, download={"output_dir":r"E:\Movies","remote_wait_ms":1})
+            self.assertEqual(execution.execute(invalid)["state"], "failed")
+            self.assertEqual([call.args[1] for call in rpc.call_args_list], ["submit", "status"])
+
     def test_magnet_defaults_to_local_torbox_and_refreshes_remote_status(self):
         film = {"id": "5", "path": "Film.mkv", "size_bytes": 20}
         provider = Mock()

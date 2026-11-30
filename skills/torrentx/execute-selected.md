@@ -8,6 +8,8 @@ When subtitles are requested or preferred, prepare them for that selected releas
 
 For a named direct HTTPS download on Windows with aria2, use `download.on_completion` when the user has also requested local subtitle extraction or synchronization and the inputs are known. The watcher checks the exact transfer before processing the chosen track. Use the returned watcher ID for longer jobs. See [the watcher contract](postprocessing.md).
 
+For a download on a Windows SSH host, set `download.remote_wait_ms` up to 20,000 when you need a completion receipt immediately. Submission and receipt waiting share one SSH connection. If the job is still pending, use `execution_status` with its original job ID.
+
 For MCP external subtitle discovery, use `subtitle_search` with `view:"compact"` and choose from `subtitles`. Each record retains the fields needed by `subtitle_download` and its match evidence. Each provider retains its status and candidate count.
 
 Read [the JSON execution contract](execution.md) before calling it. Prefer the independent MCP tool. Without MCP, use a UTF-8 request file and invoke the Python entry point **relative to this SKILL.md**, regardless of whether the skill is installed in Codex, Claude Code, or Antigravity:

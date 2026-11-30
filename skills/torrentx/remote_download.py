@@ -62,7 +62,7 @@ def call(alias, action, job_id, request=None):
     chunks = [payload[index:index + 768] for index in range(0, len(payload), 768)]
     payload = "\n".join([str(len(chunks)), *chunks, ""])
     encoded = base64.b64encode(BOOTSTRAP.encode("utf-16-le")).decode()
-    wait_ms = (request or {}).get("wait_ms", 0) if action == "status" else 0
+    wait_ms = (request or {}).get("wait_ms", 0) if action in ("status", "submit") else 0
     if type(wait_ms) is not int or not 0 <= wait_ms <= 20_000:
         raise ValueError("wait_ms must be 0..20000")
     for timeout in (10, 15) if action == "preflight" else (25 + wait_ms / 1000,):
@@ -112,8 +112,11 @@ def submit(files, options, job_id):
         batch.append({"name": name, "url": file["url"], "size_bytes": file.get("size_bytes")})
     if not batch or len({f["name"].casefold() for f in batch}) != len(batch):
         raise ExecutionError("Remote file targets must be unique")
+    request = {"directory": options["output_dir"], "files": batch}
+    if options.get("remote_wait_ms"):
+        request["wait_ms"] = options["remote_wait_ms"]
     return {"remote_host": options["remote_host"], **call(
-        options["remote_host"], "submit", job_id, {"directory": options["output_dir"], "files": batch},
+        options["remote_host"], "submit", job_id, request,
     )}
 
 

@@ -81,7 +81,7 @@ fn is_locally_monitored_pending(receipt: &Value) -> bool {
 
 pub(super) fn requires_remote_poll(receipt: &Value) -> bool {
     receipt.get("remote_host").is_some()
-        && matches!(receipt["state"].as_str(), Some("submitted" | "submission_unknown"))
+        && matches!(receipt["state"].as_str(), Some("submitted" | "submission_unknown" | "downloading"))
 }
 
 fn failed(code: &str, message: &str) -> Value {
@@ -308,7 +308,7 @@ mod tests {
     #[tokio::test]
     async fn submitted_remote_jobs_require_live_status() {
         let dir = tempfile::tempdir().unwrap();
-        for state in ["submitted", "submission_unknown"] {
+        for state in ["submitted", "submission_unknown", "downloading"] {
             store(dir.path(), json!({"state":state,"remote_host":"media-host"}));
             let result = read_in(Some(dir.path()), &arguments(&"a".repeat(32))).await;
             assert_eq!(result["remote_host"], "media-host");

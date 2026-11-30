@@ -221,3 +221,16 @@ When the caller's budget ran out before completion, the reply retained
 on the same job returned completion. A bounded wait now checks partial-file
 sizes for the outgoing progress sample only, avoiding intermediate size
 queries whose results would never be returned.
+
+### Remote HTTPS submit and completion in one call
+
+On `ssh pc`, a real remote downloader fetched the same public RFC text four
+times into separate paths. The prior submit-plus-status sequence used three
+and two calls/connections (2,929 and 2,095 ms). With `download.remote_wait_ms`,
+both transfers returned a terminal receipt from the submit call over one SSH
+connection (2,232 and 2,280 ms). Every complete file was 18,504 bytes and had
+the same independently read SHA-256. Median time was 2,512 versus 2,256 ms;
+the faster old run still beat both new runs. These are executor calls through
+the actual Python bridge and SSH worker, without a model turn or provider
+credentials. A separate test verifies that an interim downloading state can
+be resumed by the same job ID.
