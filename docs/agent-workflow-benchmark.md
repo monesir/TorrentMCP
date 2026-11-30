@@ -267,3 +267,13 @@ and the count of one uncertain video. The transfer readiness was identical.
 A request without the filter still receives the full manifest. All 19
 provider-file tests passed on the PC. This is a payload-size measurement
 and does not measure provider network speed or model turns.
+
+### Exact TorBox hash lookup
+
+When TorBox's fresh account list already contains one matching ready
+transfer with a complete manifest, the catalog uses that row directly.
+In a controlled provider test on `ssh pc`, this reduced HTTP calls from
+two to one and produced the same complete catalog. Sparse or pending
+rows still trigger the detail request. A detail response with a different
+hash is rejected. All 20 provider-file tests passed on the PC. This test
+measures HTTP call count against a loopback fixture.

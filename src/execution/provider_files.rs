@@ -486,16 +486,29 @@ impl<'a> Request<'a> {
                    "cloud_download_started":false,"links_generated":false}),
                 );
             }
-            id_text(&matches[0]["id"])
+            let row = matches[0];
+            let id = id_text(&row["id"])
                 .filter(|id| transfer_id(id))
-                .ok_or("Invalid provider transfer identity")?
+                .ok_or("Invalid provider transfer identity")?;
+            // A fresh account row can already contain the complete manifest.
+            // Sparse, pending and malformed rows still use the detail lookup.
+            if row["download_state"].as_str().is_some_and(|state| !state.is_empty())
+                && let Ok(status) = Transfer::decode(&id, row)
+                && status.ready && !status.files.is_empty()
+            {
+                return Ok(status.public_catalog(&id));
+            }
+            id
         };
         let data = torbox_status(transport, &id).await?;
         let status = Transfer::decode(&id, &data)?;
+        if let Some(expected) = self.info_hash_v1
+            && !status.hash.as_str().is_some_and(|actual| actual.eq_ignore_ascii_case(expected))
+        {
+            return Err("Provider transfer torrent identity changed");
+        }
         let Some(file_id) = self.file_id else {
-            let mut receipt = status.public(&id);
-            receipt["links_generated"] = json!(false);
-            return Ok(receipt);
+            return Ok(status.public_catalog(&id));
         };
         if !status.ready {
             return Ok(status.public(&id));
@@ -878,6 +891,12 @@ impl<'a> Transfer<'a> {
             false,
         )
     }
+
+    fn public_catalog(&self, id: &str) -> Value {
+        let mut receipt = self.public(id);
+        receipt["links_generated"] = json!(false);
+        receipt
+    }
 }
 
 fn specified<'a>(value: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
@@ -1014,33 +1033,56 @@ mod tests {
 
     #[tokio::test]
     async fn exact_hash_catalog_reads_only_the_owned_manifest() {
-        let (base, server) = mock(vec![
-            (200, envelope(json!([ready()]))),
-            (200, envelope(ready())),
-        ])
-        .await;
+        let mut sparse = ready();
+        sparse.as_object_mut().unwrap().remove("files");
+        let mut results = Vec::new();
+        for (row, expected_count) in [(sparse, 2), (ready(), 1)] {
+            let mut replies = vec![(200, envelope(json!([row])))];
+            if expected_count == 2 {
+                replies.push((200, envelope(ready())));
+            }
+            let (base, server) = mock(replies).await;
+            let args = json!({"service":"torbox","info_hash_v1":"4".repeat(40)});
+            let result = Request::parse(&args, false)
+                .unwrap()
+                .run(&Transport::new(Service::Torbox, &base, "fixture-token").unwrap())
+                .await
+                .unwrap();
+            assert_eq!(result["transfer_id"], "19");
+            assert_eq!(
+                result["files"],
+                json!([{"id":"2","path":"Folder/Episode.mkv","size_bytes":6791,"selected":true}])
+            );
+            assert_eq!(result["links_generated"], false);
+            assert_eq!(result["cloud_download_started"], false);
+            let requests = server.await.unwrap();
+            assert_eq!(requests.len(), expected_count);
+            assert!(requests[0].starts_with("GET /torrents/mylist?bypass_cache=true "));
+            if expected_count == 2 {
+                assert!(requests[1].starts_with("GET /torrents/mylist?id=19&bypass_cache=true "));
+            }
+            assert!(
+                requests
+                    .iter()
+                    .all(|r| r.contains("\r\nauthorization: Bearer fixture-token\r\n"))
+            );
+            assert!(!result.to_string().contains("private-data"));
+            results.push(result);
+        }
+        assert_eq!(results[0], results[1]);
+    }
+
+    #[tokio::test]
+    async fn sparse_hash_lookup_rejects_detail_for_another_hash() {
+        let row = json!({"id":19,"hash":"4".repeat(40)});
+        let mut wrong = ready();
+        wrong["hash"] = json!("5".repeat(40));
+        let (base, server) = mock(vec![(200,envelope(json!([row]))),(200,envelope(wrong))]).await;
         let args = json!({"service":"torbox","info_hash_v1":"4".repeat(40)});
-        let result = Request::parse(&args, false)
-            .unwrap()
-            .run(&Transport::new(Service::Torbox, &base, "fixture-token").unwrap())
-            .await
-            .unwrap();
-        assert_eq!(result["transfer_id"], "19");
-        assert_eq!(
-            result["files"],
-            json!([{"id":"2","path":"Folder/Episode.mkv","size_bytes":6791,"selected":true}])
-        );
-        assert_eq!(result["links_generated"], false);
-        assert_eq!(result["cloud_download_started"], false);
-        let requests = server.await.unwrap();
-        assert!(requests[0].starts_with("GET /torrents/mylist?bypass_cache=true "));
-        assert!(requests[1].starts_with("GET /torrents/mylist?id=19&bypass_cache=true "));
-        assert!(
-            requests
-                .iter()
-                .all(|r| r.contains("\r\nauthorization: Bearer fixture-token\r\n"))
-        );
-        assert!(!result.to_string().contains("private-data"));
+        let transport = Transport::new(Service::Torbox, &base, "fixture-token").unwrap();
+        let result = Request::parse(&args, false).unwrap().run(&transport).await;
+        assert_eq!(result.unwrap_err(), "Provider transfer torrent identity changed");
+        assert_eq!(server.await.unwrap().len(), 2);
     }
 
     #[tokio::test]
