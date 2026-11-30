@@ -104,7 +104,7 @@ def validate(request):
         if selection.get("paths") and (selection.get("all_media") or len(set(selection["paths"])) != len(selection["paths"])):
             raise ValueError("Conflicting or duplicate file selection")
         options = request.get("download", {})
-        if not isinstance(options, dict) or set(options) - {"service", "client", "output_dir", "remote_host", "remote_wait_ms"}:
+        if not isinstance(options, dict) or set(options) - {"service", "client", "output_dir", "remote_host", "remote_wait_ms", "remote_expected_sha256"}:
             raise ValueError("Invalid download fields")
         if options.get("service", "auto") not in ("auto", "none", *SERVICES) or options.get("client", "auto") not in ("auto", "aria2", "qbittorrent", "idm", "fdm"):
             raise ValueError("Unsupported download service/client")
@@ -123,6 +123,12 @@ def validate(request):
             wait = options["remote_wait_ms"]
             if "remote_host" not in options or type(wait) is not int or not 0 <= wait <= 20_000:
                 raise ValueError("remote_wait_ms requires remote_host and must be 0..20000")
+        if "remote_expected_sha256" in options:
+            digest = options["remote_expected_sha256"]
+            if "remote_host" not in options or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+                raise ValueError("remote_expected_sha256 requires remote_host and 64 hexadecimal characters")
+            if kind in ("provider_transfer", "magnet") and len(selection.get("paths", ())) != 1:
+                raise ValueError("remote_expected_sha256 requires exactly one selected manifest path")
         for key, value in (("output_dir", options.get("output_dir")), ("filename", request.get("filename"))):
             if value is not None and (not isinstance(value, str) or not value.strip() or any(c in value for c in "\r\n\x00")):
                 raise ValueError("Invalid " + key)

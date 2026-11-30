@@ -221,6 +221,27 @@ class RemoteDownloadTests(unittest.TestCase):
                 self.assertTrue(execution.execute(request)["completion_confirmed"])
                 self.assertEqual(ssh.call_count, 2)
 
+    def test_remote_sha256_validation_precedes_any_connection(self):
+        url = {"kind":"https","uri":"https://example.test/video.mkv"}
+        provider = {"kind":"provider_transfer","service":"torbox","id":"5"}
+        remote = {"remote_host":"my-host","output_dir":r"E:\Movies"}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TORRENTX_CONFIG_DIR":directory}), \
+             patch.object(remote_download, "call", return_value={"state":"submitted"}) as ssh:
+            request = {"schema_version":1,"operation":"download","reference":url,
+                       "download":{**remote,"remote_expected_sha256":"A"*64}}
+            self.assertEqual(execution.execute(request)["state"], "submitted")
+            self.assertEqual(ssh.call_args.args[3]["expected_sha256"], "a"*64)
+            ssh.reset_mock()
+            invalid = [
+                {**request,"download":{**remote,"remote_expected_sha256":"invalid"}},
+                {**request,"download":{"remote_expected_sha256":"a"*64}},
+                {**request,"reference":provider},
+                {**request,"reference":provider,"selection":{"paths":["a.mkv","b.mkv"]}},
+            ]
+            for case in invalid:
+                self.assertEqual(execution.execute(case)["state"], "failed")
+            ssh.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

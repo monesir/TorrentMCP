@@ -29,6 +29,15 @@ function Save-Receipt($data) {
     }
 }
 
+function Read-ReceiptText {
+    # Allow the worker to replace the snapshot while an SSH reader holds
+    # the old file open. The opened handle still reads one complete receipt.
+    $sharing = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    $stream = [IO.File]::Open($receipt, [IO.FileMode]::Open, [IO.FileAccess]::Read, $sharing)
+    $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+    try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+}
+
 function Get-RemoteDirectory([string]$directory) {
     if ($directory -notmatch '^[A-Za-z]:[\\/]' -or $directory.Substring(2).Contains(':')) {
         throw 'Supply an absolute path on a local Windows drive'
@@ -161,7 +170,7 @@ function Read-WorkerReceipt {
     if (-not [IO.File]::Exists($receipt)) {
         return [PSCustomObject]@{state='remote_job_not_found';completion_confirmed=$false}
     }
-    $result = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
+    $result = (Read-ReceiptText) | ConvertFrom-Json
     $workerId = $result.process_id
     if (-not $workerId -and [IO.File]::Exists($pidPath)) {
         $workerId = [IO.File]::ReadAllText($pidPath) -as [int]
@@ -169,7 +178,7 @@ function Read-WorkerReceipt {
     if ($result.state -in @('submitted','downloading') -and $workerId -and
         -not (Get-Process -Id $workerId -ErrorAction SilentlyContinue)) {
         # The worker writes completion before it exits. Re-read to cover that race.
-        $result = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
+        $result = (Read-ReceiptText) | ConvertFrom-Json
         if ($result.state -in @('submitted','downloading')) {
             $result.state = 'failed'
             $result | Add-Member -Force -NotePropertyName error -NotePropertyValue @{code='remote_worker_stopped';message='Remote worker exited without reporting completion'}
@@ -231,7 +240,7 @@ if ($Action -eq 'submit') {
         if ($requestedWait -gt 0 -and [IO.File]::Exists($receipt)) {
             Output-Receipt (Wait-WorkerReceipt $requestedWait)
         }
-        elseif ([IO.File]::Exists($receipt)) { [IO.File]::ReadAllText($receipt) }
+        elseif ([IO.File]::Exists($receipt)) { Read-ReceiptText }
         else { Output-Receipt @{state='submission_unknown';completion_confirmed=$false} }
         return
     }
@@ -283,9 +292,15 @@ if ($Action -eq 'submit') {
 }
 
 $state = @{state='downloading';completion_confirmed=$false;process_id=$PID;submissions=@();total_bytes=0}
+$failureCode = 'remote_download_failed'
+$failureMessage = 'The remote downloader failed, or the destination or file size did not match'
 try {
     try { $request = [IO.File]::ReadAllText($inputPath) | ConvertFrom-Json }
     finally { [IO.File]::Delete($inputPath) }
+    if ($null -ne $request.expected_sha256 -and
+        ($request.files.Count -ne 1 -or $request.expected_sha256 -notmatch '^[0-9a-fA-F]{64}$')) {
+        throw 'Invalid integrity check'
+    }
     $directory = Get-RemoteDirectory $request.directory
     $engine = Get-DownloadEngine
     [IO.Directory]::CreateDirectory($directory.path) | Out-Null
@@ -308,9 +323,23 @@ try {
             Save-Receipt $state
         }
         $length = Receive-File $engine $file.url $part $metadata $expected
+        if ($request.expected_sha256) {
+            $actual = (Get-FileHash -LiteralPath $part -Algorithm SHA256 -ErrorAction Stop).Hash
+            if ($actual -ine $request.expected_sha256) {
+                $failureCode = 'remote_integrity_mismatch'
+                $failureMessage = 'The download did not match the expected SHA-256 and was not published'
+                [IO.File]::Delete($part)
+                [IO.File]::Delete("$part.aria2")
+                throw 'SHA-256 mismatch'
+            }
+        }
         [IO.File]::Move($part, $target)
         $item.state = 'completed'
         $item.size_bytes = $length
+        if ($request.expected_sha256) {
+            $item.integrity_verified = $true
+            $state.integrity_verified = $true
+        }
     }
     $state.state = 'completed'
     $state.completion_confirmed = $true
@@ -319,6 +348,6 @@ try {
 } catch {
     if ($item -and $item.state -eq 'downloading') { $item.state = 'failed' }
     $state.state = 'failed'
-    $state.error = @{code='remote_download_failed';message='The remote downloader failed, or the destination or file size did not match'}
+    $state.error = @{code=$failureCode;message=$failureMessage}
 }
 Save-Receipt $state

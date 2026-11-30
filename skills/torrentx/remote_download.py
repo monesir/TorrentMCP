@@ -113,6 +113,11 @@ def submit(files, options, job_id):
     if not batch or len({f["name"].casefold() for f in batch}) != len(batch):
         raise ExecutionError("Remote file targets must be unique")
     request = {"directory": options["output_dir"], "files": batch}
+    if "remote_expected_sha256" in options:
+        digest = options["remote_expected_sha256"]
+        if len(batch) != 1 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+            raise ExecutionError("Remote integrity verification requires exactly one file and a SHA-256 digest")
+        request["expected_sha256"] = digest.lower()
     if options.get("remote_wait_ms"):
         request["wait_ms"] = options["remote_wait_ms"]
     return {"remote_host": options["remote_host"], **call(

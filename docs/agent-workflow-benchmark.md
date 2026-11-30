@@ -351,3 +351,19 @@ times from a new isolated local profile. The baseline made five SSH
 calls in 3,836 / 3,854 ms. The changed path made one SSH call in 800 /
 765 ms, with every returned receipt identical. The five client requests
 are unchanged in this benchmark. No model inference is included.
+
+### Verification before publishing a remote file
+
+The remote worker compares an explicitly supplied SHA-256 before moving
+the downloaded file into its final path. The completion receipt retains
+the verdict, and a mismatch leaves no published file or partial file.
+Receipt readers allow the worker to atomically replace the status
+snapshot while it is open.
+
+On `ssh pc`, two alternating successful runs of the same 18,504-byte
+fixture took 3,033 / 2,419 ms with a separate SSH checksum request, and
+2,118 / 2,177 ms with one connection and worker-side verification.
+Independent rechecks outside the timed window confirmed identical bytes.
+A wrong digest returned `remote_integrity_mismatch`; the target and
+partial paths were independently confirmed absent. No provider account
+or model was used in this test.
