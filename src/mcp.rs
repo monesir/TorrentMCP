@@ -281,14 +281,17 @@ impl Shared {
                 Ok(calls) => calls,
                 Err(error) => return tool_error(error),
             };
-            let mut indexed_results = stream::iter(calls.into_iter().enumerate()).map(|(index, call)| {
+            let results = stream::iter(group_identical_reads(calls)).map(|group| {
                 let cancel = cancel.child_token();
                 async move {
-                    let reply = Box::pin(self.call(&call.tool, call.arguments, cancel)).await;
+                    let reply = Box::pin(self.call(&group.tool, group.arguments, cancel)).await;
                     let (failed, payload) = reply.into_batch();
-                    (index, json!({"id":call.id,"tool":call.tool,"is_error":failed,"result":payload}))
+                    group.outputs.into_iter().map(|(index, id)| {
+                        (index, json!({"id":id,"tool":group.tool,"is_error":failed,"result":payload}))
+                    }).collect::<Vec<_>>()
                 }
             }).buffer_unordered(MAX_BATCH_PARALLEL).collect::<Vec<_>>().await;
+            let mut indexed_results: Vec<_> = results.into_iter().flatten().collect();
             indexed_results.sort_unstable_by_key(|(index, _)| *index);
             let results: Vec<_> = indexed_results.into_iter().map(|(_, result)| result).collect();
             let errors = results.iter().filter(|result| result["is_error"] == true).count();
@@ -640,6 +643,33 @@ struct ReadCall {
     arguments: Value,
 }
 
+struct ReadGroup {
+    tool: String,
+    arguments: Value,
+    outputs: Vec<(usize, String)>,
+}
+
+fn group_identical_reads(calls: Vec<ReadCall>) -> Vec<ReadGroup> {
+    let mut groups: Vec<ReadGroup> = Vec::new();
+    for (index, call) in calls.into_iter().enumerate() {
+        // These reads answer a question about the same selected input. Searches
+        // and live receipts can change, and explicit resampling stays independent.
+        let reusable = matches!(call.tool.as_str(), "torrent_files" | "inspect_torrent" |
+            "inspect_media" | "subtitle_tracks" | "subtitle_validate" | "compare_subtitle_text")
+            || (call.tool == "compare_subtitles" && call.arguments["comparison"]["refresh_reference"] != true);
+        if reusable
+            && let Some(group) = groups.iter_mut().find(|group| {
+                group.tool == call.tool && group.arguments == call.arguments
+            })
+        {
+            group.outputs.push((index, call.id));
+        } else {
+            groups.push(ReadGroup {tool:call.tool, arguments:call.arguments, outputs:vec![(index, call.id)]});
+        }
+    }
+    groups
+}
+
 fn read_batch_input(arguments: Value) -> Result<Vec<ReadCall>, &'static str> {
     let input: ReadBatchInput = serde_json::from_value(arguments)
         .map_err(|_| "read_batch expects calls with id, tool and arguments")?;
@@ -940,7 +970,7 @@ fn build_tool_definitions() -> Value {
         .push(json!({"name":"subtitle_tracks","description":"List embedded subtitle tracks of ONE selected Matroska video using bounded container headers, without FFprobe/video/audio packet probing. Gives global index, codec, language/title tags and dispositions so YOU choose a full-dialogue timing reference. Does not choose a track or verify language/synchronization/quality. Unsupported containers remain explicit; no automatic full inspection. Supply source directly, not a boolean comparison flag.","inputSchema":crate::media::subtitles::tracks_schema(),"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}}));
     result.as_array_mut().unwrap().insert(1, json!({
         "name":"read_batch",
-        "description":"Group up to 12 independent reads in one tool call with bounded concurrency. Use when checking chosen candidates or when subtitle and file lookups have independent inputs. Results retain input order and each call's evidence or error. Arguments match the named tool. No dependent steps, file writes, release selection or download.",
+        "description":"Group up to 12 independent reads in one tool call with bounded concurrency. Results retain input order, evidence and errors. Identical media inspections or file/track reads can share the same snapshot. Arguments match the named tool. No dependent steps, file writes, release selection or download.",
         "inputSchema":{"type":"object","additionalProperties":false,"required":["calls"],"properties":{
             "calls":{"type":"array","minItems":1,"maxItems":MAX_BATCH_CALLS,"items":{"type":"object",
                 "additionalProperties":false,"required":["id","tool","arguments"],"properties":{

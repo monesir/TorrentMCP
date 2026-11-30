@@ -37,6 +37,8 @@ def main():
                         help="Measure overlapping reads of the same cold reference")
     parser.add_argument("--tagged-language", action="store_true",
                         help="Compare one-call language extraction with explicit index extraction")
+    parser.add_argument("--repeated-tracks", choices=("baseline", "shared"),
+                        help="Measure repeated identical subtitle header reads")
     args=parser.parse_args();root=args.output.resolve();root.mkdir(parents=True,exist_ok=False)
     repo=Path(__file__).resolve().parents[1]
     reference=[];rng=random.Random(20261024);start=6.0
@@ -139,6 +141,37 @@ def main():
         assert tracks["tracks"][0]["index"]==1 and tracks["tracks"][0]["language"]=="en",tracks
         assert tracks["tracks"][0]["sample_comparison_supported"] is True,tracks
         audit["subtitle_track_discovery"]={"read_bytes_charged":tracks["read_bytes_charged"],"no_general_inspection":True}
+        if args.repeated_tracks:
+            source = {"kind": "media", "input": {
+                "kind": "download_service", "url": origin + "/shared.mkv",
+                "size_bytes": len(video_bytes),
+            }}
+            calls = [{"id": str(i), "tool": "subtitle_tracks",
+                      "arguments": {"source": source}} for i in range(12)]
+            if args.repeated_tracks == "baseline":
+                reads_before = len(reads)
+                started = time.perf_counter()
+                for call in calls:
+                    response = request("tools/call", {"name": "subtitle_tracks", "arguments": call["arguments"]})
+                    result = json.loads(response["result"]["content"][0]["text"])["result"]
+                    assert result["tracks"] == tracks["tracks"]
+                audit["sequential_track_reads"] = {
+                    "calls": len(calls), "read_requests": len(reads) - reads_before,
+                    "wall_ms": round((time.perf_counter() - started) * 1000)
+                }
+            reads_before = len(reads)
+            started = time.perf_counter()
+            response = request("tools/call", {"name": "read_batch", "arguments": {"calls": calls}})
+            batch = json.loads(response["result"]["content"][0]["text"])
+            assert [item["id"] for item in batch["results"]] == [call["id"] for call in calls]
+            assert all(item["result"]["result"]["tracks"] == tracks["tracks"] for item in batch["results"])
+            read_count = len(reads) - reads_before
+            assert read_count == (12 if args.repeated_tracks == "baseline" else 1), read_count
+            audit["repeated_track_reads"] = {
+                "mode": args.repeated_tracks, "read_requests": read_count,
+                "wall_ms": round((time.perf_counter() - started) * 1000),
+                "same_tracks": True, "results": len(batch["results"]),
+            }
         by_index = extract("extracted-http",options["source"])
         if args.tagged_language:
             baseline_ms = tracks_wall_ms + audit["checks"][-1]["wall_ms"]

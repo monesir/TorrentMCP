@@ -146,6 +146,24 @@ fn repeated_tool_discovery_reuses_identical_schema() {
     println!("schema_discovery_count={count} rebuilt_us={rebuilt_us} reused_us={reused_us}");
 }
 
+#[test]
+fn batch_groups_only_identical_media_reads_and_preserves_aliases() {
+    let calls = read_batch_input(json!({"calls":[
+        {"id":"audio","tool":"subtitle_tracks","arguments":{"source":{"id":1}}},
+        {"id":"different","tool":"subtitle_tracks","arguments":{"source":{"id":2}}},
+        {"id":"subtitles","tool":"subtitle_tracks","arguments":{"source":{"id":1}}},
+        {"id":"initial","tool":"execution_status","arguments":{"job_id":"job"}},
+        {"id":"latest","tool":"execution_status","arguments":{"job_id":"job"}},
+        {"id":"fresh1","tool":"compare_subtitles","arguments":{"comparison":{"refresh_reference":true}}},
+        {"id":"fresh2","tool":"compare_subtitles","arguments":{"comparison":{"refresh_reference":true}}}
+    ]})).unwrap();
+    let groups = group_identical_reads(calls);
+    assert_eq!(groups.len(), 6);
+    assert_eq!(groups[0].outputs, vec![(0, "audio".into()), (2, "subtitles".into())]);
+    assert_eq!(groups[1].outputs, vec![(1, "different".into())]);
+    assert!(groups[2..].iter().all(|group| group.outputs.len() == 1));
+}
+
 /// Feed identical saved real responses into the presentation layer, without any
 /// network requests. Used by scripts/measure-mcp-output.py for token accounting.
 #[test]

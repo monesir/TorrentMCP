@@ -130,3 +130,13 @@ are built once per process. In the debug fixture, rebuilding the 42-tool schema
 64 times took 1,542,818 microseconds, versus 3 microseconds for cached lookup.
 This isolates schema construction from response encoding, transport and agent
 inference. The suite confirms the cached schema equals a fresh build.
+
+Twelve identical subtitle-track decisions on `ssh pc` kept all twelve request
+IDs and identical track data while sharing one cold header read. Twelve serial
+MCP tool calls took 398 ms and twelve physical range reads. The previous batch
+used one tool call and still made twelve range reads in 107 ms. The new batch
+used one tool call and one range read in 35 ms. Against the original serial
+path this is a 91.7% reduction in tool calls and physical reads and a 91.2%
+reduction in elapsed time. The controlled server imposed a 30 ms delay on
+these repeated range requests. This is evidence for duplicate reads, not for
+independent files or for all workflows.
