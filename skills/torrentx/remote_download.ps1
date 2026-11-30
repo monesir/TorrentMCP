@@ -184,18 +184,23 @@ if ($Action -eq 'status') {
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     $result = Read-WorkerReceipt
     if ($requestedWait -eq 0 -and $result.state -eq 'downloading') { $requestedWait = 350 }
+    $sample = $null
+    $before = [int64]0
+    $interval = if ($Request.wait_ms -gt 0) { 250 } else { 350 }
     while ($result.state -in @('submitted','downloading')) {
         $remaining = $requestedWait - [int]$deadline.ElapsedMilliseconds
         if ($remaining -le 0) { break }
-        $wasDownloading = $result.state -eq 'downloading'
-        $before = if ($wasDownloading) { Get-TransferBytes $result } else { 0 }
-        $sample = [Diagnostics.Stopwatch]::StartNew()
-        $interval = if ($Request.wait_ms -gt 0) { 250 } else { 350 }
+        if ($remaining -le $interval -and $result.state -eq 'downloading') {
+            $before = Get-TransferBytes $result
+            $sample = [Diagnostics.Stopwatch]::StartNew()
+        }
         Start-Sleep -Milliseconds ([Math]::Min($remaining, $interval))
         $result = Read-WorkerReceipt
-        if ($result.state -eq 'downloading' -and $wasDownloading) {
-            $now = Get-TransferBytes $result
-            $result | Add-Member -Force -NotePropertyName bytes_downloaded -NotePropertyValue $now
+    }
+    if ($result.state -eq 'downloading') {
+        $now = Get-TransferBytes $result
+        $result | Add-Member -Force -NotePropertyName bytes_downloaded -NotePropertyValue $now
+        if ($null -ne $sample -and $sample.Elapsed.TotalSeconds -gt 0) {
             $result | Add-Member -Force -NotePropertyName download_speed_bps -NotePropertyValue ([int64][Math]::Max(0, ($now - $before) / $sample.Elapsed.TotalSeconds))
         }
     }

@@ -212,3 +212,12 @@ median time from 1,556 to 790 ms across three runs per path. The matched trial
 times were 1,616/1,556/1,512 ms before and 790/768/1,937 ms after. This measures
 destination rejection. Provider-backed submissions preserve their preflight
 before any provider-side action.
+
+The follow-up run returned the same 8,192-byte receipt in one connection
+versus eleven immediate connections (12.181 versus 12.358 seconds). The
+connection count depends on individual SSH startup times and the poll cadence.
+When the caller's budget ran out before completion, the reply retained
+`downloading`, 4,096 bytes and a measured zero-rate sample. A later check
+on the same job returned completion. A bounded wait now checks partial-file
+sizes for the outgoing progress sample only, avoiding intermediate size
+queries whose results would never be returned.

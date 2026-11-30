@@ -56,6 +56,14 @@ def test_method(host, mode, delay):
         start = time.monotonic()
         calls = 0
         states = []
+        if mode == "short_wait":
+            pending = call(host, "status", job, {"wait_ms":500})
+            assert pending["state"] == "downloading" and not pending["completion_confirmed"], pending
+            assert pending["bytes_downloaded"] == 4096 and pending["download_speed_bps"] == 0, pending
+            completed = call(host, "status", job, {"wait_ms":delay + 1000})
+            assert completed["state"] == "completed" and completed["total_bytes"] == 8192, completed
+            assert fixture.wait(timeout=5) == 0, fixture.stderr.read()
+            return {"mode":mode,"calls":2,"bytes_at_deadline":4096,"bytes_at_completion":8192}
         while time.monotonic() - start < 30:
             value = call(host, "status", job, {"wait_ms":delay + 2000} if mode == "bounded" else None)
             calls += 1
@@ -84,7 +92,7 @@ def main():
     validate(options.host, r"D:\fixture")
     if not 500 <= options.delay_ms <= 15_000:
         args.error("--delay-ms must be between 500 and 15000")
-    results = [test_method(options.host, mode, options.delay_ms) for mode in ("immediate", "bounded")]
+    results = [test_method(options.host, mode, options.delay_ms) for mode in ("immediate", "bounded", "short_wait")]
     print(json.dumps(results))
 
 if __name__ == "__main__":
