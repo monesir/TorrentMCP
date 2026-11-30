@@ -204,3 +204,11 @@ SSH and the worker receipt path, with a controlled writer in place of a
 provider download. Reproduce with
 `python scripts/verify-remote-status-wait.py --host pc`. Six remote-download
 Python tests and 69 Rust execution tests passed.
+
+A direct HTTPS submission to an occupied destination on `ssh pc` kept the
+existing file intact and returned `remote_target_exists` in every trial.
+Skipping the duplicate preflight reduced SSH connections from two to one and
+median time from 1,556 to 790 ms across three runs per path. The matched trial
+times were 1,616/1,556/1,512 ms before and 790/768/1,937 ms after. This measures
+destination rejection. Provider-backed submissions preserve their preflight
+before any provider-side action.

@@ -68,9 +68,12 @@ def submit(request, manager, job_id=None):
     remote = options.get("remote_host")
     if remote:
         from remote_download import preflight, submit as remote_submit
-        check = preflight(options, job_id)
-        if check["state"] != "remote_ready":
-            return check
+        if kind != "https":
+            # Check the host first when the next step could alter a provider
+            # transfer. Direct HTTPS has no such step; submit checks the path.
+            check = preflight(options, job_id)
+            if check["state"] != "remote_ready":
+                return check
     def deliver(files):
         if remote:
             return remote_submit(files, options, job_id)

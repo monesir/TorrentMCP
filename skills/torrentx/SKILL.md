@@ -5,7 +5,7 @@ description: Find torrents and verify what is really inside them with torrentx. 
 
 # TorrentX
 
-Use the connected MCP tools. You choose the sources, release, exact file and subtitles. Submit downloads or start playback only when the user asks.
+Use the connected MCP tools directly. You choose the sources, release, exact file and subtitles. Submit downloads or start playback only when the user asks.
 
 ## Find and choose
 

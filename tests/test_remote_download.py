@@ -96,6 +96,20 @@ class RemoteDownloadTests(unittest.TestCase):
         self.assertEqual(payload["request"]["files"], [{"url": signed, "name": "Movie.mkv", "size_bytes": 123}])
         self.assertNotIn(signed, json.dumps(reply))
 
+    def test_direct_https_uses_one_remote_submission_without_provider_calls(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TORRENTX_CONFIG_DIR": directory}), \
+             patch("download_execution.provider") as provider, \
+             patch.object(remote_download, "call", return_value={"state":"failed","error":{"code":"remote_target_exists"}}) as rpc:
+            result = execution.execute({
+                "schema_version":1, "operation":"download",
+                "reference":{"kind":"https","uri":"https://example.test/video.mkv"},
+                "download":{"remote_host":"my-host","output_dir":r"E:\Movies"},
+            })
+        provider.assert_not_called()
+        self.assertEqual(rpc.call_count, 1)
+        self.assertEqual(rpc.call_args.args[1], "submit")
+        self.assertEqual(result["error"]["code"], "remote_target_exists")
+
     def test_magnet_defaults_to_local_torbox_and_refreshes_remote_status(self):
         film = {"id": "5", "path": "Film.mkv", "size_bytes": 20}
         provider = Mock()
