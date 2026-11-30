@@ -56,7 +56,8 @@ class RemoteDownloadTests(unittest.TestCase):
             self.assertTrue(pending["remote_auto_wait"])
             self.assertGreater(pending["deadline_at"], time.time())
             with patch("download_execution.read_transfer", side_effect=[
-                {"state": "waiting_provider"}, {"state": "provider_ready"}
+                {"state": "waiting_provider"},
+                {"state":"provider_ready","service":"torbox","transfer_id":"42","files":[]}
             ]), patch.object(remote_download.time, "sleep"), patch(
                 "download_execution.submit", return_value={"state": "submitted"}
             ) as deliver:
@@ -64,10 +65,35 @@ class RemoteDownloadTests(unittest.TestCase):
             self.assertEqual(deliver.call_args.args[0]["reference"],
                              {"kind": "provider_transfer", "service": "torbox", "id": "42"})
             self.assertEqual(deliver.call_args.args[2], "b" * 32)
+            self.assertEqual(deliver.call_args.kwargs["ready_transfer"]["transfer_id"], "42")
             final = json.loads(record.read_text())["result"]
             self.assertEqual(final["state"], "submitted")
             self.assertFalse(final["remote_auto_wait"])
             self.assertFalse(manifest.exists())
+
+    def test_ready_handoff_uses_exact_manifest_without_refetching_or_adding(self):
+        from download_execution import ExecutionError, submit
+        selected = {"id":"7","path":"pack/main.mkv","size_bytes":123}
+        manifest = {"state":"provider_ready","service":"torbox","transfer_id":"42",
+                    "files":[{"id":"8","path":"pack/bonus.mkv","size_bytes":700},selected]}
+        request = {"reference":{"kind":"provider_transfer","service":"torbox","id":"42"},
+                   "selection":{"paths":["pack/main.mkv"]},
+                   "download":{"remote_host":"my-host","output_dir":r"E:\Movies"}}
+        adapter = Mock()
+        adapter.links.return_value = [{"url":"https://example.test/selected", "name":"main.mkv"}]
+        with patch("download_execution.provider", return_value=adapter), \
+             patch.object(remote_download, "preflight", return_value={"state":"remote_ready"}) as preflight, \
+             patch.object(remote_download, "submit", return_value={"state":"submitted"}) as remote:
+            result = submit(request, None, "a"*32, ready_transfer=manifest)
+            self.assertEqual(result["state"], "submitted")
+            preflight.assert_called_once()
+            adapter.status.assert_not_called()
+            adapter.add.assert_not_called()
+            adapter.links.assert_called_once_with("42", [selected])
+            self.assertEqual(remote.call_args.args[0][0]["size_bytes"], 123)
+            with self.assertRaises(ExecutionError):
+                submit(request, None, "a"*32, ready_transfer={**manifest,"transfer_id":"43"})
+            self.assertEqual(remote.call_count, 1)
 
     def test_ssh_destination_is_user_supplied_and_cannot_supply_options(self):
         for host in ("my-pc", "windows.example.test", "user@192.0.2.4", "user@2001:db8::4"):

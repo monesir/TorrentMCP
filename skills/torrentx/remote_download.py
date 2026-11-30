@@ -165,7 +165,7 @@ def wait_for_provider(manifest):
             try:
                 transfer = read_transfer(manager, pending["transfer_id"], "torbox")
                 if transfer["state"] == "provider_ready":
-                    result = execute_download(request, manager, pending["job_id"])
+                    result = execute_download(request, manager, pending["job_id"], ready_transfer=transfer)
                     if result["state"] != "waiting_provider":
                         break
                 failures = 0

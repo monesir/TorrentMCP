@@ -60,12 +60,18 @@ def choose_client(manager, configured, kind):
     return config.get("default_downloader", "aria2")
 
 
-def submit(request, manager, job_id=None):
+def submit(request, manager, job_id=None, *, ready_transfer=None):
     reference = request["reference"]
     options = request.get("download", {})
     selection = request.get("selection", {})
     kind = reference["kind"]
     remote = options.get("remote_host")
+    if ready_transfer is not None and (
+        not remote or kind != "provider_transfer" or reference.get("service") != "torbox"
+        or ready_transfer.get("service") != "torbox" or ready_transfer.get("state") != "provider_ready"
+        or ready_transfer.get("transfer_id") != reference.get("id")
+    ):
+        raise ExecutionError("The ready TorBox receipt does not match the remote transfer")
     if remote:
         from remote_download import preflight, submit as remote_submit
         if kind != "https":
@@ -95,7 +101,9 @@ def submit(request, manager, job_id=None):
         identifier = adapter.add(reference["uri"]) if kind == "magnet" else reference["id"]
         require(identifier is not None and str(identifier), "Provider returned no transfer identity")
         try:
-            transfer = adapter.status(str(identifier))
+            # The detached coordinator just checked this same transfer. Resolve
+            # links against that manifest instead of requesting it a second time.
+            transfer = ready_transfer if ready_transfer is not None else adapter.status(str(identifier))
             public = public_transfer(transfer)
             if transfer["state"] != "provider_ready":
                 return public

@@ -234,3 +234,17 @@ the faster old run still beat both new runs. These are executor calls through
 the actual Python bridge and SSH worker, without a model turn or provider
 credentials. A separate test verifies that an interim downloading state can
 be resumed by the same job ID.
+
+### TorBox handoff with one manifest read
+
+The coordinator passes the freshly read ready manifest to the delivery
+operation. It checks the service and exact transfer ID before preflight,
+retains the destination check, and resolves links only for the selected files.
+The same job and transfer IDs survive the handoff.
+
+In four alternating runs with a controlled TorBox adapter and a real HTTPS
+download on `ssh pc`, manifest requests dropped from two to one. Both routes
+made one link call, two SSH connections, and selected the same file with the
+same downloaded SHA-256. Before samples were 3,340 / 3,340 ms and after
+samples were 3,166 / 3,147 ms. The fixture imposed 180 ms per manifest
+request. These times do not measure the live TorBox API or model turns.
