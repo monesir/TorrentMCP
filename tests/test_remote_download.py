@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Event
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -101,6 +102,36 @@ class RemoteDownloadTests(unittest.TestCase):
             with self.assertRaises(ExecutionError):
                 submit(request, None, "a"*32, ready_transfer={**manifest,"transfer_id":"43"})
             self.assertEqual(remote.call_count, 1)
+
+    def test_owned_torbox_lookup_overlaps_preflight_without_issuing_links_early(self):
+        from download_execution import submit
+        selected = {"id":"7","path":"pack/main.mkv","size_bytes":123}
+        request = {"reference":{"kind":"provider_transfer","service":"torbox","id":"42"},
+                   "selection":{"paths":["pack/main.mkv"]},
+                   "download":{"remote_host":"my-host","output_dir":r"E:\Movies"}}
+        for ready in (False, True):
+            adapter = Mock()
+            lookup_started, checked = Event(), Event()
+            def lookup(identifier):
+                self.assertEqual(identifier, "42")
+                lookup_started.set()
+                self.assertTrue(checked.wait(2))
+                return {"state":"provider_ready","service":"torbox","transfer_id":"42","files":[selected]}
+            def preflight(*_):
+                self.assertTrue(lookup_started.wait(2))
+                adapter.links.assert_not_called()
+                checked.set()
+                return {"state":"remote_ready"} if ready else {"state":"failed","error":{"code":"remote_destination_unavailable"}}
+            adapter.status.side_effect = lookup
+            adapter.links.return_value = [{"url":"https://example.test/selected","name":"main.mkv"}]
+            with patch("download_execution.provider", return_value=adapter), \
+                 patch.object(remote_download, "preflight", side_effect=preflight), \
+                 patch.object(remote_download, "submit", return_value={"state":"submitted"}) as remote:
+                result = submit(request, None, "a"*32)
+            self.assertEqual(result["state"], "submitted" if ready else "failed")
+            self.assertEqual(adapter.links.call_count, int(ready))
+            self.assertEqual(remote.call_count, int(ready))
+            adapter.add.assert_not_called()
 
     def test_selected_manifest_paths_preserve_order_and_reject_ambiguous_matches(self):
         from download_execution import ExecutionError, selected_files

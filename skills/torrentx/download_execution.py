@@ -3,6 +3,7 @@
 Existing backend integrations are reused. Additional providers and full download
 monitoring remain separate work; neither is implied by a submission acknowledgement.
 """
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import PurePosixPath
 from runtime_config import safe_filename
 from debrid_providers import SERVICES, ProviderError, provider, public_transfer, require
@@ -67,12 +68,19 @@ def choose_client(manager, configured, kind):
     return config.get("default_downloader", "aria2")
 
 
+def provider_failure(service, identifier, error):
+    return {"state":"failed","service":service,"transfer_id":str(identifier),
+            "error":{"code":"provider_operation_failed","message":str(error)}}
+
+
 def submit(request, manager, job_id=None, *, ready_transfer=None, subtitle=None):
     reference = request["reference"]
     options = request.get("download", {})
     selection = request.get("selection", {})
     kind = reference["kind"]
     remote = options.get("remote_host")
+    owned_torbox = remote and kind == "provider_transfer" and reference.get("service") == "torbox"
+    adapter = None
     if ready_transfer is not None and (
         not remote or kind != "provider_transfer" or reference.get("service") != "torbox"
         or ready_transfer.get("service") != "torbox" or ready_transfer.get("state") != "provider_ready"
@@ -81,7 +89,26 @@ def submit(request, manager, job_id=None, *, ready_transfer=None, subtitle=None)
         raise ExecutionError("The ready TorBox receipt does not match the remote transfer")
     if remote:
         from remote_download import preflight, submit as remote_submit
-        if kind != "https":
+        if owned_torbox and ready_transfer is None:
+            identifier = reference["id"]
+
+            def read_owned_transfer():
+                configured = provider("torbox", manager)
+                return configured, configured.status(identifier)
+
+            # Both operations are read-only. Link preparation and submission
+            # still require a successful SSH preflight.
+            with ThreadPoolExecutor(max_workers=1) as checks:
+                transfer_check = checks.submit(read_owned_transfer)
+                check = preflight(options, job_id)
+                if check["state"] != "remote_ready":
+                    transfer_check.cancel()
+                    return check
+                try:
+                    adapter, ready_transfer = transfer_check.result()
+                except (ProviderError, ExecutionError) as error:
+                    return provider_failure("torbox", identifier, error)
+        elif kind != "https":
             # Check the host first when the next step could alter a provider
             # transfer. Direct HTTPS has no such step; submit checks the path.
             check = preflight(options, job_id)
@@ -104,7 +131,8 @@ def submit(request, manager, job_id=None, *, ready_transfer=None, subtitle=None)
     if service not in ("none", *SERVICES):
         raise ExecutionError("Unsupported download provider")
     if service not in ("none", "realdebrid"):
-        adapter = provider(service, manager)
+        if adapter is None:
+            adapter = provider(service, manager)
         identifier = adapter.add(reference["uri"]) if kind == "magnet" else reference["id"]
         require(identifier is not None and str(identifier), "Provider returned no transfer identity")
         try:
@@ -126,8 +154,7 @@ def submit(request, manager, job_id=None, *, ready_transfer=None, subtitle=None)
         except (ProviderError, ExecutionError) as error:
             # An add may already have succeeded. Preserve its provider identity
             # so a transient status/link failure never forces a duplicate add.
-            return {"state":"failed","service":service,"transfer_id":str(identifier),
-                    "error":{"code":"provider_operation_failed","message":str(error)}}
+            return provider_failure(service, identifier, error)
     if kind == "https":
         files = [{"url": reference["uri"], "name": request.get("filename")}]
     elif service == "none":

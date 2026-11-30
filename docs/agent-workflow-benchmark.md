@@ -385,3 +385,18 @@ local SRT remained unchanged. An existing remote subtitle was
 preserved and prevented submission. A wrong media digest published
 neither file. This measures file delivery and does not time subtitle
 search, synchronization, or model inference.
+
+### Overlap the owned TorBox lookup with SSH preflight
+
+An existing TorBox transfer can be read while the destination is
+checked. Link requests and remote submission still wait for a
+successful preflight. Magnet additions and providers that may change
+cloud file selection retain their sequential checks.
+
+On `ssh pc`, two alternating paired runs with a controlled TorBox
+adapter and the same real HTTPS file took 3,411 / 3,644 ms with serial
+checks and 2,964 / 2,973 ms with overlapping checks. The provider
+fixture imposed 650 ms on the account lookup. Every run made one
+lookup, one selected link request and two SSH calls, and delivered the
+same SHA-256. The negative test checked that a rejected destination
+requests no link and starts no transfer.
