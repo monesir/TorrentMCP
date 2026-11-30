@@ -6,6 +6,7 @@ use super::{
     real_debrid_link, real_debrid_status, remaining, torbox_link, torbox_status, transfer_id,
     truthy,
 };
+use futures_util::{StreamExt, stream::FuturesOrdered};
 use reqwest::{Method, multipart::Form};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
@@ -245,24 +246,58 @@ async fn prepare_owned(
         receipt["state"] = json!("needs_selection");
         return Ok(PreparedDownload::report(receipt));
     }
-    let mut links = Vec::with_capacity(chosen.len());
-    for file in chosen {
-        let file_id = file["id"]
-            .as_str()
-            .ok_or("Provider returned invalid file identity")?;
-        let response;
-        let link = if service == Service::Torbox {
-            response = torbox_link(transport, id, file_id).await?;
-            &response
-        } else {
-            debrid_link_file(raw, file_id)?
-        };
-        links.push(download_file(file, link)?);
-    }
+    let links = if service == Service::Torbox {
+        torbox_download_files(transport, id, chosen).await?
+    } else {
+        chosen
+            .into_iter()
+            .map(|file| {
+                let file_id = file["id"]
+                    .as_str()
+                    .ok_or("Provider returned invalid file identity")?;
+                download_file(file, debrid_link_file(raw, file_id)?)
+            })
+            .collect::<ProviderResult<Vec<_>>>()?
+    };
     Ok(PreparedDownload {
         receipt,
         files: links,
     })
+}
+
+async fn torbox_download_files(
+    transport: &Transport<'_>,
+    transfer: &str,
+    files: Vec<&Value>,
+) -> ProviderResult<Vec<DownloadFile>> {
+    // Each link is bound to its requested file ID. Keep the user's selection
+    // order even when the provider returns a later file first.
+    const IN_FLIGHT: usize = 4;
+    let mut links = Vec::with_capacity(files.len());
+    let mut files = files.into_iter();
+    let mut pending = FuturesOrdered::new();
+    for file in files.by_ref().take(IN_FLIGHT) {
+        pending.push_back(torbox_download_file(transport, transfer, file));
+    }
+    while let Some(link) = pending.next().await {
+        links.push(link?);
+        if let Some(file) = files.next() {
+            pending.push_back(torbox_download_file(transport, transfer, file));
+        }
+    }
+    Ok(links)
+}
+
+async fn torbox_download_file(
+    transport: &Transport<'_>,
+    transfer: &str,
+    file: &Value,
+) -> ProviderResult<DownloadFile> {
+    let id = file["id"]
+        .as_str()
+        .ok_or("Provider returned invalid file identity")?;
+    let link = torbox_link(transport, transfer, id).await?;
+    download_file(file, &link)
 }
 
 async fn prepare_real_debrid(
@@ -458,6 +493,95 @@ fn choose_media<'a>(
 mod tests {
     use super::super::tests::mock;
     use super::*;
+
+    #[tokio::test]
+    async fn torbox_file_links_overlap_and_preserve_the_selection_order() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+            task::JoinSet,
+            time::{Instant, sleep},
+        };
+
+        let files = [
+            json!({"id":"29","path":"Season/E02.mkv"}),
+            json!({"id":"13","path":"Season/E01.mkv"}),
+        ];
+        let mut elapsed = Vec::new();
+        for concurrent in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let mut responses = JoinSet::new();
+                for _ in 0..2 {
+                    let (connection, _) = listener.accept().await.unwrap();
+                    responses.spawn(async move {
+                        let mut stream = BufReader::new(connection);
+                        let mut request = String::new();
+                        stream.read_line(&mut request).await.unwrap();
+                        loop {
+                            let mut header = String::new();
+                            assert_ne!(stream.read_line(&mut header).await.unwrap(), 0);
+                            if header == "\r\n" {
+                                break;
+                            }
+                        }
+                        let id = ["29", "13"].into_iter().find(|id| {
+                            request.starts_with(&format!("GET /torrents/requestdl?token=fixture-key&torrent_id=22&file_id={id}&redirect=false "))
+                        }).expect("only the selected TorBox file IDs are valid");
+                        let delay = if id == "29" { 160 } else { 100 };
+                        sleep(Duration::from_millis(delay)).await;
+                        let json = json!({"success":true,"data":format!("https://fixture.invalid/{id}")}).to_string();
+                        stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}", json.len()).as_bytes()).await.unwrap();
+                        id
+                    });
+                }
+                let mut order = Vec::new();
+                while let Some(result) = responses.join_next().await {
+                    order.push(result.unwrap());
+                }
+                order
+            });
+            let transport = Transport::new(Service::Torbox, &base, "fixture-key").unwrap();
+            let started = Instant::now();
+            let links = if concurrent {
+                torbox_download_files(&transport, "22", files.iter().collect())
+                    .await
+                    .unwrap()
+            } else {
+                let mut links = Vec::new();
+                for file in &files {
+                    let link = torbox_link(&transport, "22", file["id"].as_str().unwrap())
+                        .await
+                        .unwrap();
+                    links.push(download_file(file, &link).unwrap());
+                }
+                links
+            };
+            elapsed.push(started.elapsed().as_millis());
+            let order = server.await.unwrap();
+            assert_eq!(
+                order,
+                if concurrent {
+                    ["13", "29"]
+                } else {
+                    ["29", "13"]
+                }
+            );
+            assert_eq!(
+                (links[0].name.as_str(), links[0].url.as_str()),
+                ("E02.mkv", "https://fixture.invalid/29")
+            );
+            assert_eq!(
+                (links[1].name.as_str(), links[1].url.as_str()),
+                ("E01.mkv", "https://fixture.invalid/13")
+            );
+        }
+        println!(
+            "torbox_selected_links_sequential_ms={} concurrent_ms={}",
+            elapsed[0], elapsed[1]
+        );
+    }
 
     #[tokio::test]
     async fn torbox_adds_once_and_gets_only_the_selected_file_link() {

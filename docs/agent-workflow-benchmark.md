@@ -277,3 +277,14 @@ two to one and produced the same complete catalog. Sparse or pending
 rows still trigger the detail request. A detail response with a different
 hash is rejected. All 20 provider-file tests passed on the PC. This test
 measures HTTP call count against a loopback fixture.
+
+### Link preparation for multiple selected TorBox files
+
+The existing single-file link requests now overlap, with at most four
+in flight per transfer. Each result remains bound to its file ID and
+the delivery list retains the caller's order. A controlled fixture on
+`ssh pc` deliberately returned the second file first. The two links
+took 285 ms sequentially and 170 ms concurrently, with two HTTP calls
+in both runs and identical file names, URLs and delivery order. All 21
+provider-file tests passed. This measures link preparation against a
+loopback provider fixture.
