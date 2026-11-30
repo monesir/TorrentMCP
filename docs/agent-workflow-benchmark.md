@@ -299,3 +299,34 @@ aria2 receipt and uses its existing size and optional SHA-256 evidence.
 A remote host and an ambiguous selection are rejected before submission.
 On `ssh pc` all 74 execution unit tests passed. A real-provider/model
 comparison of this additional route has not been measured.
+
+### Controlled TorBox download and subtitle workflow
+
+On `ssh pc` a fixture-only build from `b07ce9f` pointed the TorBox
+adapter at a loopback account API. The real MCP server selected episode
+2 by its exact manifest path, fetched only that file's link, ran aria2
+against a local HTTPS source, verified SHA-256, extracted the English
+track and synchronized the original Arabic subtitle. Both routes used
+the same executable, inputs, and fixed six-second transfer delay.
+
+| Route | MCP calls and dependent steps | Wall time, two runs | Total result JSON |
+| --- | ---: | ---: | ---: |
+| Separate tools, bounded wait | 5 | 6,437 / 6,438 ms | 5,782 / 5,785 bytes |
+| Explicit download completion plan | 1 | 6,500 / 6,406 ms | 5,048 / 5,049 bytes |
+
+All four runs made one manifest request, one request for the selected
+file's link, and one media download. All verified identical video bytes
+and unchanged Arabic dialogue. The synchronized SRT digest was identical
+in every run, with 1 ms maximum error at 200 cue boundaries. Tool and
+dependency count fell 80%, and the measured elapsed time was effectively
+unchanged. The model attempt ended before any tool call because the
+Codex workspace was out of credits. The table measures a replay client
+and supplies no model-turn or model-wall-time measurement.
+
+Reproduce with `scripts/verify-agent-download-subtitles.py` and
+`--provider-fixture --client replay`. Build a separate fixture executable
+by changing the TorBox base in `src/execution/provider_files.rs` to
+`http://127.0.0.1:49477/v1/api` in a copy of the source. Run the fixture
+sequentially using modes `before` and `single`, distinct trial labels,
+and the same root. No installed binary or configured TorBox account is used.
+Audits are under `download-subtitle-provider-agent-1` on the test host.

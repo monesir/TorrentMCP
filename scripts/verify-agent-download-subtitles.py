@@ -11,9 +11,88 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def replay(server, cwd, profile, mode, submit, watch, source, extract, sync, err):
+    """Drive the real MCP server directly when no model session is available."""
+    env = dict(os.environ, TORRENTX_CONFIG_DIR=str(profile), PATH=str(cwd) + os.pathsep + os.environ["PATH"])
+    observed, request_id = [], 0
+    begin = time.monotonic()
+    with subprocess.Popen([str(server), "mcp"], cwd=cwd, env=env, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=err, encoding="utf-8") as process:
+        def rpc(method, params, notification=False):
+            nonlocal request_id
+            request_id += 1
+            message = {"jsonrpc":"2.0", "method":method, "params":params}
+            if not notification:
+                message["id"] = request_id
+            process.stdin.write(json.dumps(message) + "\n")
+            process.stdin.flush()
+            if notification:
+                return None
+            for line in process.stdout:
+                response = json.loads(line)
+                if response.get("id") == request_id:
+                    if "error" in response:
+                        raise RuntimeError(f"{method}: {response['error']}")
+                    return response["result"]
+            raise RuntimeError(f"MCP closed while handling {method}")
+
+        def call(name, arguments):
+            started = round((time.monotonic() - begin) * 1000)
+            result = rpc("tools/call", {"name":name,"arguments":arguments})
+            result = {"structured_content":result.get("structuredContent"), "content":result.get("content", [])}
+            call_id = f"replay-{request_id}"
+            item = {"type":"mcp_tool_call","tool":name,"id":call_id,"result":result}
+            observed.extend([(started, {"type":"item.started","item":item}),
+                             (round((time.monotonic() - begin) * 1000), {"type":"item.completed","item":item})])
+            value = call_result(item)
+            if value.get("state") in ("failed", "cancelled", "partial") or value.get("status") == "failed":
+                raise RuntimeError(f"{name} failed: {value}")
+            return value
+
+        deadline = threading.Timer(125, process.kill)
+        deadline.start()
+        try:
+            rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},
+                               "clientInfo":{"name":"torrentx-benchmark-replay","version":"1"}})
+            rpc("notifications/initialized", {}, notification=True)
+            download = call("download", submit)
+            if mode == "single":
+                watched = download["watcher"]
+            else:
+                assert download.get("state") == "submitted", download
+                # Compare dependent operations without adding artificial immediate status polls.
+                watched = call("download_watch", {**watch,"download_job_id":download["job_id"],"wait_ms":20000})
+            if not watched.get("completion_confirmed"):
+                watched = call("execution_status", {"job_id":watched["watch_job_id"],"wait_ms":20000})
+            assert watched.get("integrity_verified"), watched
+            if mode in ("before", "after"):
+                if mode == "before":
+                    tracks = call("subtitle_tracks", {"source":source})["result"]["tracks"]
+                    [track] = [track for track in tracks if track["language"] == "en"]
+                    extract = {**extract,"stream_index":track["index"]}
+                call("subtitle_extract", extract)
+                call("subtitle_sync", sync)
+            process.stdin.close()
+            return observed, process.wait(timeout=5)
+        finally:
+            deadline.cancel()
+            if process.poll() is None:
+                process.kill()
+
+
+def call_result(item):
+    value = item.get("result") or {}
+    if value.get("structured_content") is not None:
+        return value["structured_content"]
+    text = next((row.get("text") for row in value.get("content", []) if "text" in row), None)
+    return json.loads(text) if text else {}
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -22,6 +101,9 @@ def main():
     parser.add_argument("--mode", choices=("before", "after", "fused", "single"), required=True)
     parser.add_argument("--model")
     parser.add_argument("--trial", default="", help="Optional suffix for repeated runs against the same fixture")
+    parser.add_argument("--provider-fixture", action="store_true",
+                        help="Use a fixture build with the TorBox base pointing to 127.0.0.1:49477/v1/api")
+    parser.add_argument("--client", choices=("agent", "replay"), default="agent")
     args = parser.parse_args()
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -120,6 +202,47 @@ public class Launcher {
     source_hash = sha(original)
     submit = {"reference":{"kind":"https","uri":f"https://127.0.0.1:{http.server_port}/episode.mkv"},
               "download":{"client":"aria2","service":"none","output_dir":str(out)},"filename":target.name}
+    provider_requests = []
+    provider = provider_thread = None
+    if args.provider_fixture:
+        class TorBoxFixture(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                parsed = urlsplit(self.path)
+                query = parse_qs(parsed.query)
+                provider_requests.append(parsed.path.rsplit("/", 1)[-1])
+                if (parsed.path == "/v1/api/torrents/mylist"
+                        and query == {"id": ["22"], "bypass_cache": ["true"]}
+                        and self.headers.get("Authorization") == "Bearer fixture-only"):
+                    result = {"id":22,"download_state":"cached","download_finished":True,"files":[
+                        {"id":1,"name":"Season/other.mkv","size":421},
+                        {"id":2,"name":"Season/episode.mkv","size":len(blob)}
+                    ]}
+                elif (parsed.path == "/v1/api/torrents/requestdl"
+                      and query == {"token": ["fixture-only"], "torrent_id": ["22"],
+                                    "file_id": ["2"], "redirect": ["false"]}):
+                    result = submit_url
+                else:
+                    self.send_error(400)
+                    return
+                data = json.dumps({"success":True,"data":result}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        submit_url = submit["reference"]["uri"]
+        submit = {"reference":{"kind":"provider_transfer","service":"torbox","id":"22"},
+                  "selection":{"paths":["Season/episode.mkv"]},
+                  "download":{"client":"aria2","output_dir":str(out)}}
+        (profile / "debrid.json").write_text(
+            json.dumps({"services":{"torbox":{"api_key":"fixture-only"}}}), encoding="utf-8")
+        provider = ThreadingHTTPServer(("127.0.0.1", 49477), TorBoxFixture)
+        provider_thread = threading.Thread(target=provider.serve_forever, daemon=True)
+        provider_thread.start()
     watch = {"target_path":str(target),"expected_size_bytes":len(blob),"expected_sha256":sha(video),"timeout_seconds":55}
     if args.mode != "before":
         watch["wait_ms"] = 20000
@@ -168,9 +291,17 @@ public class Launcher {
         assert sha(out / "preflight.mkv") == sha(video)
         begin = time.monotonic()
         observed = []
-        with (out / "events.jsonl").open("w", encoding="utf-8") as log, (out / "stderr.txt").open("w", encoding="utf-8") as err:
-            with subprocess.Popen(cli + ["-"], cwd=out, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=err, encoding="utf-8") as agent:
+        if args.client == "replay":
+            with (out / "stderr.txt").open("w", encoding="utf-8") as err:
+                observed, client_exit = replay(server, out, profile, args.mode, submit, watch,
+                                               source, extract, sync, err)
+            trace = "\n".join(json.dumps({"elapsed_ms":ts,"rpc_benchmark_event":event}) for ts, event in observed)
+            (out / "replay-trace.jsonl").write_text(trace + "\n", encoding="utf-8")
+        else:
+            with ((out / "events.jsonl").open("w", encoding="utf-8") as log,
+                  (out / "stderr.txt").open("w", encoding="utf-8") as err,
+                  subprocess.Popen(cli + ["-"], cwd=out, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=err, encoding="utf-8") as agent):
                 timed_out = threading.Event()
                 def stop():
                     if agent.poll() is None:
@@ -190,8 +321,13 @@ public class Launcher {
                     timer.cancel()
                 if timed_out.is_set():
                     raise TimeoutError("Fixture agent did not finish within 160 seconds")
+                client_exit = agent.returncode
         elapsed = round((time.monotonic() - begin) * 1000)
     finally:
+        if provider is not None:
+            provider.shutdown()
+            provider.server_close()
+            provider_thread.join(timeout=3)
         http.shutdown()
         http.server_close()
         thread.join(timeout=3)
@@ -210,12 +346,6 @@ public class Launcher {
     calls = [event["item"] for event in events if event["type"] == "item.completed"
              and event.get("item", {}).get("type") == "mcp_tool_call"]
     tools = [item["tool"] for item in calls]
-    def call_result(item):
-        value = item.get("result") or {}
-        if "structured_content" in value:
-            return value["structured_content"]
-        text = next((row.get("text") for row in value.get("content", []) if "text" in row), None)
-        return json.loads(text) if text else {}
     receipts = [call_result(item) for item in calls if item["tool"] in ("download_watch", "execution_status")]
     receipts.extend(call_result(item).get("watcher", {}) for item in calls if item["tool"] == "download")
     terminal_watch = next((row for row in reversed(receipts) if row.get("completion_confirmed")), {})
@@ -234,19 +364,23 @@ public class Launcher {
         return [line for line in path.read_text(encoding="utf-8-sig").splitlines()
                 if line and not line.isdecimal() and "-->" not in line]
     same_dialogue = fixed.exists() and dialogue(fixed) == dialogue(original)
-    audit = {"mode":args.mode,"binary_sha256":sha(server),"elapsed_ms":elapsed,
-             "agent_turns":sum(event["type"] == "turn.completed" for event in events),
+    audit = {"mode":args.mode,"client":args.client,"binary_sha256":sha(server),"elapsed_ms":elapsed,
+             "agent_turns":sum(event["type"] == "turn.completed" for event in events) if args.client == "agent" else None,
              "tool_calls":len(tools),"dependent_tool_steps":len(tools),"tools":tools,
-             "tool_timings_ms":tool_timings,"http_requests":len(requests),
+             "result_json_bytes":sum(len(json.dumps(call_result(item), ensure_ascii=False,
+                                                    separators=(",", ":")).encode()) for item in calls),
+             "tool_timings_ms":tool_timings,"http_requests":len(requests),"provider_fixture":args.provider_fixture,
+             "provider_requests":provider_requests,
              "download_verified":download_verified,"same_dialogue":same_dialogue,
              "same_video":target.is_file() and sha(target)==sha(video),
              "reference_created":extracted.is_file(),"equal_timestamps":actual_times==expected_times,
              "max_boundary_error_ms":max_error,"output_sha256":sha(fixed) if fixed.exists() else None,
-             "cues":len(actual_times),"original_preserved":sha(original)==source_hash,"exit":agent.returncode}
+             "cues":len(actual_times),"original_preserved":sha(original)==source_hash,"exit":client_exit}
     (out / "audit.json").write_text(json.dumps(audit, indent=2), encoding="utf-8")
     print(json.dumps(audit))
-    return 0 if all([agent.returncode == 0, audit["same_video"], download_verified,
+    return 0 if all([client_exit == 0, audit["same_video"], download_verified,
                      len(requests) == 1, audit["reference_created"], same_dialogue,
+                     not args.provider_fixture or provider_requests == ["mylist", "requestdl"],
                      max_error is not None and max_error <= 2, audit["original_preserved"]]) else 1
 
 if __name__ == "__main__":
