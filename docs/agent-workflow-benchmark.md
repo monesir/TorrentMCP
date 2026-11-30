@@ -412,3 +412,19 @@ The isolated 1,200-entry test on `ssh pc` measured 87,890 JSON bytes
 for the full status and 326 for the selected-file reply. It verified
 the original file ID, job ID and transfer ID. Missing and ambiguous
 matches retain their original list. All 15 remote-download tests passed.
+
+### Keep remote status replies focused on the selected file
+
+New remote jobs record the exact requested path alongside the saved
+result. After submission, Rust status reads and live Python status
+both return just that selected entry by default. Pending provider
+results, ambiguous matches and old jobs without a recorded path keep
+their original list. `execution_status.view:"full"` reads the entire
+saved receipt.
+
+On `ssh pc`, a native 1,200-entry fixture returned 44,671 bytes in
+full view and 269 bytes in compact view. It retained the file, transfer,
+and job identity and completion verdict. The Python test separately
+confirmed that persisting a live completion keeps the full manifest,
+and that both views read it after one SSH request. All 76 Rust
+execution tests and 16 Python remote-download tests passed.

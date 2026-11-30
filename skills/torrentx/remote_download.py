@@ -18,6 +18,13 @@ MAX_SUBTITLE_BYTES = 1024 * 1024
 SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".vtt"}
 
 
+def selected_manifest_path(request):
+    paths = request.get("selection", {}).get("paths", [])
+    if request.get("download", {}).get("remote_host") and len(paths) == 1:
+        return paths[0]
+    return None
+
+
 def prepare_subtitle(path):
     from download_execution import ExecutionError
     source = Path(path)
@@ -163,9 +170,10 @@ def schedule_wait(request, transfer, job_id, record_path, *, subtitle=None):
                  "selection": request.get("selection", {}), "download": options}
     if subtitle is not None:
         continued["download"] = {key:value for key,value in options.items() if key != "remote_subtitle_path"}
+    selected_path = selected_manifest_path(request)
     write_json(manifest, {"request": continued, "record_path": str(record_path.resolve()),
                           "config": str(config_dir().resolve()), "pending": pending, "subtitle": subtitle})
-    write_json(record_path, {"operation": "download", "result": pending})
+    write_json(record_path, {"operation": "download", "result": pending, "remote_selected_path": selected_path})
     bootstrap = ("import runpy,sys;from pathlib import Path;p=sys.argv[1];"
                  "sys.path.insert(0,str(Path(p).parent));sys.argv=[p,sys.argv[2]];"
                  "runpy.run_path(p,run_name='__main__')")
@@ -215,7 +223,8 @@ def wait_for_provider(manifest):
         # Preserve the original provider identity even when launching the
         # remote worker failed, so recovery never needs a second magnet add.
         finished = {**pending, **result, "remote_auto_wait": False}
-        write_json(record, {"operation": "download", "result": finished})
+        write_json(record, {"operation": "download", "result": finished,
+                            "remote_selected_path": selected_manifest_path(request)})
         manifest.unlink(missing_ok=True)
 
 

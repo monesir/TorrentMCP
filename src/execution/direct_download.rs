@@ -67,6 +67,10 @@ pub(super) fn compact_provider_completion(args: &Value, receipt: &mut Value) {
     let Some(path) = args["selection"]["paths"][0].as_str() else {
         return;
     };
+    project_selected_provider_file(path, receipt);
+}
+
+pub(super) fn project_selected_provider_file(path: &str, receipt: &mut Value) {
     let Some(files) = receipt["files"].as_array() else {
         return;
     };

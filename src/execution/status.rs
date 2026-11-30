@@ -89,7 +89,16 @@ fn failed(code: &str, message: &str) -> Value {
 }
 
 async fn read_in(directory: Option<&Path>, arguments: &Map<String, Value>) -> Value {
-    let id = match arguments.get("job_id").filter(|_| arguments.len() == 1) {
+    let compact = match arguments.get("view").map(Value::as_str) {
+        None | Some(Some("compact")) => true,
+        Some(Some("full")) => false,
+        _ => return failed("ValueError", "view must be compact or full"),
+    };
+    let id = match arguments.get("job_id").filter(|_| {
+        arguments
+            .keys()
+            .all(|key| matches!(key.as_str(), "job_id" | "view"))
+    }) {
         None => return failed("ValueError", "Missing or unknown operation fields"),
         Some(value) => match value.as_str().filter(|id| !id.trim().is_empty()) {
             None => return failed("ValueError", "job_id must be a nonempty string"),
@@ -213,7 +222,18 @@ async fn read_in(directory: Option<&Path>, arguments: &Map<String, Value>) -> Va
     result.insert("job_id".into(), json!(id));
     result.entry("schema_version").or_insert(json!(1));
     result.entry("operation").or_insert(json!("status"));
-    Value::Object(result)
+    let mut receipt = Value::Object(result);
+    if compact
+        && receipt["remote_host"].is_string()
+        && matches!(
+            receipt["state"].as_str(),
+            Some("submitted" | "downloading" | "completed")
+        )
+        && let Some(path) = record["remote_selected_path"].as_str()
+    {
+        super::direct_download::project_selected_provider_file(path, &mut receipt);
+    }
+    receipt
 }
 
 #[cfg(windows)]
@@ -303,6 +323,47 @@ mod tests {
         )
         .unwrap();
         path
+    }
+
+    #[tokio::test]
+    async fn remote_status_projects_known_selection_and_retains_full_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "a".repeat(32);
+        let entries = (0..1200)
+            .map(|n| json!({"id":n,"path":format!("Season/E{n:04}.mkv")}))
+            .collect::<Vec<_>>();
+        let result = json!({"remote_host":"pc","state":"completed","files":entries,
+                            "completion_confirmed":true,"transfer_id":"42"});
+        let path = store(dir.path(), result.clone());
+        let record = json!({"operation":"download","remote_selected_path":"/Season/E0600.mkv","result":result});
+        std::fs::write(&path, record.to_string()).unwrap();
+        let args = arguments(&id);
+        let compact = read_in(Some(dir.path()), &args).await;
+        let mut full_args = args.clone();
+        full_args.insert("view".into(), json!("full"));
+        let full = read_in(Some(dir.path()), &full_args).await;
+        assert_eq!(compact["files"], json!([entries[600]]));
+        assert_eq!(compact["manifest_file_count"], 1200);
+        assert_eq!(compact["file_scope"], "selected");
+        assert_eq!(full["files"], json!(entries));
+        for key in ["job_id", "transfer_id", "state", "completion_confirmed"] {
+            assert_eq!(compact[key], full[key]);
+        }
+        assert!(compact["remote_selected_path"].is_null());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), record.to_string());
+        println!(
+            "remote_status_full_bytes={} compact_bytes={}",
+            full.to_string().len(),
+            compact.to_string().len()
+        );
+        let mut waiting = record.clone();
+        waiting["result"]["state"] = json!("waiting_provider");
+        waiting["result"]["remote_auto_wait"] = json!(true);
+        std::fs::write(path, waiting.to_string()).unwrap();
+        assert_eq!(
+            read_in(Some(dir.path()), &args).await["files"],
+            full["files"]
+        );
     }
 
     #[tokio::test]

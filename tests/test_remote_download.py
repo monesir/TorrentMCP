@@ -52,7 +52,8 @@ class RemoteDownloadTests(unittest.TestCase):
             options = {"remote_host": "my-host", "output_dir": r"E:\Movies", "remote_subtitle_path": str(local)}
             with patch("download_watch.detached", return_value=123):
                 pending = remote_download.schedule_wait(
-                    {"reference": {"kind": "magnet", "uri": "magnet:?private"}, "download": options},
+                    {"reference": {"kind": "magnet", "uri": "magnet:?private"}, "download": options,
+                     "selection": {"paths":["Season/main.mkv"]}},
                     {"service": "torbox", "state": "waiting_provider", "transfer_id": "42"}, "b" * 32, record,
                     subtitle=attachment,
                 )
@@ -77,6 +78,7 @@ class RemoteDownloadTests(unittest.TestCase):
             final = json.loads(record.read_text())["result"]
             self.assertEqual(final["state"], "submitted")
             self.assertFalse(final["remote_auto_wait"])
+            self.assertEqual(json.loads(record.read_text())["remote_selected_path"], "Season/main.mkv")
             self.assertFalse(manifest.exists())
 
     def test_ready_handoff_uses_exact_manifest_without_refetching_or_adding(self):
@@ -312,9 +314,12 @@ class RemoteDownloadTests(unittest.TestCase):
                        "selection":{"paths":["/Season/E0600.mkv"]},
                        "download":{"remote_host":"pc","output_dir":r"E:\Movies"}}
             result = execution.execute(request)
-            status = execution.execute({"schema_version":1,"operation":"status","job_id":result["job_id"]})
+            status_request = {"schema_version":1,"operation":"status","job_id":result["job_id"]}
+            status = execution.execute({**status_request,"view":"full"})
+            compact = execution.execute(status_request)
             self.assertEqual(status["files"], files)
             self.assertEqual(result["files"], [files[600]])
+            self.assertEqual(compact["files"], result["files"])
             self.assertEqual(result["manifest_file_count"], 1200)
             self.assertEqual(result["file_scope"], "selected")
             self.assertTrue(result["completion_confirmed"])
@@ -326,7 +331,21 @@ class RemoteDownloadTests(unittest.TestCase):
             print(f"remote_provider_receipt_before_bytes={before} after={after}")
         for ambiguous in ([files[600],files[600].copy()], [files[0],files[1]]):
             unresolved = {"state":"downloading","remote_host":"pc","files":ambiguous}
-            self.assertEqual(execution.remote_download_reply(request, unresolved), unresolved)
+            self.assertEqual(execution.remote_download_reply("/Season/E0600.mkv", unresolved), unresolved)
+
+    def test_live_status_persists_complete_receipt_before_projecting(self):
+        first = {"id":"1","path":"Season/first.mkv"}
+        second = {"id":"2","path":"Season/second.mkv"}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TORRENTX_CONFIG_DIR":directory}):
+            job_id = "c"*32
+            path = Path(directory) / "torrentx-execution" / (job_id + ".json")
+            execution.write_json(path, {"operation":"download","remote_selected_path":second["path"],
+                "result":{"state":"submitted","remote_host":"pc","files":[first,second]}})
+            request = {"schema_version":1,"operation":"status","job_id":job_id}
+            with patch.object(remote_download, "call", return_value={"state":"completed","completion_confirmed":True}) as ssh:
+                self.assertEqual(execution.execute(request)["files"], [second])
+                self.assertEqual(execution.execute({**request,"view":"full"})["files"], [first,second])
+                ssh.assert_called_once()
 
 
 if __name__ == "__main__":

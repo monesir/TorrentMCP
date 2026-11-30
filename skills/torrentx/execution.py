@@ -23,7 +23,7 @@ FIELDS = {
     "subtitle_sync": ({"video_path", "reference_subtitle_path", "reference_stream", "subtitle_path", "output_path", "tool", "timeout_seconds"}, {"subtitle_path"}),
     "subtitle_shift": ({"subtitle_path", "offset_seconds", "output_path"}, {"subtitle_path", "offset_seconds"}),
     "subtitle_repair_encoding": ({"subtitle_path", "output_path"}, {"subtitle_path"}),
-    "status": ({"job_id", "wait_ms"}, {"job_id"}),
+    "status": ({"job_id", "wait_ms", "view"}, {"job_id"}),
 }
 
 
@@ -144,6 +144,8 @@ def validate(request):
         wait = request.get("wait_ms", 0)
         if type(wait) is not int or not 0 <= wait <= 20_000:
             raise ValueError("wait_ms must be 0..20000")
+        if request.get("view", "compact") not in ("compact", "full"):
+            raise ValueError("view must be compact or full")
     elif operation == "play":
         if request.get("player", "auto") not in ("auto", "mpc", "mpv", "potplayer", "vlc"):
             raise ValueError("Invalid player")
@@ -189,6 +191,7 @@ def status(request):
         raise ValueError("Unknown job_id")
     record = read_json(path)
     result = record["result"]
+    path_filter = record.get("remote_selected_path") if request.get("view", "compact") == "compact" else None
     if result.get("remote_host") and result.get("state") in ("submitted", "submission_unknown", "downloading"):
         from remote_download import call
         wait = request.get("wait_ms", 0)
@@ -203,24 +206,23 @@ def status(request):
                 write_json(path, {**record, "result": merged})
             except OSError:
                 pass  # The live completion remains valid if local caching fails.
-        return merged
+        return remote_download_reply(path_filter, merged)
     if (not result.get("remote_auto_wait") and result.get("state") in
             ("waiting_provider", "needs_selection", "provider_ready", "cache_miss") and result.get("transfer_id")):
         import debrid_manager as manager
         from download_execution import read_transfer
         result = read_transfer(manager, result["transfer_id"], result.get("service", "realdebrid"))
         result.pop("_raw", None)
-    return {**result, "job_id": request["job_id"]}
+    return remote_download_reply(path_filter, {**result, "job_id": request["job_id"]})
 
 
-def remote_download_reply(request, result):
-    """Project the immediate reply after a verified explicit selection."""
-    paths = request.get("selection", {}).get("paths", [])
+def remote_download_reply(path, result):
+    """Project a remote result while keeping its complete saved record."""
     files = result.get("files")
     if (not result.get("remote_host") or result.get("state") not in ("submitted", "downloading", "completed")
-            or len(paths) != 1 or not isinstance(files, list) or len(files) <= 1):
+            or not isinstance(path, str) or not isinstance(files, list) or len(files) <= 1):
         return result
-    path = paths[0].lstrip("/")
+    path = path.lstrip("/")
     matches = [row for row in files if isinstance(row, dict)
                and isinstance(row.get("path"), str) and row["path"].lstrip("/") == path]
     if len(matches) != 1:
@@ -232,6 +234,7 @@ def execute(request, *, prior_sync_seconds=0):
     operation = request.get("operation") if isinstance(request, dict) else None
     record_path = None
     identifier = None
+    remote_selected_path = None
     try:
         operation = validate(request)
         subtitle = None
@@ -291,6 +294,9 @@ def execute(request, *, prior_sync_seconds=0):
         elif operation == "download":
             import debrid_manager as manager
             from download_execution import submit
+            if request.get("download", {}).get("remote_host"):
+                from remote_download import selected_manifest_path
+                remote_selected_path = selected_manifest_path(request)
             result = submit(request, manager, identifier, subtitle=subtitle)
             if (request.get("download", {}).get("remote_host") and result.get("state") == "waiting_provider"
                     and result.get("service") == "torbox" and result.get("transfer_id")):
@@ -339,11 +345,14 @@ def execute(request, *, prior_sync_seconds=0):
             # Persist only the result, never keys, raw prompts, or signed source URLs.
             result["job_id"] = identifier
             try:
-                write_json(record_path, {"operation": operation, "result": result})
+                record = {"operation": operation, "result": result}
+                if remote_selected_path is not None:
+                    record["remote_selected_path"] = remote_selected_path
+                write_json(record_path, record)
             except OSError:
                 result["status_persistence_failed"] = True
         if operation == "download":
-            result = remote_download_reply(request, result)
+            result = remote_download_reply(remote_selected_path, result)
         return {"schema_version": 1, "operation": operation, **result}
     except Exception as error:
         # Network/parser/optional-dependency failures remain one JSON response.

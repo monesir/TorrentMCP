@@ -768,8 +768,8 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "execution_status",
-            "Read an execution job result. Optional wait_ms waits for local receipts or for a remote worker in one SSH connection. Returns the latest receipt with the same job ID. Provider refreshes are single checks. Remote TorBox jobs continue on their own after cloud readiness. Desktop-client completion is not monitored.",
-            json!({"job_id":{"type":"string","pattern":"^[a-f0-9]{32}$"},"wait_ms":{"type":"integer","minimum":0,"maximum":status::MAX_WAIT_MS}}),
+            "Read an execution job result. Optional wait_ms waits for local receipts or for a remote worker in one SSH connection. Use view:full to recover a full remote manifest. Provider refreshes are single checks. Remote TorBox jobs continue on their own after cloud readiness. Desktop-client completion is not monitored.",
+            json!({"job_id":{"type":"string","pattern":"^[a-f0-9]{32}$"},"wait_ms":{"type":"integer","minimum":0,"maximum":status::MAX_WAIT_MS},"view":{"type":"string","enum":["compact","full"],"default":"compact"}}),
             vec!["job_id"],
         ),
         (
