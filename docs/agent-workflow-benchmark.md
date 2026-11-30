@@ -337,3 +337,17 @@ returned. It keeps the manifest count and submission evidence. The saved
 job retains the full receipt. On `ssh pc`, the nested receipt for a
 1,200-file fixture shrank from 84,339 to 280 JSON bytes. Missing or
 ambiguous matches are left intact. All 75 execution unit tests passed.
+
+### Repeated reads of a completed remote download
+
+The first completed SSH worker receipt is retained in the existing
+local job record. A later status read can return the same completion
+evidence even if the host goes offline. Pending and unreachable replies
+leave the original job available for a live status check.
+
+A real remote download on `ssh pc` produced the same 18,504-byte fixture
+with the expected SHA-256. Each timed run then read that same job five
+times from a new isolated local profile. The baseline made five SSH
+calls in 3,836 / 3,854 ms. The changed path made one SSH call in 800 /
+765 ms, with every returned receipt identical. The five client requests
+are unchanged in this benchmark. No model inference is included.

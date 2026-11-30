@@ -182,7 +182,16 @@ def status(request):
         wait = request.get("wait_ms", 0)
         fields = {"wait_ms": wait} if wait else None
         live = call(result["remote_host"], "status", request["job_id"], fields)
-        return {**result, **live, "job_id": request["job_id"]}
+        merged = {**result, **live, "job_id": request["job_id"]}
+        # The remote worker's completed receipt is durable. Persist it so
+        # status after completion stays usable even when the host goes offline.
+        # Transient status replies must never replace the submission receipt.
+        if live.get("state") == "completed" and live.get("completion_confirmed") is True:
+            try:
+                write_json(path, {**record, "result": merged})
+            except OSError:
+                pass  # The live completion remains valid if local caching fails.
+        return merged
     if (not result.get("remote_auto_wait") and result.get("state") in
             ("waiting_provider", "needs_selection", "provider_ready", "cache_miss") and result.get("transfer_id")):
         import debrid_manager as manager

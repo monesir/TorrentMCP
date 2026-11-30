@@ -195,10 +195,31 @@ class RemoteDownloadTests(unittest.TestCase):
             completed = execution.execute({
                 "schema_version": 1, "operation": "status", "job_id": submitted["job_id"],
             })
+            repeated = execution.execute({
+                "schema_version": 1, "operation": "status", "job_id": submitted["job_id"],
+            })
+            self.assertEqual(repeated, completed)
         self.assertEqual(adapter.call_args.args[0], "torbox")
         self.assertEqual([call.args[1] for call in ssh.call_args_list], ["preflight", "submit", "status"])
         self.assertEqual(ssh.call_args_list[1].args[3]["files"][0]["size_bytes"], 20)
         self.assertTrue(completed["completion_confirmed"])
+
+    def test_unreachable_remote_status_retains_resumable_receipt(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TORRENTX_CONFIG_DIR": directory}):
+            job_id = "b" * 32
+            path = Path(directory) / "torrentx-execution" / (job_id + ".json")
+            submitted = {"operation":"download", "result":{"state":"submitted", "remote_host":"my-host"}}
+            execution.write_json(path, submitted)
+            request = {"schema_version":1,"operation":"status","job_id":job_id}
+            with patch.object(remote_download, "call", side_effect=[
+                {"state":"remote_unreachable", "completion_confirmed":False},
+                {"state":"completed", "completion_confirmed":True},
+            ]) as ssh:
+                self.assertEqual(execution.execute(request)["state"], "remote_unreachable")
+                self.assertEqual(execution.read_json(path), submitted)
+                self.assertTrue(execution.execute(request)["completion_confirmed"])
+                self.assertTrue(execution.execute(request)["completion_confirmed"])
+                self.assertEqual(ssh.call_count, 2)
 
 
 if __name__ == "__main__":
