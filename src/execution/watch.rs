@@ -39,6 +39,14 @@ struct Submission {
     proof: Option<(PathBuf, u32)>,
 }
 
+pub(super) fn validate_plan(
+    args: &Map<String, Value>,
+    bridge: &ExecutionBridge,
+    ffprobe: &Path,
+) -> Result<(), String> {
+    Watch::from_args(args, bridge, ffprobe).map(|_| ())
+}
+
 impl Watch {
     fn from_args(
         args: &Map<String, Value>,

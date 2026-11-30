@@ -112,7 +112,7 @@ fn command(program: &Path, argv: &[OsString]) -> Command {
     command
 }
 
-fn aria2_arguments(
+pub(super) fn aria2_arguments(
     url: &str,
     directory: &Path,
     filename: Option<&str>,

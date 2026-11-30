@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import ssl
 import subprocess
 import threading
@@ -18,12 +19,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("bundle", "root", "codex", "aria2", "ffmpeg", "openssl"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--mode", choices=("before", "after", "fused"), required=True)
+    parser.add_argument("--mode", choices=("before", "after", "fused", "single"), required=True)
     parser.add_argument("--model")
+    parser.add_argument("--trial", default="", help="Optional suffix for repeated runs against the same fixture")
     args = parser.parse_args()
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
-    out = root / args.mode
+    if args.trial and not re.fullmatch(r"[a-zA-Z0-9-]{1,32}", args.trial):
+        parser.error("--trial requires a short alphanumeric suffix")
+    out = root / (args.mode + ("-" + args.trial if args.trial else ""))
     out.mkdir()
     profile = out / "profile"
     profile.mkdir()
@@ -124,9 +128,11 @@ public class Launcher {
     if args.mode == "after":
         extract["tagged_language"] = "en"
     sync = {"subtitle_path":str(original),"reference_subtitle_path":str(extracted),"output_path":str(fixed),"tool":"auto","timeout_seconds":20}
-    if args.mode == "fused":
+    if args.mode in ("fused", "single"):
         watch["embedded_reference"] = {"tagged_language":"en", "output_path":str(extracted)}
         watch["sync_jobs"] = [{key: sync[key] for key in ("subtitle_path", "output_path", "tool")}]
+    if args.mode == "single":
+        submit["on_completion"] = {key:value for key,value in watch.items() if key != "target_path"}
     steps = [
         "Run a controlled local TorrentX benchmark. Use only fixture MCP tools. Do not use shell, browser, or any other service.",
         "I selected this generated MKV and the supplied Arabic subtitle. Download the MKV once, verify receipt and integrity, extract its English subtitle, then synchronize the Arabic subtitle using the extracted local reference. Preserve originals. Do not play, mux, or resubmit.",
@@ -134,7 +140,11 @@ public class Launcher {
         "2. Call download_watch with " + json.dumps(watch) + " plus download_job_id. If still pending, call execution_status on the watcher job until terminal. " +
         ("Use wait_ms:20000 on status." if args.mode != "before" else "Use immediate status with only job_id. Never exceed 8 status calls."),
     ]
-    if args.mode == "fused":
+    if args.mode == "single":
+        steps = steps[:2] + [
+            "Call download with " + json.dumps(submit) + ". Read the nested watcher receipt. If the watcher is still pending, call execution_status with wait_ms:20000 on the watch_job_id. Report its integrity verdict, subtitle_reference and sync_results. Do not submit another download."
+        ]
+    elif args.mode == "fused":
         steps.append("3. Read download integrity, subtitle_reference and sync_results in the final watcher receipt. Report that evidence and finish.")
     else:
         steps += [
@@ -207,6 +217,7 @@ public class Launcher {
         text = next((row.get("text") for row in value.get("content", []) if "text" in row), None)
         return json.loads(text) if text else {}
     receipts = [call_result(item) for item in calls if item["tool"] in ("download_watch", "execution_status")]
+    receipts.extend(call_result(item).get("watcher", {}) for item in calls if item["tool"] == "download")
     terminal_watch = next((row for row in reversed(receipts) if row.get("completion_confirmed")), {})
     download_verified = terminal_watch.get("integrity_verified") is True
     expected_times = [row for row in make_subtitle(cues).splitlines() if "-->" in row]

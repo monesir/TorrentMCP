@@ -27,6 +27,21 @@ const PROVIDERS: [&str; 7] = [
     "easydebrid",
 ];
 
+pub(super) fn planned_aria2_target(args: &Value) -> Result<PathBuf, &'static str> {
+    let request = Request::parse(args)?;
+    let Reference::Https(url) = request.reference else {
+        return Err("on_completion requires a selected direct HTTPS download");
+    };
+    if request.client != "aria2" || request.directory.is_none() {
+        return Err("on_completion requires client aria2 and a chosen output_dir");
+    }
+    let directory = request.directory();
+    let name = request.filename.map(safe_filename);
+    let (_, actual_name) = launch::aria2_arguments(url, &directory, name.as_deref());
+    let name = actual_name.ok_or("on_completion requires an explicit filename")?;
+    Ok(directory.join(name))
+}
+
 pub(super) async fn download(
     args: &Value,
     profile: Option<&Path>,

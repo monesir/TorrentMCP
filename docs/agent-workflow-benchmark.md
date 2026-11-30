@@ -167,3 +167,28 @@ Arabic dialogue, and preservation of the source file. The CLI exposes one
 top-level turn per run, not a counter of every internal model request. The
 transfer includes a fixed six-second server delay; this is not a TorBox or
 Antigravity result.
+
+A second pair in reverse order, under `download-subtitle-agent-7`, reproduced
+6 → 2 calls and 50.360 → 31.422 seconds with the same SRT digest. The trace
+shows roughly 12 seconds before the first fused tool call and 8.9 seconds
+between its two calls. These intervals include client startup and model/service
+latency. The fixture transfer's six-second floor already exceeds one tenth of
+either measured baseline end-to-end time.
+
+With the explicit `download.on_completion` plan, the same agent and fixture
+completed the workflow using one MCP call and one dependent tool step. Two
+single-call runs in `download-subtitle-agent-7` took 39.047 and 34.375 seconds.
+The entire tool call itself took 6.594 and 6.421 seconds, including the
+six-second transfer delay. Both runs verified one download, identical video and
+Arabic dialogue, and the exact same synchronized SRT digest and 1 ms maximum
+timing error. Relative to the 50.360-second baseline in that directory, calls
+fell 83.3% and elapsed time fell 22.5%–31.7%. The separate two-call route was
+faster in this sample despite using another exchange. Startup and final-model
+response varied enough to reverse their wall-time order.
+
+This one-call plan is for explicitly named, direct HTTPS aria2 downloads on
+Windows. Provider transfer waits and the separate `download.remote_host`
+launch path retain their existing contracts. The isolated loopback fixture
+launcher disables CA verification only for its local test URLs because the PC
+aria2 build uses Schannel. The downloaded bytes are independently checked by
+SHA-256, and no trust-store setting is changed.

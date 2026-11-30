@@ -112,8 +112,14 @@ only the first one or delete the input. Collisions fail without replacement.
 
 ## Detached watcher after an explicit download
 
-`download` remains submission-only. Its new aria2 receipts include `target_path`.
-To monitor one file and optionally process it, call `download_watch` separately:
+`download` returns a submission receipt by default. For one named direct HTTPS
+transfer on Windows, set `download.client:"aria2"`, an existing output directory,
+and a filename. Put the watcher plan below in `on_completion`, omitting
+`target_path` and `download_job_id` because the tool binds them from the download.
+The result contains both receipts. If the watcher fails after submission, use
+the saved download job ID to recover without submitting again.
+
+For a previously submitted transfer, call `download_watch` separately:
 
 ```json
 {"download_job_id":"RETURNED_DOWNLOAD_JOB","target_path":"D:\\Movies\\chosen.mkv","expected_size_bytes":30000000000,"timeout_seconds":3600}

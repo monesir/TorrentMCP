@@ -257,33 +257,11 @@ impl ExecutionBridge {
         }
         #[cfg(windows)]
         if tool == "download_watch" {
-            let mut fields = object.clone();
-            let wait_ms = match status::take_wait_ms(&mut fields) {
-                Ok(ms) => ms,
-                Err(error) => return failure("invalid_request", error),
-            };
-            let scheduled = Box::pin(watch::start(Value::Object(fields), self.clone(), ffprobe.to_path_buf(),
-                stream_profile.map(Path::to_path_buf), cancel.clone())).await;
-            let job_id = match scheduled["state"].as_str() {
-                Some("scheduled") => scheduled["job_id"].as_str(),
-                Some("already_scheduled") => scheduled["watch_job_id"].as_str(),
-                _ => None,
-            };
-            if let Some(job_id) = job_id.filter(|_| wait_ms > 0) {
-                let mut fields = serde_json::Map::new();
-                fields.insert("job_id".into(), json!(job_id));
-                let mut result = Box::pin(status::wait_for_receipt(
-                    &fields, stream_profile, wait_ms, cancel,
-                )).await;
-                if result["job_id"].is_null() {
-                    result["job_id"] = json!(job_id);
-                }
-                if scheduled["state"] == "already_scheduled" {
-                    result["reused_existing_watch"] = json!(true);
-                }
-                return result;
-            }
-            return scheduled;
+            return Box::pin(self.watch_with_wait(object.clone(), ffprobe, stream_profile, cancel)).await;
+        }
+        #[cfg(windows)]
+        if tool == "download" && object.contains_key("on_completion") {
+            return Box::pin(self.download_with_completion(object.clone(), ffprobe, stream_profile, cancel)).await;
         }
         if tool == "subtitle_shift" {
             return crate::media::subtitles::execute_shift(arguments, cancel).await;
@@ -366,6 +344,89 @@ impl ExecutionBridge {
             return self.run_legacy_executor("ai_assistant.py", arguments, cancel, seconds).await;
         }
         failure("invalid_request", "Choose one supported operation")
+    }
+
+    #[cfg(windows)]
+    async fn watch_with_wait(
+        &self,
+        mut fields: serde_json::Map<String, Value>,
+        ffprobe: &Path,
+        stream_profile: Option<&Path>,
+        cancel: CancellationToken,
+    ) -> Value {
+        let wait_ms = match status::take_wait_ms(&mut fields) {
+            Ok(ms) => ms,
+            Err(error) => return failure("invalid_request", error),
+        };
+        let scheduled = Box::pin(watch::start(Value::Object(fields), self.clone(), ffprobe.to_path_buf(),
+            stream_profile.map(Path::to_path_buf), cancel.clone())).await;
+        let job_id = match scheduled["state"].as_str() {
+            Some("scheduled") => scheduled["job_id"].as_str(),
+            Some("already_scheduled") => scheduled["watch_job_id"].as_str(),
+            _ => None,
+        };
+        if let Some(job_id) = job_id.filter(|_| wait_ms > 0) {
+            let mut fields = serde_json::Map::new();
+            fields.insert("job_id".into(), json!(job_id));
+            let mut result = Box::pin(status::wait_for_receipt(
+                &fields, stream_profile, wait_ms, cancel,
+            )).await;
+            if result["job_id"].is_null() {
+                result["job_id"] = json!(job_id);
+            }
+            if scheduled["state"] == "already_scheduled" {
+                result["reused_existing_watch"] = json!(true);
+            }
+            return result;
+        }
+        return scheduled;
+    }
+
+    #[cfg(windows)]
+    async fn download_with_completion(
+        &self,
+        mut fields: serde_json::Map<String, Value>,
+        ffprobe: &Path,
+        stream_profile: Option<&Path>,
+        cancel: CancellationToken,
+    ) -> Value {
+        let Some(Value::Object(mut plan)) = fields.remove("on_completion") else {
+            return failure("invalid_request", "on_completion requires an explicit watcher plan");
+        };
+        if plan.contains_key("download_job_id") || plan.contains_key("target_path") {
+            return failure("invalid_request", "on_completion derives the download receipt and target");
+        }
+        let wait_ms = match status::take_wait_ms(&mut plan) {
+            Ok(ms) => ms,
+            Err(error) => return failure("invalid_request", error),
+        };
+        let args = Value::Object(fields);
+        let target = match direct_download::planned_aria2_target(&args) {
+            Ok(target) => target,
+            Err(error) => return failure("invalid_request", error),
+        };
+        plan.insert("target_path".into(), json!(target));
+        // Validate the entire follow-up before launching aria2. The real receipt
+        // replaces this syntactically valid ID immediately after submission.
+        plan.insert("download_job_id".into(), json!("00000000000000000000000000000000"));
+        if let Err(error) = watch::validate_plan(&plan, self, ffprobe) {
+            return failure("invalid_request", &error);
+        }
+        let download = Box::pin(direct_download::download(&args, stream_profile, cancel.clone())).await;
+        let Some(download_id) = download["job_id"].as_str().filter(|_| download["state"] == "submitted") else {
+            return download;
+        };
+        plan.insert("download_job_id".into(), json!(download_id));
+        plan.insert("wait_ms".into(), json!(wait_ms));
+        let watcher = Box::pin(self.watch_with_wait(plan, ffprobe, stream_profile, cancel)).await;
+        let state = match watcher["state"].as_str() {
+            Some("failed" | "cancelled") | None => "partial",
+            Some(state) => state,
+        };
+        let watcher_id = watcher["watch_job_id"].as_str().or_else(|| watcher["job_id"].as_str());
+        json!({"operation":"download","schema_version":1,"state":state,
+            "download_job_id":download_id,"job_id":watcher_id.unwrap_or(download_id),
+            "watch_job_id":watcher_id,"download":download,"watcher":watcher})
     }
 
     async fn finish_torrentio_discovery(
@@ -669,7 +730,7 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "download",
-            "Submit only the chosen reference to a downloader. No search, inspection, playback or subtitles. torrentio_stream uses an opaque stream ID; resolving may enqueue at the provider. submitted is not completed.",
+            "Submit only the chosen reference to a downloader. On Windows, on_completion optionally watches one named direct HTTPS aria2 download and runs its explicit local subtitle plan. No search, release selection or playback. torrentio_stream uses an opaque stream ID; resolving may enqueue at the provider. submitted is not completed.",
             json!({"reference":reference,"selection":{"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"}},"all_media":{"type":"boolean"}},"additionalProperties":false},"download":{"type":"object","properties":{"service":{"type":"string","enum":["auto","none","realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},"client":{"type":"string","enum":["auto","aria2","qbittorrent","idm","fdm"]},"output_dir":{"type":"string"},"remote_host":{"type":"string","description":"Trusted Windows SSH alias, for example pc. Supply an absolute output_dir on that device. TorBox resolution stays local; remote downloader is automatic."}},"additionalProperties":false},"filename":{"type":"string"},"allow_provider_download":{"type":"boolean","default":false}}),
             vec!["reference"],
         ),
@@ -735,6 +796,14 @@ pub fn tools() -> Vec<Value> {
             vec!["stream_id", "stream_index", "candidates"],
         ),
     ];
+    let mut completion_properties = definitions.iter()
+        .find(|definition| definition.0 == "download_watch")
+        .and_then(|definition| definition.2.as_object())
+        .expect("watcher definition").clone();
+    completion_properties.remove("download_job_id");
+    completion_properties.remove("target_path");
+    let completion = json!({"type":"object","properties":completion_properties,
+        "required":["expected_size_bytes"],"additionalProperties":false});
     definitions.drain(..).map(|(name, description, properties, required)| {
         let mut definition = json!({
         "name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
@@ -749,6 +818,8 @@ pub fn tools() -> Vec<Value> {
             definition["inputSchema"]["oneOf"] = json!([{"required":["stream_id"]},{"required":["provider_file"]}]);
         } else if name == "provider_files" {
             definition["inputSchema"]["oneOf"] = json!([{"required":["transfer_id"]},{"required":["info_hash_v1"]}]);
+        } else if name == "download" && cfg!(windows) {
+            definition["inputSchema"]["properties"]["on_completion"] = completion.clone();
         }
         definition
     }).collect()
@@ -757,6 +828,36 @@ pub fn tools() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn download_watcher_preflight_rejects_invalid_plan_before_submission() {
+        let root = tempfile::tempdir().unwrap();
+        let bridge = ExecutionBridge {
+            skill_directory: root.path().into(),
+            python: root.path().join("missing-python.exe"),
+        };
+        let baseline = json!({
+            "reference":{"kind":"https","uri":"https://example.invalid/fixture.mkv"},
+            "filename":"fixture.mkv",
+            "download":{"client":"aria2","service":"none","output_dir":root.path()},
+            "on_completion":{"expected_size_bytes":10}
+        });
+        for (key, value) in [
+            ("wait_ms", json!(20001)),
+            ("download_job_id", json!("f".repeat(32))),
+            ("expected_size_bytes", json!(0)),
+        ] {
+            let mut args = baseline.clone();
+            args["on_completion"][key] = value;
+            let rejected = bridge.call_with_stream_profile(
+                "download", args, Path::new("ffprobe.exe"),
+                CancellationToken::new(), Some(root.path()),
+            ).await;
+            assert_eq!(rejected["error"]["code"], "invalid_request");
+        }
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
 
     fn fixture(name: &str, script: &str) -> (tempfile::TempDir, ExecutionBridge) {
         let directory = tempfile::tempdir().unwrap();
