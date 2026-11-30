@@ -581,15 +581,26 @@ impl ExecutionBridge {
         if let Err(error) = request.validate() {
             return failure("invalid_request", &error.to_string());
         }
-        if !request.candidates.iter().any(|c| c.path.is_file()) {
-            return failure(
-                "invalid_request",
-                "Provide at least one existing local subtitle candidate before resolving a cloud stream",
-            );
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(request.limits.timeout_seconds);
+        let parsed = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return json!({"state":"cancelled"}),
+            result = tokio::time::timeout_at(deadline, crate::media::subtitles::parse_candidates(&request)) => match result {
+                Ok(Ok(candidates)) => candidates,
+                Ok(Err(_)) => return failure("subtitle_comparison_failed", "Could not read local subtitle candidates"),
+                Err(_) => return json!({"state":"partial","reason":"candidate_read_timeout"}),
+            }
+        };
+        if let Some(result) = parsed.unreadable_result() {
+            return result;
         }
         let token=stream_id.as_ref().and_then(Value::as_str).expect("validated stream ID");
-        let mut resolved=Box::pin(torrentio_registry::resolve(
-            token, allowed.as_bool().expect("validated permission"),cancel.clone(),request.limits.timeout_seconds,stream_profile)).await;
+        let permission = allowed.as_bool().expect("validated permission");
+        let resolve = torrentio_registry::resolve(
+            token, permission, cancel.clone(), request.limits.timeout_seconds, stream_profile);
+        let Ok(mut resolved) = tokio::time::timeout_at(deadline, Box::pin(resolve)).await else {
+            return json!({"state":"executor_timeout","side_effects_unknown":permission});
+        };
         let url = resolved
             .as_object_mut()
             .and_then(|o| o.remove("url"))
@@ -603,25 +614,23 @@ impl ExecutionBridge {
                 "Provider returned no direct media URL",
             );
         };
-        let remaining = request.limits.timeout_seconds.saturating_sub(
-            started.elapsed().as_secs() + u64::from(started.elapsed().subsec_nanos() > 0),
-        );
-        if remaining == 0 {
+        if tokio::time::Instant::now() >= deadline {
             return json!({"state":"partial","reason":"reference_timeout","stream":resolved["stream"]});
         }
-        request.limits.timeout_seconds = remaining;
         request.source = crate::media::subtitles::SubtitleSource::Media {
             input: MediaInput::RemoteHttps {
                 url,
                 size_bytes: None,
             },
         };
-        match crate::media::subtitles::compare(
+        match crate::media::subtitles::compare_parsed(
             request,
+            parsed,
             ffprobe,
             &crate::torrent::TorrentRuntime::bundled(),
             None,
             cancel,
+            deadline,
         )
         .await
         {
@@ -1068,6 +1077,23 @@ print(json.dumps(pending))
             .await;
         assert_eq!(result["state"], "needs_provider_resolution");
         assert!(!result.to_string().contains("private-key"));
+        let invalid_subtitle = directory.path().join("empty.srt");
+        std::fs::write(&invalid_subtitle, "").unwrap();
+        let mut unreadable = valid.clone();
+        unreadable["allow_provider_download"] = json!(true);
+        unreadable["candidates"] = json!([{"id":"empty","path":invalid_subtitle}]);
+        let skipped = bridge.call_with_stream_profile(
+            "compare_stream_subtitles", unreadable, Path::new("missing"),
+            CancellationToken::new(), Some(directory.path()),
+        ).await;
+        assert_eq!(skipped["reason"], "no_readable_candidates");
+        assert_eq!(skipped["candidates"][0]["id"], "empty");
+        let mut mixed = valid.clone();
+        mixed["candidates"].as_array_mut().unwrap().push(json!({"id":"empty","path":invalid_subtitle}));
+        assert_eq!(bridge.call_with_stream_profile(
+            "compare_stream_subtitles", mixed, Path::new("missing"),
+            CancellationToken::new(), Some(&profile),
+        ).await["state"], "needs_provider_resolution");
         for (key, value) in [
             ("source", json!({})),
             ("allow_provider_download", json!("true")),

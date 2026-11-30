@@ -211,7 +211,10 @@ For Torrentio's opaque cloud `stream_id`, use `compare_stream_subtitles` with
 `stream_id`, `stream_index`, `candidates` and the same optional limits/options,
 omitting `comparison` and `source`. Resolving requires
 `allow_provider_download:true`; cache claims alone never authorize resolving.
-The time budget includes resolution. P2P Torrentio results use the catalog route.
+The tool reads the selected candidates before requesting provider resolution.
+When none can be read, fix the reported candidate error before retrying. The
+same time budget covers candidate parsing, resolution and sampling. P2P
+Torrentio results use the catalog route.
 
 Speed defaults: 12 seconds, 8 MiB of charged source reads for the **whole call**,
 and three 30-second windows spread over the episode (shortened for short videos).

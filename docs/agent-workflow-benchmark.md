@@ -456,3 +456,18 @@ one link request and identical SHA-256. The successful pair had two
 and three provider reads respectively. This is a latency improvement
 in exchange for one extra read in this case. The 17 remote-download
 tests passed on the PC.
+
+### Read local subtitle candidates before contacting Torrentio
+
+Cloud comparison validates and parses its local subtitle candidates
+once, then passes those parsed cues into bounded matching. An existing
+but empty subtitle file returns a candidate-specific error before any
+provider resolution, including when resolution was explicitly permitted.
+Mixed valid and invalid candidates continue through the existing
+permission gate. One deadline covers parsing, resolution and sampling,
+including the fractional seconds left after resolution.
+
+The regression and the full library suite ran on `ssh pc`: 210 tests
+passed and two were skipped by their existing test configuration. The
+fixture verifies that the unreadable case exits before resolving a
+stream. It does not measure live provider or model latency.

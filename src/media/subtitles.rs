@@ -301,21 +301,26 @@ async fn cache_key(request: &SubtitleComparisonRequest) -> Result<String, Search
     Ok(format!("{:x}", digest.finalize()))
 }
 
-pub async fn compare(
-    request: SubtitleComparisonRequest,
-    ffprobe: &Path,
-    runtime: &TorrentRuntime,
-    pool: Option<&TorrentPool>,
-    cancel: CancellationToken,
-) -> Result<Value, SearchError> {
-    request.validate()?;
-    let started = Instant::now();
-    let deadline =
-        tokio::time::Instant::now() + Duration::from_secs(request.limits.timeout_seconds);
-    let key = cache_key(&request).await?;
-    // Parse all candidates once, before opening the network source.
+type ParsedCandidate = (String, PathBuf, Result<Vec<Cue>, String>);
+
+pub(crate) struct ParsedCandidates(Vec<ParsedCandidate>);
+
+impl ParsedCandidates {
+    pub(crate) fn unreadable_result(&self) -> Option<Value> {
+        self.0.iter().all(|(_, _, cues)| cues.is_err()).then(|| {
+            json!({"state":"failed","reason":"no_readable_candidates",
+                "candidates":self.0.iter().map(|(id,path,cues)|json!({
+                    "id":id,"path":path,"verdict":"uncertain","reason":cues.as_ref().err()
+                })).collect::<Vec<_>>()})
+        })
+    }
+}
+
+pub(crate) async fn parse_candidates(
+    request: &SubtitleComparisonRequest,
+) -> Result<ParsedCandidates, SearchError> {
     let candidates = request.candidates.clone();
-    let parsed = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         candidates
             .into_iter()
             .map(|c| {
@@ -325,12 +330,39 @@ pub async fn compare(
             .collect::<Vec<_>>()
     })
     .await
-    .map_err(|_| SearchError::Runtime("Subtitle parsing failed".into()))?;
-    if parsed.iter().all(|(_, _, c)| c.is_err()) {
-        return Ok(
-            json!({"state":"failed","reason":"no_readable_candidates","candidates":parsed.iter().map(|(id,path,c)|json!({"id":id,"path":path,"verdict":"uncertain","reason":c.as_ref().err()})).collect::<Vec<_>>()}),
-        );
+    .map(ParsedCandidates)
+    .map_err(|_| SearchError::Runtime("Subtitle parsing failed".into()))
+}
+
+pub async fn compare(
+    request: SubtitleComparisonRequest,
+    ffprobe: &Path,
+    runtime: &TorrentRuntime,
+    pool: Option<&TorrentPool>,
+    cancel: CancellationToken,
+) -> Result<Value, SearchError> {
+    request.validate()?;
+    let started = tokio::time::Instant::now();
+    let deadline = started + Duration::from_secs(request.limits.timeout_seconds);
+    let candidates = parse_candidates(&request).await?;
+    if let Some(result) = candidates.unreadable_result() {
+        return Ok(result);
     }
+    compare_parsed(request, candidates, ffprobe, runtime, pool, cancel, deadline).await
+}
+
+pub(crate) async fn compare_parsed(
+    request: SubtitleComparisonRequest,
+    candidates: ParsedCandidates,
+    ffprobe: &Path,
+    runtime: &TorrentRuntime,
+    pool: Option<&TorrentPool>,
+    cancel: CancellationToken,
+    deadline: tokio::time::Instant,
+) -> Result<Value, SearchError> {
+    let started = deadline - Duration::from_secs(request.limits.timeout_seconds);
+    let parsed = candidates.0;
+    let key = cache_key(&request).await?;
     let mut cached = if request.refresh_reference { None } else { cached_reference(&key) };
     let reference_guard = if !request.refresh_reference && cached.is_none() {
         let lock = reference_lock(&key);
