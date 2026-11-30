@@ -248,3 +248,11 @@ made one link call, two SSH connections, and selected the same file with the
 same downloaded SHA-256. Before samples were 3,340 / 3,340 ms and after
 samples were 3,166 / 3,147 ms. The fixture imposed 180 ms per manifest
 request. These times do not measure the live TorBox API or model turns.
+
+Provider file selection now scans the manifest once and keeps the caller's
+path order. On `ssh pc`, medians for one, 24, and 1,000 requested files out
+of 8,000 were 1.047 → 0.956 ms, 7.914 → 0.965 ms, and 314.690 → 1.157 ms
+(six alternating pairs per size). All selected records were identical.
+Missing paths, duplicate matches, case mismatches and non-video paths
+remain rejected. These are selection timings without provider or SSH
+latency in the measured region.

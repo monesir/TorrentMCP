@@ -35,12 +35,19 @@ def selected_files(files, selection):
     media = [f for f in files if str(f.get("path", "")).lower().endswith((".mkv", ".mp4", ".avi", ".ts", ".m2ts", ".webm"))]
     paths = selection.get("paths")
     if paths:
+        keys = [path.lstrip("/") for path in paths]
+        requested = set(keys)
+        matches = {}
+        for file in media:
+            key = file["path"].lstrip("/")
+            if key in requested:
+                matches[key] = None if key in matches else file
         chosen = []
-        for path in paths:
-            matches = [f for f in media if f["path"].lstrip("/") == path.lstrip("/")]
-            if len(matches) != 1:
+        for key in keys:
+            file = matches.get(key)
+            if file is None:
                 raise ExecutionError("A selected file does not uniquely match the provider manifest")
-            chosen.extend(matches)
+            chosen.append(file)
         return chosen
     if selection.get("all_media"):
         if not media:

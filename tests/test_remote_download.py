@@ -95,6 +95,21 @@ class RemoteDownloadTests(unittest.TestCase):
                 submit(request, None, "a"*32, ready_transfer={**manifest,"transfer_id":"43"})
             self.assertEqual(remote.call_count, 1)
 
+    def test_selected_manifest_paths_preserve_order_and_reject_ambiguous_matches(self):
+        from download_execution import ExecutionError, selected_files
+        first = {"id":1, "path":"/Season/First.mkv"}
+        second = {"id":2, "path":"Season/Second.mkv"}
+        manifest = [first, second, {"id":3,"path":"Season/bonus.srt"}]
+        selected = {"paths":["/Season/Second.mkv","Season/First.mkv"]}
+        self.assertEqual(selected_files(manifest, selected), [second, first])
+        for files, paths in [
+            (manifest, ["Season/bonus.srt"]),
+            (manifest, ["Season/first.mkv"]),
+            (manifest + [{"id":4,"path":"Season/First.mkv"}], selected["paths"]),
+        ]:
+            with self.assertRaises(ExecutionError):
+                selected_files(files, {"paths":paths})
+
     def test_ssh_destination_is_user_supplied_and_cannot_supply_options(self):
         for host in ("my-pc", "windows.example.test", "user@192.0.2.4", "user@2001:db8::4"):
             remote_download.validate(host, r"D:\Movies")
