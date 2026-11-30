@@ -4,6 +4,10 @@ mod remaining;
 pub(super) mod submission;
 
 use super::status;
+use crate::torrent::{
+    coverage::{EpisodeFileFilter, EpisodeFileMatch},
+    media_kind,
+};
 use reqwest::{
     Client, RequestBuilder, Url,
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
@@ -71,8 +75,44 @@ const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const INVALID: &str = "Supply a supported service and an existing transfer identity";
 type ProviderResult<T> = Result<T, &'static str>;
 
-pub(super) async fn catalog(args: Value, cancel: CancellationToken) -> Value {
-    process(args, false, cancel).await
+pub(super) async fn catalog(mut args: Value, cancel: CancellationToken) -> Value {
+    let filter = args.as_object_mut().and_then(|fields| fields.remove("episode_filter"));
+    let filter: Option<EpisodeFileFilter> = match filter.map(serde_json::from_value).transpose() {
+        Ok(filter) => filter,
+        Err(_) => return json!({"schema_version":1,"operation":"provider_files","state":"failed",
+            "error":{"code":"ValueError","message":"episode_filter needs an episode and an optional season"}}),
+    };
+    let mut result = process(args, false, cancel).await;
+    if let Some(filter) = filter {
+        filter_episodes(&mut result, filter);
+    }
+    result
+}
+
+fn filter_episodes(result: &mut Value, filter: EpisodeFileFilter) {
+    let Some(files) = result.get_mut("files").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let total = files.len();
+    let mut uncertain_videos = 0;
+    files.retain(|file| {
+        let Some(path) = file["path"].as_str() else { return false; };
+        let kind = media_kind(path);
+        if !matches!(kind, "video" | "subtitle") {
+            return false;
+        }
+        match filter.classify(path) {
+            EpisodeFileMatch::Exact | EpisodeFileMatch::Range => true,
+            EpisodeFileMatch::Uncertain => {
+                uncertain_videos += usize::from(kind == "video");
+                false
+            }
+            EpisodeFileMatch::Other => false,
+        }
+    });
+    result["episode_filter"] = json!({"episode":filter.episode,"season":filter.season,
+        "evidence":"filename","manifest_file_count":total,"matching_files":files.len(),
+        "uncertain_videos":uncertain_videos});
 }
 
 pub(super) async fn resolve(args: Value, cancel: CancellationToken) -> Value {
@@ -870,6 +910,39 @@ fn truthy(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filters_large_provider_pack_without_dropping_matching_choices() {
+        let mut files: Vec<_> = (1..=1200).map(|episode| {
+            json!({"id":format!("file-{episode}"),"path":format!("Show/S02E{episode:03}.mkv"),"size_bytes":2000})
+        }).collect();
+        let alternate = json!({"id":"alternate","path":"Show/S02E995-E996.mkv","size_bytes":3000});
+        let subtitle = json!({"id":"arabic","path":"Show/S02E995.ar.srt","size_bytes":300});
+        files.extend([alternate.clone(),subtitle.clone(),
+            json!({"id":"uncertain","path":"Show/untitled.mkv","size_bytes":4000}),
+            json!({"id":"other-season","path":"Show/S03E995.mkv","size_bytes":4000})]);
+        let expected = json!([files[994],alternate,subtitle]);
+        let mut response = json!({"state":"provider_ready","transfer_id":"t","files":files});
+        let before = response.to_string().len();
+        filter_episodes(&mut response, EpisodeFileFilter {episode:995,season:Some(2)});
+        assert_eq!(response["files"], expected);
+        assert_eq!(response["state"], "provider_ready");
+        assert_eq!(response["transfer_id"], "t");
+        assert_eq!(response["episode_filter"]["manifest_file_count"], 1204);
+        assert_eq!(response["episode_filter"]["matching_files"], 3);
+        assert_eq!(response["episode_filter"]["uncertain_videos"], 1);
+        let after = response.to_string().len();
+        assert!(after * 10 < before);
+        println!("provider_catalog_before_bytes={before} filtered_bytes={after}");
+    }
+
+    #[tokio::test]
+    async fn invalid_catalog_episode_filter_fails_before_provider_configuration() {
+        let result = catalog(json!({"service":"torbox","transfer_id":"42",
+            "episode_filter":{"season":2,"episode":65536}}), CancellationToken::new()).await;
+        assert_eq!(result["error"]["code"], "ValueError");
+        assert_eq!(result["operation"], "provider_files");
+    }
     use tokio::{io::AsyncWriteExt, net::TcpListener};
 
     // Only used here. The production host cannot be set by tool arguments or config.

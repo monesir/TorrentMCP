@@ -688,8 +688,8 @@ pub fn tools() -> Vec<Value> {
     let mut definitions = vec![
         (
             "provider_files",
-            "Read files of one EXISTING cloud transfer without adding a magnet, selecting cloud files, generating links or downloading. Supply service and transfer_id; TorBox also accepts exact info_hash_v1 to match its existing account library. Returns transfer readiness and exact string file IDs for agent selection. Seven direct providers supported by transfer ID; no title search or automatic release choice. Use inspect_stream.provider_file for bounded inspection of one ready file without Torrentio.",
-            json!({"service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},"transfer_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},"info_hash_v1":{"type":"string","pattern":"^[a-fA-F0-9]{40}$","description":"Exact torrent hash; existing TorBox library only, never starts a cloud transfer"}}),
+            "Read files of one EXISTING cloud transfer without adding a magnet, selecting cloud files, generating links or downloading. Supply service and transfer_id; TorBox also accepts exact info_hash_v1 for account lookup. Optional episode_filter lists matching video and subtitle filenames and counts uncertain videos. Original string file IDs are retained for agent selection. Use inspect_stream.provider_file for bounded inspection of one ready file.",
+            json!({"service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},"transfer_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},"info_hash_v1":{"type":"string","pattern":"^[a-fA-F0-9]{40}$","description":"Exact torrent hash; existing TorBox library only, never starts a cloud transfer"},"episode_filter":crate::torrent::coverage::EpisodeFileFilter::schema()}),
             vec!["service"],
         ),
         (

@@ -256,3 +256,14 @@ of 8,000 were 1.047 → 0.956 ms, 7.914 → 0.965 ms, and 314.690 → 1.157 ms
 Missing paths, duplicate matches, case mismatches and non-video paths
 remain rejected. These are selection timings without provider or SSH
 latency in the measured region.
+
+### Episode selection in an existing provider transfer
+
+`provider_files.episode_filter` narrows a cloud manifest before it reaches
+the agent. In a 1,204-file fixture on `ssh pc`, the result shrank from
+75,008 to 379 JSON bytes. It retained the exact episode, the overlapping
+two-episode candidate, the Arabic sidecar, all three original file IDs,
+and the count of one uncertain video. The transfer readiness was identical.
+A request without the filter still receives the full manifest. All 19
+provider-file tests passed on the PC. This is a payload-size measurement
+and does not measure provider network speed or model turns.

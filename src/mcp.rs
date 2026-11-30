@@ -893,7 +893,7 @@ fn build_tool_definitions() -> Value {
                     "reference": reference,
                     "limits": {"type":"object","properties":{"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":15,"description":"Metadata-only deadline; explicitly increase for a slow swarm"}},"additionalProperties":false},
                     "view": view,
-                    "episode_filter":episode_file_filter_schema(),
+                    "episode_filter":crate::torrent::coverage::EpisodeFileFilter::schema(),
                     "max_files": {"type": "integer", "minimum": 1, "description": "Media files listed in the compact view (default 200)."}
                 },
                 "required": ["reference"]
@@ -909,7 +909,7 @@ fn build_tool_definitions() -> Value {
                     "reference": reference,
                     "file_ids": {"type": "array", "items": {"type": "integer"}, "description": "Ids from torrent_files; at most 32."},
                     "sample_files": {"type": "integer", "minimum": 1, "maximum": 32, "description": "Used when file_ids is empty; default 1."},
-                    "episode_filter":episode_file_filter_schema(),
+                    "episode_filter":crate::torrent::coverage::EpisodeFileFilter::schema(),
                     "parallel": {"type": "integer", "minimum": 1, "maximum": 8},
                     "analysis": media,
                     "limits": torrent_limits,
@@ -1357,12 +1357,6 @@ fn flatten_measurements(value: &mut Value) {
         }
     }
     if !bases.is_empty() { fields.insert("measurement_basis".into(), Value::Object(bases)); }
-}
-
-fn episode_file_filter_schema() -> Value {
-    json!({"type":"object","required":["episode"],"additionalProperties":false,
-        "properties":{"episode":{"type":"integer","minimum":0,"maximum":65535},
-            "season":{"type":"integer","minimum":0,"maximum":65535}}})
 }
 
 fn compact_episode_files(

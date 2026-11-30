@@ -155,6 +155,12 @@ pub(crate) enum EpisodeFileMatch {
 }
 
 impl EpisodeFileFilter {
+    pub(crate) fn schema() -> serde_json::Value {
+        serde_json::json!({"type":"object","required":["episode"],"additionalProperties":false,
+            "properties":{"episode":{"type":"integer","minimum":0,"maximum":65535},
+                "season":{"type":"integer","minimum":0,"maximum":65535}}})
+    }
+
     pub(crate) fn classify(self, path: &str) -> EpisodeFileMatch {
         use EpisodeFileMatch::*;
         let (season, episodes) = local_episode_numbers(path);
