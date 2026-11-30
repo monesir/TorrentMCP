@@ -29,16 +29,34 @@ const PROVIDERS: [&str; 7] = [
 
 pub(super) fn planned_aria2_target(args: &Value) -> Result<PathBuf, &'static str> {
     let request = Request::parse(args)?;
-    let Reference::Https(url) = request.reference else {
-        return Err("on_completion requires a selected direct HTTPS download");
-    };
     if request.client != "aria2" || request.directory.is_none() {
         return Err("on_completion requires client aria2 and a chosen output_dir");
     }
+    let filename = match request.reference {
+        Reference::Https(_) => request
+            .filename
+            .ok_or("on_completion requires an explicit filename")?,
+        Reference::Cloud { .. } => {
+            if request.filename.is_some() {
+                return Err("on_completion uses the selected provider filename");
+            }
+            let Some([path]) = request.paths else {
+                return Err("on_completion requires exactly one selected provider file");
+            };
+            path.as_str()
+                .and_then(|path| path.rsplit('/').next())
+                .filter(|name| !name.is_empty())
+                .ok_or("on_completion requires a selected provider filename")?
+        }
+        _ => {
+            return Err(
+                "on_completion requires a direct HTTPS download or one selected file in an existing provider transfer",
+            );
+        }
+    };
     let directory = request.directory();
-    let name = request.filename.map(safe_filename);
-    let (_, actual_name) = launch::aria2_arguments(url, &directory, name.as_deref());
-    let name = actual_name.ok_or("on_completion requires an explicit filename")?;
+    let name = launch::aria2_filename(&safe_filename(filename))
+        .ok_or("on_completion requires a usable filename")?;
     Ok(directory.join(name))
 }
 
@@ -594,6 +612,34 @@ async fn read_config(path: &Path) -> std::io::Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watcher_target_uses_only_one_explicit_provider_file() {
+        let root = tempfile::tempdir().unwrap();
+        let mut input = json!({
+            "reference":{"kind":"provider_transfer","service":"torbox","id":"22"},
+            "selection":{"paths":["/Season/E01 & E02.mkv"]},
+            "download":{"client":"aria2","output_dir":root.path()}
+        });
+        assert_eq!(
+            planned_aria2_target(&input).unwrap(),
+            root.path().join("E01 _ E02.mkv")
+        );
+        for selection in [
+            json!({"all_media":true}),
+            json!({"paths":["Season/E01.mkv","Season/E02.mkv"]}),
+            json!({"paths":["Season/"]}),
+        ] {
+            let mut invalid = input.clone();
+            invalid["selection"] = selection;
+            assert!(planned_aria2_target(&invalid).is_err());
+        }
+        input["filename"] = json!("different.mkv");
+        assert!(planned_aria2_target(&input).is_err());
+        input.as_object_mut().unwrap().remove("filename");
+        input["download"]["remote_host"] = json!("pc");
+        assert!(planned_aria2_target(&input).is_err());
+    }
 
     fn magnet() -> String {
         format!("magnet:?xt=urn:btih:{}", "a".repeat(40))

@@ -6,7 +6,7 @@ After selecting the exact release/files, call only the MCP operation the user ne
 
 When subtitles are requested or preferred, prepare them for that selected release while its download runs, or before calling `play`. Check the selected file's available tracks or search for an external match. If synchronization requires a file that is still downloading, wait for confirmed completion before using it as the reference.
 
-For a named direct HTTPS download on Windows with aria2, use `download.on_completion` when the user has also requested local subtitle extraction or synchronization and the inputs are known. The watcher checks the exact transfer before processing the chosen track. Use the returned watcher ID for longer jobs. See [the watcher contract](postprocessing.md).
+For a local Windows aria2 download, use `download.on_completion` when the user has also requested subtitle extraction or synchronization and the inputs are known. Supply one named direct HTTPS link or one exact file path in an existing provider transfer, with its expected byte count. The watcher checks the exact download before processing the chosen track. Use the returned watcher ID for longer jobs. See [the watcher contract](postprocessing.md).
 
 For a download on a Windows SSH host, set `download.remote_wait_ms` up to 20,000 when you need a completion receipt immediately. Submission and receipt waiting share one SSH connection. If the job is still pending, use `execution_status` with its original job ID.
 

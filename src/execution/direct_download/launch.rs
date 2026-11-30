@@ -112,26 +112,28 @@ fn command(program: &Path, argv: &[OsString]) -> Command {
     command
 }
 
+pub(super) fn aria2_filename(name: &str) -> Option<String> {
+    let name = name
+        .chars()
+        .map(|c| {
+            if c < '\u{20}' || "\\/:*?\"<>|&^%`$;".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim_matches([' ', '.'])
+        .to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
 pub(super) fn aria2_arguments(
     url: &str,
     directory: &Path,
     filename: Option<&str>,
 ) -> (Vec<OsString>, Option<String>) {
-    let name = filename
-        .map(|name| {
-            name.chars()
-                .map(|c| {
-                    if c < '\u{20}' || "\\/:*?\"<>|&^%`$;".contains(c) {
-                        '_'
-                    } else {
-                        c
-                    }
-                })
-                .collect::<String>()
-                .trim_matches([' ', '.'])
-                .to_owned()
-        })
-        .filter(|name| !name.is_empty());
+    let name = filename.and_then(aria2_filename);
     let mut argv = [
         "-s",
         "16",

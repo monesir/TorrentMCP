@@ -112,9 +112,12 @@ only the first one or delete the input. Collisions fail without replacement.
 
 ## Detached watcher after an explicit download
 
-`download` returns a submission receipt by default. For one named direct HTTPS
-transfer on Windows, set `download.client:"aria2"`, an existing output directory,
-and a filename. Put the watcher plan below in `on_completion`, omitting
+`download` returns a submission receipt by default. For a local Windows
+transfer, set `download.client:"aria2"` and an existing output directory.
+With a direct HTTPS link, supply `filename`. With an existing
+`provider_transfer`, supply exactly one manifest path in `selection.paths`
+and the selected file's size in bytes in the watcher plan. Put the plan in
+`on_completion`, omitting
 `target_path` and `download_job_id` because the tool binds them from the download.
 The result contains both receipts. If the watcher fails after submission, use
 the saved download job ID to recover without submitting again.

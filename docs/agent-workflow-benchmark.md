@@ -288,3 +288,14 @@ took 285 ms sequentially and 170 ms concurrently, with two HTTP calls
 in both runs and identical file names, URLs and delivery order. All 21
 provider-file tests passed. This measures link preparation against a
 loopback provider fixture.
+
+### One requested local follow-up for a provider file
+
+The same `download.on_completion` plan accepts an existing provider
+transfer with exactly one selected manifest path and explicit local
+aria2 options. The output path is derived with the same filename rules
+as the downloader. The watcher still binds to the exact acknowledged
+aria2 receipt and uses its existing size and optional SHA-256 evidence.
+A remote host and an ambiguous selection are rejected before submission.
+On `ssh pc` all 74 execution unit tests passed. A real-provider/model
+comparison of this additional route has not been measured.
