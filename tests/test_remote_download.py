@@ -1,5 +1,6 @@
 import base64
 import gzip
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,11 @@ import remote_download
 
 
 class RemoteDownloadTests(unittest.TestCase):
+    def test_requested_provider_wait_polls_early_then_returns_to_normal_cadence(self):
+        for budget, expected in [(0,[20,20,20,20,20]),(5000,[3,17,20,20,20]),
+                                 (20000,[3,6,11,20,20])]:
+            self.assertEqual(list(islice(remote_download.provider_poll_intervals(budget),5)), expected)
+
     def test_status_wait_is_one_bounded_ssh_rpc(self):
         reply = subprocess.CompletedProcess([], 0, '{"state":"completed","completion_confirmed":true}', "")
         with patch.object(subprocess, "run", return_value=reply) as run:

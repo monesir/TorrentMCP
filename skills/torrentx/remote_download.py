@@ -187,6 +187,18 @@ def schedule_wait(request, transfer, job_id, record_path, *, subtitle=None):
     return pending
 
 
+def provider_poll_intervals(wait_ms):
+    # Leave time within an explicitly requested wait for the remote handoff.
+    # After two possible early checks, restore the usual 20-second cadence.
+    previous = 0
+    for at in (3, 9, 20):
+        if at == 20 or wait_ms >= (at + 2) * 1000:
+            yield at - previous
+            previous = at
+    while True:
+        yield 20
+
+
 def wait_for_provider(manifest):
     data = read_json(manifest)
     os.environ["TORRENTX_CONFIG_DIR"] = data["config"]
@@ -198,6 +210,7 @@ def wait_for_provider(manifest):
 
     result = pending
     failures = 0
+    intervals = provider_poll_intervals(request["download"].get("remote_wait_ms", 0))
     try:
         while time.time() < pending["deadline_at"]:
             try:
@@ -212,9 +225,10 @@ def wait_for_provider(manifest):
                 failures += 1
                 if failures >= 3:
                     raise
+                intervals = provider_poll_intervals(0)
                 time.sleep(30)
                 continue
-            time.sleep(20)
+            time.sleep(next(intervals))
         else:
             result = {"state": "failed", "error": {"code": "remote_provider_timeout"}}
     except Exception:

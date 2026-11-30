@@ -441,3 +441,18 @@ and subtitle receipts after 350 ms. Separate download and status
 calls took 523 ms. The combined call took 514 ms and returned the same
 transfer ID and integrity verdict. This compares bridge calls with a
 controlled coordinator. All 77 execution tests passed.
+
+### Check early provider readiness during an explicit wait
+
+The coordinator retains its initial check and normal 20-second cadence.
+An explicit wait can add up to two checks at about 3 and 9 seconds,
+with time left for remote delivery. A provider failure restores the
+ordinary retry cadence.
+
+With a controlled TorBox adapter ready at 4.5 seconds and real HTTPS
+delivery to `ssh pc`, the unchanged worker finished in 23,001 ms.
+The changed worker finished in 12,040 ms, with the same selected file,
+one link request and identical SHA-256. The successful pair had two
+and three provider reads respectively. This is a latency improvement
+in exchange for one extra read in this case. The 17 remote-download
+tests passed on the PC.
