@@ -53,6 +53,7 @@ impl Watch {
                     | "expected_size_bytes"
                     | "expected_sha256"
                     | "timeout_seconds"
+                    | "embedded_reference"
                     | "sync_jobs"
                     | "mux_request"
                     | "allow_unverified_mux"
@@ -585,6 +586,36 @@ fn sha256_text(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watcher_preflights_the_shared_reference_before_any_download_processing() {
+        let root = tempfile::tempdir().unwrap();
+        let path = |name: &str| root.path().join(name);
+        let target = path("episode.mkv");
+        let candidate = path("candidate.srt");
+        fs::write(&candidate, "fixture subtitle").unwrap();
+        let bridge = ExecutionBridge {
+            python: path("python.exe"),
+            skill_directory: root.path().to_owned(),
+        };
+        let args = json!({
+            "embedded_reference":{"tagged_language":"en","output_path":path("reference.srt")},
+            "sync_jobs":[{"subtitle_path":candidate,"output_path":path("synchronized.srt")}]
+        });
+        let parse = |value: &Value| Postprocessing::parse(
+            value.as_object().unwrap(), &target, &bridge, &path("ffprobe.exe"),
+        );
+        assert!(parse(&args).unwrap().requested());
+        let mut conflicting = args.clone();
+        conflicting["sync_jobs"][0]["reference_stream"] = json!("s:0");
+        assert!(parse(&conflicting).is_err());
+        conflicting = args.clone();
+        conflicting["sync_jobs"][0]["output_path"] = json!(path("reference.srt"));
+        assert!(parse(&conflicting).is_err());
+        fs::write(path("reference.srt"), "existing reference").unwrap();
+        assert!(parse(&args).is_err());
+        assert_eq!(fs::read_to_string(path("reference.srt")).unwrap(), "existing reference");
+    }
 
     #[test]
     fn digest_does_not_bypass_aria2_marker_or_a_writer() {

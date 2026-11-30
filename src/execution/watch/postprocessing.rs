@@ -1,6 +1,7 @@
 //! Run only the synchronization and mux stages selected in the watcher request.
 use super::{resolve, storage, update};
 use crate::execution::ExecutionBridge;
+use crate::media::subtitles::{SubtitleExtractRequest, extract_subtitle};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -13,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Postprocessing {
+    embedded_reference: Option<Value>,
     sync_jobs: Vec<Value>,
     mux_request: Option<Value>,
     allow_unverified_mux: bool,
@@ -51,6 +53,7 @@ impl Postprocessing {
             .filter(|value| !value.is_null())
             .cloned();
         let mut plan = Self {
+            embedded_reference: args.get("embedded_reference").cloned(),
             sync_jobs,
             mux_request,
             allow_unverified_mux,
@@ -70,7 +73,7 @@ impl Postprocessing {
     }
 
     pub(super) fn requested(&self) -> bool {
-        !self.sync_jobs.is_empty() || self.mux_request.is_some()
+        self.embedded_reference.is_some() || !self.sync_jobs.is_empty() || self.mux_request.is_some()
     }
 
     pub(super) fn validate(&self, target: &Path) -> Result<(), String> {
@@ -88,6 +91,15 @@ impl Postprocessing {
         }
         let mut outputs = HashSet::new();
         let target_key = path_key(target)?;
+        if let Some(reference) = &self.embedded_reference {
+            let request = extraction_request(reference, target, 30)?;
+            request.validate().map_err(|error| error.to_string())?;
+            let output = path_key(&request.output_path)?;
+            if output == target_key {
+                return Err("Embedded reference output must differ from the downloaded file".into());
+            }
+            outputs.insert(output);
+        }
         for job in &self.sync_jobs {
             let fields = [
                 "subtitle_path",
@@ -110,6 +122,11 @@ impl Postprocessing {
                 {
                     return Err("Watcher subtitle paths must be absolute".into());
                 }
+            }
+            if self.embedded_reference.is_some()
+                && (job.get("reference_subtitle_path").is_some() || job.get("reference_stream").is_some())
+            {
+                return Err("Sync jobs use the explicit shared embedded reference; omit other reference fields".into());
             }
             let full = sync_arguments(job, target, 540);
             crate::media::subtitles::validate_watch_sync(&full)?;
@@ -154,12 +171,35 @@ impl Postprocessing {
             deadline_signal.cancel();
         });
         let outcome=async {
+            let reference = if let Some(options) = &self.embedded_reference {
+                let seconds = remaining(deadline, 30, "Watcher deadline expired before extracting reference")?;
+                let request = extraction_request(options, target, seconds)?;
+                let path = request.output_path.clone();
+                update(config, id, result, "extracting_reference")?;
+                let report = Box::pin(extract_subtitle(
+                    request, &crate::torrent::TorrentRuntime::bundled(), None, cancel.clone(),
+                )).await.map_err(|error| error.to_string())?;
+                let state = report["state"].as_str().unwrap_or("failed");
+                if state != "completed" {
+                    let outcome = if state == "needs_selection" { "needs_selection" } else { "failed" };
+                    result["subtitle_reference"] = report;
+                    return Ok(outcome.to_owned());
+                }
+                result["subtitle_reference"] = report;
+                Some(path)
+            } else {
+                None
+            };
             let mut synced=Vec::new();
             for job in &self.sync_jobs {
                 let seconds=remaining(deadline,540,"Watcher deadline expired before synchronization")?;
                 result["sync_results"]=json!(synced);
                 update(config,id,result,"synchronizing")?;
-                let args=sync_arguments(job,target,seconds);
+                let mut args=sync_arguments(job,target,seconds);
+                if let Some(reference) = &reference {
+                    args.as_object_mut().expect("validated sync fields").remove("video_path");
+                    args["reference_subtitle_path"] = json!(reference);
+                }
                 let sync=strip_envelope(Box::pin(bridge.call("subtitle_sync",args,&spec.ffprobe,cancel.clone())).await);
                 let success=sync["success"]==true;
                 synced.push(sync);
@@ -187,6 +227,19 @@ impl Postprocessing {
         timer.abort();
         outcome
     }
+}
+
+fn extraction_request(value: &Value, target: &Path, seconds: u64) -> Result<SubtitleExtractRequest, String> {
+    let fields = value.as_object().filter(|fields| fields.keys().all(|field| {
+        matches!(field.as_str(), "stream_index" | "tagged_language" | "output_path")
+    })).ok_or("embedded_reference requires an exact stream or language selector and a new output path")?;
+    let output = fields.get("output_path").and_then(absolute)
+        .ok_or("embedded_reference.output_path must be an absolute path")?;
+    let mut request = value.clone();
+    request["source"] = json!({"kind":"media","input":{"kind":"local_file","path":target}});
+    request["output_path"] = json!(output);
+    request["limits"] = json!({"timeout_seconds":seconds,"max_read_bytes":33554432});
+    serde_json::from_value(request).map_err(|error| error.to_string())
 }
 
 fn absolute(value: &Value) -> Option<&Path> {

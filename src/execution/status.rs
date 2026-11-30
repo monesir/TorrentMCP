@@ -12,6 +12,12 @@ const MAX_RECORD_BYTES: u64 = 8 * 1024 * 1024;
 pub(super) const MAX_WAIT_MS: u64 = 20_000;
 const RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+pub(super) fn take_wait_ms(fields: &mut Map<String, Value>) -> Result<u64, &'static str> {
+    fields.remove("wait_ms").map_or(Ok(0), |value| {
+        value.as_u64().filter(|ms| *ms <= MAX_WAIT_MS).ok_or("wait_ms must be 0..20000")
+    })
+}
+
 pub(super) fn config_directory() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("TORRENTX_CONFIG_DIR") {
         return Some(path.into());
@@ -62,6 +68,8 @@ pub(super) async fn wait_for_receipt(
 fn is_locally_monitored_pending(receipt: &Value) -> bool {
     match receipt["state"].as_str() {
         Some("starting" | "scheduled" | "running") => true,
+        Some("waiting_download" | "download_completed" | "extracting_reference" | "synchronizing" | "muxing") =>
+            receipt["download_job_id"].as_str().is_some(),
         Some("waiting_provider") => receipt["remote_auto_wait"] == true,
         Some("submitted" | "partial") => matches!(
             receipt["download_progress"]["state"].as_str(),
@@ -457,6 +465,32 @@ mod tests {
         assert!(!is_locally_monitored_pending(&json!({"state":"submitted","monitoring":"desktop_client"})));
         assert!(!is_locally_monitored_pending(&json!({"state":"waiting_provider"})));
         assert!(!is_locally_monitored_pending(&json!({"state":"needs_selection","remote_auto_wait":true})));
+    }
+
+    #[tokio::test]
+    async fn waits_across_download_and_subtitle_watcher_phases() {
+        let dir = tempfile::tempdir().unwrap();
+        let download = "b".repeat(32);
+        let file = store(dir.path(), json!({
+            "state":"waiting_download","download_job_id":download
+        }));
+        let worker = tokio::spawn(async move {
+            for phase in ["download_completed", "synchronizing", "muxing", "completed"] {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                super::super::local_job::write_record(
+                    &file, &json!({"operation":"download_watch","result":{
+                        "state":phase,"download_job_id":download
+                    }}),
+                ).unwrap();
+            }
+        });
+        let id = "a".repeat(32);
+        let final_receipt = wait_for_receipt(
+            &arguments(&id), Some(dir.path()), 2000, CancellationToken::new(),
+        ).await;
+        assert_eq!(final_receipt["state"], "completed");
+        assert_eq!(final_receipt["job_id"], id);
+        worker.await.unwrap();
     }
 
     #[tokio::test]

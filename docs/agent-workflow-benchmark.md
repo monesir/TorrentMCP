@@ -140,3 +140,30 @@ path this is a 91.7% reduction in tool calls and physical reads and a 91.2%
 reduction in elapsed time. The controlled server imposed a 30 ms delay on
 these repeated range requests. This is evidence for duplicate reads, not for
 independent files or for all workflows.
+
+## Download and subtitle synchronization with a real agent
+
+On `ssh pc`, an authenticated Codex CLI session called the actual MCP server
+and authorized one local aria2 transfer from an isolated loopback TLS fixture.
+The watcher verified SHA-256. The 100-cue Arabic SRT fixture had a controlled
+FPS mismatch and a 7.3-second offset. The before and after runs used the exact
+same video and Arabic input. Audits are under `download-subtitle-agent-6` on
+the test host. Use `scripts/verify-agent-download-subtitles.py` to reproduce.
+Schannel's fixture-only launcher uses the loopback server's test certificate
+without changing the system trust store.
+
+| Agent route | MCP calls / dependent tool steps | Top-level agent turns | Elapsed time with the agent |
+| --- | ---: | ---: | ---: |
+| Before this change, from `27d8f9b` | 6 | 1 | 47.219 s |
+| Bounded watcher wait and one-call tagged extraction | 4 | 1 | 42.844 s |
+| Watcher wait, extraction and synchronization together | 2 | 1 | 30.891 s |
+
+The two-call route saves 66.7% of calls and dependent tool steps and 34.6% of
+wall time in this pair. All three routes saved an identical synchronized SRT
+(SHA-256 `f1bf92fc13ecaa189936899b2decf52130f480fce80b8d8e6abdecaa4ab1a3a8`),
+with a maximum 1 ms error across 200 cue boundaries. The fused run explicitly
+checked the download receipt's integrity verdict, one HTTP request, identical
+Arabic dialogue, and preservation of the source file. The CLI exposes one
+top-level turn per run, not a counter of every internal model request. The
+transfer includes a fixed six-second server delay; this is not a TorBox or
+Antigravity result.

@@ -239,12 +239,9 @@ impl ExecutionBridge {
         // also sits inside deep CLI inspection futures on Windows's main stack.
         if tool == "execution_status" {
             let mut fields = object.clone();
-            let wait_ms = match fields.remove("wait_ms") {
-                None => 0,
-                Some(value) => match value.as_u64().filter(|ms| *ms <= status::MAX_WAIT_MS) {
-                    Some(ms) => ms,
-                    None => return failure("invalid_request", "wait_ms must be 0..20000"),
-                },
+            let wait_ms = match status::take_wait_ms(&mut fields) {
+                Ok(ms) => ms,
+                Err(error) => return failure("invalid_request", error),
             };
             let receipt = Box::pin(status::wait_for_receipt(
                 &fields, stream_profile, wait_ms, cancel.clone(),
@@ -260,8 +257,33 @@ impl ExecutionBridge {
         }
         #[cfg(windows)]
         if tool == "download_watch" {
-            return Box::pin(watch::start(arguments, self.clone(), ffprobe.to_path_buf(),
-                stream_profile.map(Path::to_path_buf), cancel)).await;
+            let mut fields = object.clone();
+            let wait_ms = match status::take_wait_ms(&mut fields) {
+                Ok(ms) => ms,
+                Err(error) => return failure("invalid_request", error),
+            };
+            let scheduled = Box::pin(watch::start(Value::Object(fields), self.clone(), ffprobe.to_path_buf(),
+                stream_profile.map(Path::to_path_buf), cancel.clone())).await;
+            let job_id = match scheduled["state"].as_str() {
+                Some("scheduled") => scheduled["job_id"].as_str(),
+                Some("already_scheduled") => scheduled["watch_job_id"].as_str(),
+                _ => None,
+            };
+            if let Some(job_id) = job_id.filter(|_| wait_ms > 0) {
+                let mut fields = serde_json::Map::new();
+                fields.insert("job_id".into(), json!(job_id));
+                let mut result = Box::pin(status::wait_for_receipt(
+                    &fields, stream_profile, wait_ms, cancel,
+                )).await;
+                if result["job_id"].is_null() {
+                    result["job_id"] = json!(job_id);
+                }
+                if scheduled["state"] == "already_scheduled" {
+                    result["reused_existing_watch"] = json!(true);
+                }
+                return result;
+            }
+            return scheduled;
         }
         if tool == "subtitle_shift" {
             return crate::media::subtitles::execute_shift(arguments, cancel).await;
@@ -629,8 +651,8 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "download_watch",
-            "Explicitly schedule a detached bounded watcher for ONE acknowledged aria2 download, binding target_path to its recorded submission. Waits for exact selected size, stable file and absent .aria2 marker, optionally checks SHA256. Only explicitly supplied sync_jobs/mux_request run afterward; no search, selection, playback or new download. Outputs and originals preserved. execution_status reads durable progress. Unverified sync blocks requested mux unless allow_unverified_mux=true. Duplicate starts return existing watch_job_id. Windows WMI worker launch is hidden and numerically checked.",
-            json!({"download_job_id":{"type":"string","pattern":"^[a-f0-9]{32}$"},"target_path":{"type":"string"},"expected_size_bytes":{"type":"integer","minimum":1},"expected_sha256":{"type":"string","pattern":"^[a-fA-F0-9]{64}$"},"timeout_seconds":{"type":"integer","minimum":1,"maximum":86400,"default":3600},"sync_jobs":{"type":"array","maxItems":8,"items":{"type":"object","properties":{"subtitle_path":{"type":"string"},"output_path":{"type":"string"},"reference_subtitle_path":{"type":"string"},"reference_stream":{"type":"string"},"tool":{"type":"string","enum":["auto","alass","lapse","ffsubsync","autosubsync"]}},"required":["subtitle_path","output_path"],"additionalProperties":false}},"mux_request":{"type":"object","properties":{"output_path":{"type":"string"},"subtitles":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{"path":{"type":"string"},"language":{"type":"string"},"title":{"type":"string"}},"required":["path","language"],"additionalProperties":false}},"working_directories":{"type":"array","items":{"type":"string"}},"on_insufficient_space":{"type":"string","enum":["fail","sidecar"]}},"required":["output_path","subtitles"],"additionalProperties":false},"allow_unverified_mux":{"type":"boolean","default":false}}),
+            "Explicitly schedule a detached bounded watcher for ONE acknowledged aria2 download, binding target_path to its recorded submission. Waits for exact selected size, stable file and absent .aria2 marker, optionally checks SHA256. Only explicit embedded_reference, sync_jobs and mux_request run afterward. Sync jobs may use the one extracted reference. Ambiguous track selection stops before sync. No search, playback or new download. Outputs and originals preserved. Set wait_ms up to 20000 to return the latest durable watcher receipt from this call. Use execution_status with the returned job ID for longer jobs. Unverified sync blocks requested mux unless allow_unverified_mux=true. Duplicate starts reuse the existing watcher.",
+            json!({"wait_ms":{"type":"integer","minimum":0,"maximum":status::MAX_WAIT_MS},"download_job_id":{"type":"string","pattern":"^[a-f0-9]{32}$"},"target_path":{"type":"string"},"expected_size_bytes":{"type":"integer","minimum":1},"expected_sha256":{"type":"string","pattern":"^[a-fA-F0-9]{64}$"},"timeout_seconds":{"type":"integer","minimum":1,"maximum":86400,"default":3600},"embedded_reference":{"type":"object","properties":{"stream_index":{"type":"integer","minimum":0,"maximum":10000},"tagged_language":{"type":"string","pattern":"^[a-z]{2}$"},"output_path":{"type":"string"}},"required":["output_path"],"oneOf":[{"required":["stream_index"]},{"required":["tagged_language"]}],"additionalProperties":false},"sync_jobs":{"type":"array","maxItems":8,"items":{"type":"object","properties":{"subtitle_path":{"type":"string"},"output_path":{"type":"string"},"reference_subtitle_path":{"type":"string"},"reference_stream":{"type":"string"},"tool":{"type":"string","enum":["auto","alass","lapse","ffsubsync","autosubsync"]}},"required":["subtitle_path","output_path"],"additionalProperties":false}},"mux_request":{"type":"object","properties":{"output_path":{"type":"string"},"subtitles":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{"path":{"type":"string"},"language":{"type":"string"},"title":{"type":"string"}},"required":["path","language"],"additionalProperties":false}},"working_directories":{"type":"array","items":{"type":"string"}},"on_insufficient_space":{"type":"string","enum":["fail","sidecar"]}},"required":["output_path","subtitles"],"additionalProperties":false},"allow_unverified_mux":{"type":"boolean","default":false}}),
             vec!["download_job_id", "target_path", "expected_size_bytes"],
         ),
         (

@@ -123,11 +123,24 @@ The target must match exactly one acknowledged aria2 receipt. Cloud preparation
 and legacy receipts without target identity cannot start a watcher. The worker
 survives executor exit, uses a durable job record and a shared whole-job deadline,
 and refuses duplicate starts (returns the existing `watch_job_id`). Use
-`execution_status` with that ID. Exact size, absent `.aria2` marker and file
+`execution_status` with that ID. For a short transfer, pass `wait_ms` up to
+20,000 to `download_watch` itself. It can return completed work in one call,
+or the latest durable receipt and its job ID. If it reports
+`reused_existing_watch:true`, it followed the earlier plan for that job.
+Exact size, absent `.aria2` marker and file
 stability establish local completion; optional `expected_sha256` additionally
 checks integrity. Size alone is not a whole-file integrity claim.
 
-Optional `sync_jobs` list exact input/output/reference/tool choices. Optional
+Optional `sync_jobs` list exact input/output/reference/tool choices.
+
+An optional
+`embedded_reference` selects a `stream_index` or `tagged_language` and a NEW
+absolute subtitle `output_path`. After verifying the download, the watcher
+extracts that reference and passes it to each declared sync job. Omit other
+reference fields in those jobs. If the track is ambiguous, the final receipt
+contains the choices and no synchronization runs.
+
+Optional
 `mux_request` contains exact subtitle records, a NEW output path, optional scratch
 directories and insufficient-space policy. Every path is absolute. These are
 explicit postprocessing instructions, not release/subtitle selection. Unknown
