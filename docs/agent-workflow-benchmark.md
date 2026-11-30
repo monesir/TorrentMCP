@@ -400,3 +400,15 @@ fixture imposed 650 ms on the account lookup. Every run made one
 lookup, one selected link request and two SSH calls, and delivered the
 same SHA-256. The negative test checked that a rejected destination
 requests no link and starts no transfer.
+
+### Keep one selected entry in a remote download reply
+
+The immediate reply for a submitted or completed remote download with
+one exact selected path includes that file, the total manifest count,
+and the original completion and transfer evidence. The local job
+still records the full manifest for subsequent status reads.
+
+The isolated 1,200-entry test on `ssh pc` measured 87,890 JSON bytes
+for the full status and 326 for the selected-file reply. It verified
+the original file ID, job ID and transfer ID. Missing and ambiguous
+matches retain their original list. All 15 remote-download tests passed.

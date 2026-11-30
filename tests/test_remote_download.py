@@ -301,6 +301,33 @@ class RemoteDownloadTests(unittest.TestCase):
             self.assertEqual(execution.execute(request)["state"],"failed")
             ssh.assert_not_called()
 
+    def test_remote_download_reply_retains_exact_selection_and_full_saved_manifest(self):
+        files = [{"id":str(i),"path":f"Season/E{i:04}.mkv","size_bytes":2150,"selected":True}
+                 for i in range(1200)]
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TORRENTX_CONFIG_DIR":directory}), \
+             patch("download_execution.submit",return_value={"state":"completed","completion_confirmed":True,
+                    "remote_host":"pc","service":"torbox","transfer_id":"42","files":files}) as submit:
+            request = {"schema_version":1,"operation":"download",
+                       "reference":{"kind":"provider_transfer","service":"torbox","id":"42"},
+                       "selection":{"paths":["/Season/E0600.mkv"]},
+                       "download":{"remote_host":"pc","output_dir":r"E:\Movies"}}
+            result = execution.execute(request)
+            status = execution.execute({"schema_version":1,"operation":"status","job_id":result["job_id"]})
+            self.assertEqual(status["files"], files)
+            self.assertEqual(result["files"], [files[600]])
+            self.assertEqual(result["manifest_file_count"], 1200)
+            self.assertEqual(result["file_scope"], "selected")
+            self.assertTrue(result["completion_confirmed"])
+            self.assertEqual(result["transfer_id"], "42")
+            self.assertEqual(result["job_id"], status["job_id"])
+            submit.assert_called_once()
+            before, after = [len(json.dumps(x, separators=(",",":")).encode()) for x in (status,result)]
+            self.assertLess(after, before // 10)
+            print(f"remote_provider_receipt_before_bytes={before} after={after}")
+        for ambiguous in ([files[600],files[600].copy()], [files[0],files[1]]):
+            unresolved = {"state":"downloading","remote_host":"pc","files":ambiguous}
+            self.assertEqual(execution.remote_download_reply(request, unresolved), unresolved)
+
 
 if __name__ == "__main__":
     unittest.main()

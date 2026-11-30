@@ -213,6 +213,21 @@ def status(request):
     return {**result, "job_id": request["job_id"]}
 
 
+def remote_download_reply(request, result):
+    """Project the immediate reply after a verified explicit selection."""
+    paths = request.get("selection", {}).get("paths", [])
+    files = result.get("files")
+    if (not result.get("remote_host") or result.get("state") not in ("submitted", "downloading", "completed")
+            or len(paths) != 1 or not isinstance(files, list) or len(files) <= 1):
+        return result
+    path = paths[0].lstrip("/")
+    matches = [row for row in files if isinstance(row, dict)
+               and isinstance(row.get("path"), str) and row["path"].lstrip("/") == path]
+    if len(matches) != 1:
+        return result
+    return {**result, "files": matches, "manifest_file_count": len(files), "file_scope": "selected"}
+
+
 def execute(request, *, prior_sync_seconds=0):
     operation = request.get("operation") if isinstance(request, dict) else None
     record_path = None
@@ -327,6 +342,8 @@ def execute(request, *, prior_sync_seconds=0):
                 write_json(record_path, {"operation": operation, "result": result})
             except OSError:
                 result["status_persistence_failed"] = True
+        if operation == "download":
+            result = remote_download_reply(request, result)
         return {"schema_version": 1, "operation": operation, **result}
     except Exception as error:
         # Network/parser/optional-dependency failures remain one JSON response.
