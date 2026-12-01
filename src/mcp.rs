@@ -1104,7 +1104,7 @@ fn build_tool_definitions() -> Value {
     }));
     result.as_array_mut().unwrap().push(json!({
         "name":"torbox_cache",
-        "description":"Check TorBox public torrent cache for candidate releases already found by the agent. Pass each search result index and reference; the tool extracts the v1 hash and checks all unique hashes via the official checkcached endpoint. Returns availability and reported size by index, using the configured TorBox key. No Torrentio, account listing, adding torrents, or generating links. Use this for requests to find releases cached on TorBox.",
+        "description":"Check shared TorBox cache when a candidate lacks clear cache evidence from search. Pass candidates:[{index:0,reference:EXACT_SEARCH_REFERENCE}] or use info_hash_v1 in place of reference. Each supplied index is echoed with availability and reported size. This read uses the configured TorBox key and checks each unique v1 hash once.",
         "inputSchema":crate::torbox_cache::schema(),
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}
     }));
