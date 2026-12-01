@@ -498,11 +498,26 @@ impl Shared {
         );
         let mut value = serde_json::to_value(&response)
             .unwrap_or_else(|error| json!({"status": "error", "error": error.to_string()}));
-        if tool == "search" && !failed
+        use crate::execution::provider_files;
+        let owned_snapshot = if tool == "search" && !failed
             && let Some(report) = value.get_mut("result")
         {
-            crate::torbox_cache::enrich_search(report, cache, cancel.clone()).await;
-        }
+            let fetch_snapshot = owned_episode_files.is_some()
+                && provider_files::has_owned_episode_candidates(report);
+            let enrich_cache = crate::torbox_cache::enrich_search(report, cache, cancel.clone());
+            if fetch_snapshot {
+                let (_, snapshot) = tokio::join!(
+                    enrich_cache,
+                    provider_files::read_owned_episode_snapshot(cancel),
+                );
+                Some(snapshot)
+            } else {
+                enrich_cache.await;
+                None
+            }
+        } else {
+            None
+        };
         if view == View::Compact {
             // Keep the small decision list if filename evidence requires agent selection.
             let filtered_catalog = episode_filter
@@ -523,12 +538,10 @@ impl Shared {
                 tidy(&mut value["result"]["episode_selection"]);
             }
         }
-        if !failed
-            && let Some(filter) = owned_episode_files
+        if let (Some(filter), Some(snapshot)) = (owned_episode_files, owned_snapshot)
             && let Some(report) = value.get_mut("result")
         {
-            crate::execution::provider_files::attach_owned_episode_files(report, filter, cancel)
-                .await;
+            provider_files::attach_owned_episode_files(report, filter, snapshot);
         }
         preferences::annotate_search(&mut value, rank_by);
         ToolReply::json(value, failed, false)

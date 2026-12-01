@@ -118,35 +118,52 @@ fn filter_episodes(result: &mut Value, filter: EpisodeFileFilter) {
         "uncertain_videos":uncertain_videos});
 }
 
-pub(crate) async fn attach_owned_episode_files(
-    report: &mut Value,
-    filter: EpisodeFileFilter,
-    cancel: CancellationToken,
-) {
-    let Some(rows) = report["results"].as_array_mut() else {
-        return;
-    };
-    let candidates: Vec<_> = rows.iter_mut()
-        .filter(|row| row["eligibility"] != "excluded")
-        .filter_map(|row| crate::torbox_cache::reference_hash(&row["reference"]).map(|hash| (row, hash)))
-        .take(MAX_SEARCH_MANIFESTS)
-        .collect();
-    if candidates.is_empty() {
-        return;
+fn search_candidate_hash(row: &Value) -> Option<String> {
+    if row["eligibility"] == "excluded" {
+        return None;
     }
+    crate::torbox_cache::reference_hash(&row["reference"])
+}
+
+pub(crate) fn has_owned_episode_candidates(report: &Value) -> bool {
+    report["results"].as_array().is_some_and(|rows| {
+        rows.iter().any(|row| search_candidate_hash(row).is_some())
+    })
+}
+
+pub(crate) async fn read_owned_episode_snapshot(
+    cancel: CancellationToken,
+) -> Result<Vec<Value>, &'static str> {
     let lookup = async {
         let key = read_key(Service::Torbox, None).await?;
         let transport = Transport::new(Service::Torbox, Service::Torbox.base(), &key)?;
         torbox_library(&transport).await
     };
-    let library = tokio::select! {
+    tokio::select! {
         biased;
         _ = cancel.cancelled() => Err("cancelled"),
         result = tokio::time::timeout(SEARCH_LIBRARY_TIMEOUT, lookup) => match result {
             Ok(result) => result.map_err(provider_error_code),
             Err(_) => Err("executor_timeout"),
         },
+    }
+}
+
+pub(crate) fn attach_owned_episode_files(
+    report: &mut Value,
+    filter: EpisodeFileFilter,
+    library: Result<Vec<Value>, &'static str>,
+) {
+    let Some(rows) = report["results"].as_array_mut() else {
+        return;
     };
+    let candidates: Vec<_> = rows.iter_mut()
+        .filter_map(|row| search_candidate_hash(row).map(|hash| (row, hash)))
+        .take(MAX_SEARCH_MANIFESTS)
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
     let library = match library {
         Ok(library) => library,
         Err(code) => {
@@ -1135,11 +1152,12 @@ mod tests {
         let rows = report["results"].clone();
         let cancel = CancellationToken::new();
         cancel.cancel();
-        attach_owned_episode_files(
-            &mut report, EpisodeFileFilter { season: Some(2), episode: 2 }, cancel,
-        ).await;
+        let snapshot = read_owned_episode_snapshot(cancel).await;
+        attach_owned_episode_files(&mut report, EpisodeFileFilter { season: Some(2), episode: 2 }, snapshot);
         assert_eq!(report["results"], rows);
         assert_eq!(report["owned_episode_files"], json!({"state":"unavailable","reason":"cancelled"}));
+        report["results"][0]["eligibility"] = json!("excluded");
+        assert!(!has_owned_episode_candidates(&report));
     }
 
     use tokio::{io::AsyncWriteExt, net::TcpListener};
