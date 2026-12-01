@@ -148,8 +148,9 @@ Optional `sync_jobs` list exact input/output/reference/tool choices.
 An optional
 `embedded_reference` selects a `stream_index` or `tagged_language` and a NEW
 absolute subtitle `output_path`. After verifying the download, the watcher
-extracts that reference and passes it to each declared sync job. Omit other
-reference fields in those jobs. If the track is ambiguous, the final receipt
+extracts that reference and passes it to each declared sync job. A job may
+omit its reference path or repeat the exact extraction output path.
+If the track is ambiguous, the final receipt
 contains the choices and no synchronization runs.
 
 Optional

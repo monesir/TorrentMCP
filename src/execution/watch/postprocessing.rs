@@ -68,6 +68,22 @@ impl Postprocessing {
                     .map_err(|_| "Invalid watcher ffprobe path")?,
             });
         }
+        if let Some(reference) = &plan.embedded_reference
+            && let Some(output) = absolute(&reference["output_path"])
+        {
+            // Normalize an explicit repeat of the shared output path before
+            // the sync validator checks inputs that must already exist.
+            let expected = path_key(output)?;
+            for job in &mut plan.sync_jobs {
+                let Some(path) = job.get("reference_subtitle_path") else {
+                    continue;
+                };
+                if !absolute(path).is_some_and(|path| path_key(path).as_ref() == Ok(&expected)) {
+                    return Err("Sync reference path must match embedded_reference.output_path".into());
+                }
+                job.as_object_mut().expect("sync job with reference field").remove("reference_subtitle_path");
+            }
+        }
         plan.validate(target)?;
         Ok(plan)
     }

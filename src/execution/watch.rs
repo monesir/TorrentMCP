@@ -614,6 +614,11 @@ mod tests {
             value.as_object().unwrap(), &target, &bridge, &path("ffprobe.exe"),
         );
         assert!(parse(&args).unwrap().requested());
+        let mut repeated = args.clone();
+        repeated["sync_jobs"][0]["reference_subtitle_path"] = json!(path("reference.srt"));
+        assert!(parse(&repeated).unwrap().requested());
+        repeated["sync_jobs"][0]["reference_subtitle_path"] = json!(path("other.srt"));
+        assert!(parse(&repeated).is_err());
         let mut conflicting = args.clone();
         conflicting["sync_jobs"][0]["reference_stream"] = json!("s:0");
         assert!(parse(&conflicting).is_err());

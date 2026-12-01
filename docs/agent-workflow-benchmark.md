@@ -628,3 +628,18 @@ materializing all rows and 11.469 / 12.049 ms for the selected row.
 The selected record and malformed-manifest outcomes matched. This
 measures manifest processing without provider requests. All 217
 library tests passed with two pre-existing ignored tests.
+
+### Accept the exact shared subtitle reference when repeated
+
+The first full search-to-subtitle agent trace found a legitimate
+compatibility issue. The agent supplied the extraction output path
+as the sync reference as well. The previous watcher required the
+redundant field to be omitted and rejected the plan before submission.
+The watcher now accepts that exact resolved path and normalizes it
+into the shared reference. A different path or additional reference
+stream is still rejected.
+
+In the next real-agent run on `ssh pc`, the same redundant field
+was accepted and the agent completed the download and subtitle work
+in one download call. The synchronized subtitle digest and 1 ms
+maximum error matched the earlier run. All 217 library tests passed.
