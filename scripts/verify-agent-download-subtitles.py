@@ -92,7 +92,13 @@ def call_result(item):
     if value.get("structured_content") is not None:
         return value["structured_content"]
     text = next((row.get("text") for row in value.get("content", []) if "text" in row), None)
-    return json.loads(text) if text else {}
+    if not text:
+        return {}
+    try:
+        result = json.loads(text)
+    except json.JSONDecodeError:
+        return {"error": text}
+    return result if isinstance(result, dict) else {"value": result}
 
 
 def main():
@@ -101,13 +107,19 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--mode", choices=("before", "after", "fused", "single"), required=True)
     parser.add_argument("--model")
+    parser.add_argument("--lean-agent", action="store_true",
+                        help="Run the synthetic prompt without unrelated host skills, plugins, apps or hooks")
     parser.add_argument("--trial", default="", help="Optional suffix for repeated runs against the same fixture")
     parser.add_argument("--provider-fixture", action="store_true",
                         help="Use a fixture build with the TorBox base pointing to 127.0.0.1:49477/v1/api")
+    parser.add_argument("--provider-read-delay-ms", type=int, default=0,
+                        help="Add the same controlled delay to each shared-cache and owned-library read")
     parser.add_argument("--include-search", action="store_true",
                         help="Start with isolated Jackett results and fixture TorBox cache; agent selects the release")
     parser.add_argument("--inline-owned-episode", action="store_true",
                         help="Use search with owned episode evidence, then download the agent-selected path")
+    parser.add_argument("--same-prompt", action="store_true",
+                        help="Compare different builds using the same task prompt and no route instructions")
     parser.add_argument("--client", choices=("agent", "replay"), default="agent")
     args = parser.parse_args()
     if args.include_search and (not args.provider_fixture or args.client != "agent"
@@ -115,6 +127,12 @@ def main():
         parser.error("--include-search requires --provider-fixture, --client agent and mode before or single")
     if args.inline_owned_episode and (not args.include_search or args.mode != "single"):
         parser.error("--inline-owned-episode requires --include-search and mode single")
+    if args.same_prompt and (not args.include_search or args.inline_owned_episode):
+        parser.error("--same-prompt requires --include-search without --inline-owned-episode")
+    if args.lean_agent and args.client != "agent":
+        parser.error("--lean-agent requires --client agent")
+    if not 0 <= args.provider_read_delay_ms <= 1000 or (args.provider_read_delay_ms and not args.include_search):
+        parser.error("--provider-read-delay-ms requires --include-search and accepts 0..1000")
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     if args.trial and not re.fullmatch(r"[a-zA-Z0-9-]{1,32}", args.trial):
@@ -214,9 +232,10 @@ public class Launcher {
     submit = {"reference":{"kind":"https","uri":f"https://127.0.0.1:{http.server_port}/episode.mkv"},
               "download":{"client":"aria2","service":"none","output_dir":str(out)},"filename":target.name}
     provider_requests = []
+    provider_read_windows = []
     search_queries = []
     cache_queries = []
-    cached_release, uncached_release, rejected_release = [digit * 40 for digit in "acf"]
+    cached_release, uncached_release, rejected_release, rejected_encode = [digit * 40 for digit in "acfe"]
     search_title = "Aster Harbor"
     mcp_args = ["mcp"]
     provider = provider_thread = None
@@ -232,6 +251,11 @@ public class Launcher {
             def log_message(self, *_):
                 pass
 
+            def wait_for_fixture_read(self, operation):
+                started = time.monotonic_ns()
+                time.sleep(args.provider_read_delay_ms / 1000)
+                provider_read_windows.append((operation, started, time.monotonic_ns()))
+
             def do_GET(self):
                 parsed = urlsplit(self.path)
                 query = parse_qs(parsed.query)
@@ -244,6 +268,7 @@ public class Launcher {
                         (cached_release, "1080p BluRay REMUX H264", "AsterDisc", 22),
                         (uncached_release, "1080p BluRay REMUX H264", "HarborDisc", 190),
                         (rejected_release, "720p WEB-DL H264", "HarborWeb", 200),
+                        (rejected_encode, "1080p BluRay BDRip H264", "HarborEncode", 450),
                     ]
                     items = "".join(f"<item><title>{search_title} S02 {spec}-{group}</title>"
                                     f"<size>24000000000</size><jackettindexer>Fixture</jackettindexer>"
@@ -264,15 +289,17 @@ public class Launcher {
                     if query == {"id": ["22"], "bypass_cache": ["true"]}:
                         result = manifest
                     elif args.include_search and query == {"bypass_cache": ["true"]}:
+                        self.wait_for_fixture_read("owned")
                         result = [manifest]
                     else:
                         self.send_error(400)
                         return
                 elif args.include_search and parsed.path == "/v1/api/torrents/checkcached" and authorized:
+                    self.wait_for_fixture_read("cache")
                     hashes = sorted(query.get("hash",[""])[0].split(","))
                     cache_queries.append(hashes)
                     result = {digest: {"size":24000000000} for digest in hashes
-                              if digest in (cached_release, rejected_release)}
+                              if digest in (cached_release, rejected_release, rejected_encode)}
                 elif (parsed.path == "/v1/api/torrents/requestdl"
                       and query == {"token": ["fixture-only"], "torrent_id": ["22"],
                                     "file_id": ["2"], "redirect": ["false"]}):
@@ -343,7 +370,7 @@ public class Launcher {
         ]
     if args.include_search:
         file_choice = ("Choose the exact file from the matched provider manifest."
-                       if args.inline_owned_episode else
+                       if args.inline_owned_episode or args.same_prompt else
                        "Use the exact selected release's hash internally to find its manifest, "
                        "then use the returned transfer ID and exact file path.")
         steps = [
@@ -359,14 +386,20 @@ public class Launcher {
             f"After the download is verified, save the English dialogue reference to {extracted} "
             f"and synchronize this supplied Arabic subtitle {original} to {fixed}. Preserve both source inputs.",
         ]
-        if args.mode == "before":
+        if args.same_prompt or args.provider_read_delay_ms:
+            steps.append(
+                'In analysis.filters, Blu-ray Remux needs both formats:["remux"] and '
+                'release_sources:["bluray"]. Use numeric resolution 1080 and episode range {"start":1,"end":1}. '
+                "Use only evidence with a verified fetch and the selected full reference to report synchronization."
+            )
+        if not args.same_prompt and args.mode == "before":
             steps += [
                 "For the separate-tool route, search with cache mode off, then verify cache for every eligible result in one torbox_cache call. "
                 "Use provider_files by the chosen hash and select the episode. "
                 "Use download, download_watch with wait_ms:20000, subtitle_tracks, subtitle_extract by index, then subtitle_sync. "
                 "If the watcher has not completed, use execution_status with wait_ms:20000. Stop if any required evidence is missing.",
             ]
-        else:
+        elif not args.same_prompt:
             episode_route = (
                 'Use search with its integrated cache and owned_episode_files:{"season":2,"episode":1}. '
                 "Use the verified cached row and independently choose a matching file from its owned_episode_files.files. "
@@ -393,6 +426,10 @@ public class Launcher {
            "-s", "read-only", "--json", "--color", "never", "-c", option]
     if args.model:
         cli += ["--model", args.model]
+    if args.lean_agent:
+        cli += ["--enable", "skip_host_skill_discovery"]
+        for feature in ("plugins", "apps", "hooks"):
+            cli += ["--disable", feature]
     try:
         command([str(out / "aria2c.exe"), "--dir=" + str(out), "--out=preflight.mkv",
                  f"https://127.0.0.1:{http.server_port}/preflight.mkv"])
@@ -441,13 +478,23 @@ public class Launcher {
         thread.join(timeout=3)
     events = [event for _, event in observed]
     begins, tool_timings = {}, []
+    active, mcp_batches, mcp_active_ms = set(), 0, 0
+    batch_start = None
     for timestamp, event in observed:
         item = event.get("item", {})
         if item.get("type") != "mcp_tool_call":
             continue
         if event["type"] == "item.started":
+            if not active:
+                mcp_batches += 1
+                batch_start = timestamp
+            active.add(item["id"])
             begins[item["id"]] = timestamp
         elif event["type"] == "item.completed":
+            active.discard(item["id"])
+            if not active and batch_start is not None:
+                mcp_active_ms += timestamp - batch_start
+                batch_start = None
             started = begins.get(item["id"])
             tool_timings.append({"tool":item["tool"],"start_ms":started,"end_ms":timestamp,
                                  "duration_ms":timestamp-started if started is not None else None})
@@ -472,10 +519,12 @@ public class Launcher {
     route_verified = observed_route == required_tools
     selection_verified = None
     if args.include_search:
-        exact = next((item.get("arguments", {}) for item in calls if item["tool"] == "provider_files"), {})
+        exact = next((item.get("arguments", {}) for item in reversed(calls)
+                      if item["tool"] == "provider_files"
+                      and call_result(item).get("state") == "provider_ready"), {})
         download = next((item.get("arguments", {}) for item in reversed(calls)
                          if item["tool"] == "download" and call_result(item).get("job_id")), {})
-        if args.inline_owned_episode:
+        if args.inline_owned_episode or args.same_prompt:
             search_receipts = [call_result(item).get("result") or {} for item in calls if item["tool"] == "search"]
             eligible_rows = [row for result in search_receipts for row in result.get("results", [])
                              if row.get("cache", {}).get("status") == "cached"]
@@ -486,17 +535,27 @@ public class Launcher {
                                 and file_evidence.get("reference") == download.get("reference")
                                 and [row.get("path") for row in file_evidence.get("files", [])]
                                 == [f"Season/{target.name}"])
+            if args.same_prompt:
+                selected_release = selected_release or exact.get("info_hash_v1") == cached_release
         else:
             selected_release = exact.get("info_hash_v1") == cached_release
+        cache_verified = cache_queries == [[cached_release, uncached_release]]
+        if args.same_prompt:
+            expected_hashes = {cached_release, uncached_release}
+            cache_verified = {digest for batch in cache_queries for digest in batch} == expected_hashes
         selection_verified = (selected_release
                               and download.get("reference", {}).get("id") == "22"
                               and download.get("selection", {}).get("paths") == [f"Season/{target.name}"]
-                              and cache_queries == [[cached_release, uncached_release]])
+                              and cache_verified)
         route_verified = route_verified and selection_verified and len(search_queries) == 1
     expected_stages = observed_route == required_tools or (
         args.include_search and observed_route.count("search") > 0
         and [step for step in observed_route if step != "search"] == required_tools[1:]
     )
+    if args.same_prompt:
+        expected_stages = "search" in observed_route and "download" in observed_route
+        # The exact path, confirmed integrity and sync output verify the route's outcome.
+        route_verified = expected_stages and selection_verified
     turn_events = [event for event in events if event["type"] == "turn.completed"]
     usage = {}
     for event in turn_events:
@@ -521,16 +580,26 @@ public class Launcher {
         return [line for line in path.read_text(encoding="utf-8-sig").splitlines()
                 if line and not line.isdecimal() and "-->" not in line]
     same_dialogue = fixed.exists() and dialogue(fixed) == dialogue(original)
+    cache_reads = [window for window in provider_read_windows if window[0] == "cache"]
+    owned_reads = [window for window in provider_read_windows if window[0] == "owned"]
+    provider_reads_overlap = any(
+        max(cache_start, owned_start) < min(cache_end, owned_end)
+        for _, cache_start, cache_end in cache_reads for _, owned_start, owned_end in owned_reads
+    )
     audit = {"mode":args.mode,"client":args.client,"binary_sha256":sha(server),"elapsed_ms":elapsed,
              "agent_turns":len(turn_events) if args.client == "agent" else None,
+             "lean_agent":args.lean_agent,
              "agent_reported_token_usage":usage or None,"route_verified":route_verified,
              "selection_verified":selection_verified,
-             "tool_calls":len(tools),"dependent_tool_steps":len(tools),"tools":tools,
+             "tool_calls":len(tools),"observable_mcp_batches":mcp_batches,"mcp_active_ms":mcp_active_ms,"tools":tools,
              "result_json_bytes":sum(len(json.dumps(call_result(item), ensure_ascii=False,
                                                     separators=(",", ":")).encode()) for item in calls),
              "tool_timings_ms":tool_timings,"http_requests":len(requests),"provider_fixture":args.provider_fixture,
              "provider_requests":provider_requests,"search_included":args.include_search,
+             "provider_read_delay_ms":args.provider_read_delay_ms,
+             "cache_and_owned_reads_overlap":provider_reads_overlap,
              "inline_owned_episode":args.inline_owned_episode,
+             "same_prompt":args.same_prompt,
              "search_request_count":len(search_queries),"cache_request_count":len(cache_queries),
              "download_verified":download_verified,"same_dialogue":same_dialogue,
              "same_video":target.is_file() and sha(target)==sha(video),
@@ -541,10 +610,18 @@ public class Launcher {
     print(json.dumps(audit))
     expected_provider_requests = (["checkcached", "mylist", "mylist", "requestdl"]
                                   if args.include_search else ["mylist", "requestdl"])
+    provider_verified = provider_requests == expected_provider_requests
+    if args.inline_owned_episode:
+        provider_verified = (sorted(provider_requests[:2]) == ["checkcached", "mylist"]
+                             and provider_requests[2:] == ["mylist", "requestdl"])
+    if args.same_prompt:
+        provider_verified = (provider_requests.count("requestdl") == 1
+                             and {"mylist", "checkcached"}.issubset(provider_requests)
+                             and set(provider_requests) <= set(expected_provider_requests))
     return 0 if all([client_exit == 0, expected_stages, selection_verified is not False,
                      audit["same_video"], download_verified,
                      len(requests) == 1, audit["reference_created"], same_dialogue,
-                     not args.provider_fixture or provider_requests == expected_provider_requests,
+                     not args.provider_fixture or provider_verified,
                      max_error is not None and max_error <= 2, audit["original_preserved"]]) else 1
 
 if __name__ == "__main__":

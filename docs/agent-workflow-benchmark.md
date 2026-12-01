@@ -684,3 +684,131 @@ range with identical start and end. Both forms normalize to the
 same file filter. Multiple episodes and conflicting selectors
 are rejected. The full library suite on `ssh pc` passed 218
 tests, with two pre-existing ignored tests.
+
+### Inline TorBox episode evidence
+
+On `ssh pc`, the separate route and the inline route used the same
+fixture executable and the same reduced-context Codex CLI settings.
+The inline route returned the episode path and existing transfer ID
+with search; the agent chose it before explicitly calling download.
+An additional cached 1080p Blu-ray encode tested that the Remux
+condition still excluded it. Both routes saved the same video bytes
+and byte-identical Arabic subtitles. The maximum boundary error was
+1 ms across 100 cues. Neither added a cloud transfer.
+
+| Full request | MCP calls | Observable MCP batches | Wall time | Result JSON bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Separate route | 9 | 9 | 60.312 s | 21,108 |
+| Inline ready episode and completion plan | 2 | 2 | 49.578 s | 10,712 |
+
+The observed call and batch counts fell 77.8%, elapsed time fell
+17.8%, and result JSON fell 49.3%. The separate route repeated
+`provider_files` once and failed the exact expected-route check.
+Its final episode selection, download and subtitle output passed.
+The inline route passed both the exact route and strict selection
+checks. Both runs used one user-facing turn. The CLI marks observable
+tool batches and final turns, and does not report private inference
+rounds. Timings cover the entire local Codex request, including startup.
+
+With normal host context the inline attempt took 60.906 s and three
+calls. It fetched and synchronized the right file, but it used
+`analysis.constraints` and did not satisfy the strict candidate-set
+check. The separate attempt took 86.047 s and nine calls with the
+same delivered bytes. These two runs are excluded from the verified
+speedup. The default tool guidance now identifies `analysis.filters`
+as the home for mandatory requirements.
+
+Use `--inline-owned-episode` with `--mode single --include-search
+--provider-fixture`. Add `--lean-agent` to both sides to reproduce the
+reduced-context case. The fixture substitutes Jackett and TorBox
+responses. The Codex agent, aria2 copy, file integrity checks,
+subtitle extraction and synchronization ran for real on `ssh pc`.
+Audits are under `full-workflow-agent-2` in the isolated remote root.
+The full library suite on the same PC passed 221 tests with two
+pre-existing ignored tests.
+
+### The same prompt on the baseline and the new executable
+
+On `ssh pc`, Codex received the same hard requirements, destination
+settings and media fixture with each executable. The prompt included
+the canonical strict filter shape and let the agent arrange its own
+tool calls. Both executables used the isolated loopback provider
+endpoints. The baseline was built from `136977c`; the newer
+executable included the exact-search and watcher fixes in `1a3d3bb`.
+
+| Build | MCP calls | Observable MCP batches | Wall time | Result JSON bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `136977c` | 19 | 19 | 121.344 s | 33,129 |
+| `1a3d3bb` | 8 | 8 | 81.828 s | 11,983 |
+
+Calls and observable batches fell 57.9%, wall time fell 32.6%, and
+result JSON fell 63.8%. Both runs returned one user-facing turn. The
+new build's agent chose individual file-list and subtitle calls; it
+used the two-call route in the separately guided measurement.
+
+The recheck of both event files confirmed two eligible releases
+entered the shared-cache check, one confirmed hit, the exact
+provider manifest path, one fetched video with matching SHA-256, and
+byte-identical Arabic subtitle output with a 1 ms maximum error.
+The baseline's initial route audit selected an earlier failed catalog
+request. The verifier now reads the successful catalog reply while
+still counting every attempt in the timing and call totals. Raw
+events are in `before-exact-same-prompt` and
+`single-exact-same-prompt` under `full-workflow-agent-2` on the PC.
+
+### Implemented workflow changes
+
+The table counts distinct changes in the agent path or its runtime.
+It includes runtime code and instructions loaded by the agent. The
+paired measurements cover combinations of these changes. Individual
+wall-time figures are available where listed.
+
+| Items | Change | Revision |
+| --- | --- | --- |
+| 1–2 | Batch independent MCP reads; wait for progressive search status | `f26cf6d` |
+| 3–4 | Wait for the initial search result; project pack files by episode | `861d054` |
+| 5 | Wait for a durable execution receipt | `ca70493` |
+| 6 | Inspect a uniquely identified episode without a listing call | `40daf5f` |
+| 7 | Return one copy of each subtitle candidate | `7a63f2f` |
+| 8 | Combine up to twelve reads while bounding concurrency | `b5083d8` |
+| 9 | Suppress unchanged partial-search results | `25f599f` |
+| 10–11 | Apply stored search preferences inside the search; load detailed skill guidance on demand | `0cda8be` |
+| 12 | Share cold subtitle-reference reads | `5f0a98c` |
+| 13 | Extract a uniquely tagged subtitle without a listing call | `0542545` |
+| 14 | Bind typed results into later batch operations | `3adc589` |
+| 15–16 | Reuse static tool definitions; shorten MCP initialization guidance | `e144533` |
+| 17 | Coalesce identical batch reads | `27d8f9b` |
+| 18 | Prepare chosen subtitles inside a download watcher | `75646dd` |
+| 19 | Submit a local download and its completion plan in one call | `8befe90` |
+| 20 | Wait on remote receipts within one SSH connection | `96c495b` |
+| 21 | Check HTTPS destinations during remote submission | `1d287ce` |
+| 22 | Read remote transfer sizes only for the reported progress sample | `219814b` |
+| 23 | Return remote completion from the submission connection | `ffff77f` |
+| 24 | Reuse a confirmed TorBox manifest during remote handoff | `276c713` |
+| 25 | Resolve selected provider file paths in one manifest scan | `aab3859` |
+| 26 | Filter an existing cloud manifest by exact episode | `a01070b` |
+| 27 | Reuse a complete TorBox account manifest for hash lookup | `3a1ed03` |
+| 28 | Overlap link preparation for selected files | `e156731` |
+| 29 | Attach a subtitle completion plan to an existing provider file | `b07ce9f` |
+| 30 | Return the selected provider file in a completion receipt | `b50c37e` |
+| 31 | Reuse completed SSH receipts locally | `1b6329a` |
+| 32 | Verify a selected remote file before publishing it | `f33447c` |
+| 33 | Deliver a prepared subtitle through the remote download job | `73366c7` |
+| 34 | Overlap the owned TorBox lookup with SSH preflight | `197177e` |
+| 35 | Project the remote submission manifest onto the selected file | `51005c2` |
+| 36 | Project remote status onto that selected file | `aeabad8` |
+| 37 | Wait for the pending TorBox coordinator in the download call | `ee91c80` |
+| 38 | Check early provider readiness within an explicit wait | `115fa73` |
+| 39 | Validate subtitle candidates before contacting the stream provider | `254c7b6` |
+| 40 | Compare against a reference in an existing provider file directly | `63f7e8d` |
+| 41 | Select the uniquely tagged comparison track in that call | `e32b2d7` |
+| 42 | Prepare the explicitly chosen subtitles against a provider file | `3aa90cb` |
+| 43 | Reuse reference windows across timing hypotheses | `18f5b88` |
+| 44 | Reuse timing scores for identical cue sequences | `9869b90` |
+| 45 | Limit subtitle offset voting to feasible cue pairs | `5767cab` |
+| 46 | Materialize the one resolved file while validating the manifest | `6a66411` |
+| 47 | Accept an exact repeat of the shared subtitle reference path | `0ab6deb` |
+| 48 | Accept the search range shape for exact pack file filters | `5c79100` |
+| 49 | Attach ready, owned episode file evidence to public search | `fff2f85` |
+| 50–52 | Accept a singleton search episode, an exact height such as 1080p, and one compound Blu-ray Remux condition | `d88913b` |
+| 53–54 | Accept a matching provider basename and equivalent language tags in the watcher | `1a3d3bb` |
