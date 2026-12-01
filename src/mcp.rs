@@ -892,7 +892,7 @@ fn build_tool_definitions() -> Value {
         {
             "name": "search",
             "title": "Search torrents",
-            "description": "Search torrent sites using the agent's target, constraints and preferences. An episode can come from a pack: search the title and season and put the episode in analysis.target.episodes. Set analysis.filters.coverage only for a requested pack or single-file shape. Use cache.mode only for verified shared TorBox hits or off to skip. With owned_episode_files, attach matching filename evidence from existing ready TorBox transfers for up to eight returned candidates. You still select the file; use provider_files if evidence is missing. Strict filters precede cache checks and result limits.",
+            "description": "Find public releases. Put mandatory conditions in analysis.filters. For 1080p Blu-ray Remux use resolutions:[1080], release_sources:[\"bluray\"], formats:[\"remux\"]. analysis.constraints retains nonmatches for comparison. Keep the compact default for choosing a release. An episode can come from a pack: search title and season and set analysis.target.episodes. For verified shared TorBox hits use cache.mode only. When looking for an episode in an existing TorBox transfer, owned_episode_files attaches candidate paths and references in one reply. Choose the exact file yourself.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
