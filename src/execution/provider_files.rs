@@ -72,6 +72,9 @@ impl Service {
 }
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_SEARCH_MANIFESTS: usize = 8;
+const MAX_SEARCH_FILES: usize = 8;
+const SEARCH_LIBRARY_TIMEOUT: Duration = Duration::from_secs(3);
 const INVALID: &str = "Supply a supported service and an existing transfer identity";
 type ProviderResult<T> = Result<T, &'static str>;
 
@@ -113,6 +116,79 @@ fn filter_episodes(result: &mut Value, filter: EpisodeFileFilter) {
     result["episode_filter"] = json!({"episode":filter.episode,"season":filter.season,
         "evidence":"filename","manifest_file_count":total,"matching_files":files.len(),
         "uncertain_videos":uncertain_videos});
+}
+
+pub(crate) async fn attach_owned_episode_files(
+    report: &mut Value,
+    filter: EpisodeFileFilter,
+    cancel: CancellationToken,
+) {
+    let Some(rows) = report["results"].as_array_mut() else {
+        return;
+    };
+    let candidates: Vec<_> = rows.iter_mut()
+        .filter(|row| row["eligibility"] != "excluded")
+        .filter_map(|row| crate::torbox_cache::reference_hash(&row["reference"]).map(|hash| (row, hash)))
+        .take(MAX_SEARCH_MANIFESTS)
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let lookup = async {
+        let key = read_key(Service::Torbox, None).await?;
+        let transport = Transport::new(Service::Torbox, Service::Torbox.base(), &key)?;
+        torbox_library(&transport).await
+    };
+    let library = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err("cancelled"),
+        result = tokio::time::timeout(SEARCH_LIBRARY_TIMEOUT, lookup) => match result {
+            Ok(result) => result.map_err(provider_error_code),
+            Err(_) => Err("executor_timeout"),
+        },
+    };
+    let library = match library {
+        Ok(library) => library,
+        Err(code) => {
+            report["owned_episode_files"] = json!({"state":"unavailable","reason":code});
+            return;
+        }
+    };
+    let checked = candidates.len();
+    for (row, hash) in candidates {
+        row["owned_episode_files"] = search_episode_files(&library, &hash, filter);
+    }
+    report["owned_episode_files"] = json!({"state":"checked","candidates_checked":checked});
+}
+
+fn search_episode_files(library: &[Value], hash: &str, filter: EpisodeFileFilter) -> Value {
+    let mut matches = library.iter().filter(|row| {
+        row["hash"].as_str().is_some_and(|value| value.eq_ignore_ascii_case(hash))
+    });
+    let Some(row) = matches.next() else {
+        return json!({"state":"not_observed"});
+    };
+    let fallback = || json!({"state":"use_provider_files"});
+    if matches.next().is_some() {
+        return fallback();
+    }
+    let Some(id) = id_text(&row["id"]).filter(|id| transfer_id(id)) else {
+        return fallback();
+    };
+    if library.iter().filter(|row| id_text(&row["id"]).as_deref() == Some(&id)).take(2).count() != 1 {
+        return fallback();
+    }
+    let Some(status) = ready_torbox_manifest(&id, row) else {
+        return fallback();
+    };
+    let mut evidence = json!({"files":status.files});
+    filter_episodes(&mut evidence, filter);
+    if evidence["files"].as_array().is_some_and(|files| files.len() > MAX_SEARCH_FILES) {
+        return fallback();
+    }
+    evidence["state"] = json!("provider_ready");
+    evidence["reference"] = json!({"kind":"provider_transfer","service":"torbox","id":id});
+    evidence
 }
 
 pub(crate) fn validate_resolution(args: &Value) -> ProviderResult<()> {
@@ -465,16 +541,7 @@ impl<'a> Request<'a> {
             id.to_owned()
         } else {
             let hash = self.info_hash_v1.expect("validated torrent hash");
-            let library = transport
-                .request(
-                    transport
-                        .get("/torrents/mylist")
-                        .query(&[("bypass_cache", "true")]),
-                )
-                .await?;
-            let library = library
-                .as_array()
-                .ok_or("Provider library is unavailable")?;
+            let library = torbox_library(transport).await?;
             let matches = library
                 .iter()
                 .filter(|item| {
@@ -504,10 +571,7 @@ impl<'a> Request<'a> {
                 .ok_or("Invalid provider transfer identity")?;
             // A fresh account row can already contain the complete manifest.
             // Sparse, pending and malformed rows still use the detail lookup.
-            if row["download_state"].as_str().is_some_and(|state| !state.is_empty())
-                && let Ok(status) = Transfer::decode(&id, row)
-                && status.ready && !status.files.is_empty()
-            {
+            if let Some(status) = ready_torbox_manifest(&id, row) {
                 return Ok(status.public_catalog(&id));
             }
             id
@@ -593,6 +657,23 @@ impl<'a> Request<'a> {
         let link = debrid_link_file(raw, file_id)?;
         resolved(self.service, id, file, link)
     }
+}
+
+async fn torbox_library(transport: &Transport<'_>) -> ProviderResult<Vec<Value>> {
+    match transport.request(
+        transport.get("/torrents/mylist").query(&[("bypass_cache", "true")]),
+    ).await? {
+        Value::Array(rows) => Ok(rows),
+        _ => Err("Provider library is unavailable"),
+    }
+}
+
+fn ready_torbox_manifest<'a>(id: &str, row: &'a Value) -> Option<Transfer<'a>> {
+    if row["download_state"].as_str()?.is_empty() {
+        return None;
+    }
+    let status = Transfer::decode(id, row).ok()?;
+    (status.ready && !status.files.is_empty()).then_some(status)
 }
 
 async fn torbox_status(transport: &Transport<'_>, id: &str) -> ProviderResult<Value> {
@@ -1006,6 +1087,61 @@ mod tests {
         assert_eq!(result["error"]["code"], "ValueError");
         assert_eq!(result["operation"], "provider_files");
     }
+
+    #[tokio::test]
+    async fn searches_one_read_only_snapshot_and_attaches_only_exact_candidate_evidence() {
+        let hash = "1234567890abcdef1234567890abcdef12345678";
+        let other_hash = "0000000090abcdef1234567890abcdef12345678";
+        let mut library = json!([
+            {"id":22,"hash":hash.to_uppercase(),"download_state":"cached","download_finished":true,
+             "files":[{"id":1,"name":"Show/S02E01.mkv","size":100},
+                      {"id":2,"name":"Show/S02E02.mkv","size":200,"url":"private"},
+                      {"id":3,"name":"Show/unknown.mkv","size":300}]},
+            {"id":24,"hash":other_hash,"name":"unrelated account item"}
+        ]).as_array().unwrap().clone();
+        let filter = EpisodeFileFilter { season: Some(2), episode: 2 };
+        let (base, server) = mock(vec![(200,json!({"success":true,"data":library}))]).await;
+        let transport = Transport::new(Service::Torbox, &base, "fixture-key").unwrap();
+        let snapshot = torbox_library(&transport).await.unwrap();
+        let requests = server.await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with("GET /torrents/mylist?bypass_cache=true "));
+
+        let evidence = search_episode_files(&snapshot, hash, filter);
+        assert_eq!(evidence["state"], "provider_ready");
+        assert_eq!(evidence["reference"], json!({"kind":"provider_transfer","service":"torbox","id":"22"}));
+        assert_eq!(evidence["files"], json!([{"id":"2","path":"Show/S02E02.mkv","size_bytes":200,"selected":true}]));
+        assert_eq!(evidence["episode_filter"]["uncertain_videos"], 1);
+        assert!(!evidence.to_string().contains("private"));
+        assert_eq!(search_episode_files(&snapshot, other_hash, filter), json!({"state":"use_provider_files"}));
+        assert_eq!(search_episode_files(&snapshot, "unknown", filter), json!({"state":"not_observed"}));
+
+        library.push(library[0].clone());
+        library[2]["id"] = json!(25);
+        assert_eq!(search_episode_files(&library, hash, filter), json!({"state":"use_provider_files"}));
+        library.pop();
+        library[1]["id"] = json!(22);
+        assert_eq!(search_episode_files(&library, hash, filter), json!({"state":"use_provider_files"}));
+        library[1]["id"] = json!(24);
+        library[0]["files"][1]["id"] = json!(1);
+        assert_eq!(search_episode_files(&library, hash, filter), json!({"state":"use_provider_files"}));
+    }
+
+    #[tokio::test]
+    async fn cancelled_episode_evidence_keeps_cache_and_search_rows_intact() {
+        let mut report = json!({"results":[{"eligibility":"eligible",
+            "reference":{"kind":"magnet","uri":"magnet:?xt=urn:btih:1234567890abcdef1234567890abcdef12345678"},
+            "cache":{"service":"torbox","status":"cached"}}]});
+        let rows = report["results"].clone();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        attach_owned_episode_files(
+            &mut report, EpisodeFileFilter { season: Some(2), episode: 2 }, cancel,
+        ).await;
+        assert_eq!(report["results"], rows);
+        assert_eq!(report["owned_episode_files"], json!({"state":"unavailable","reason":"cancelled"}));
+    }
+
     use tokio::{io::AsyncWriteExt, net::TcpListener};
 
     // Only used here. The production host cannot be set by tool arguments or config.

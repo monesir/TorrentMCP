@@ -42,7 +42,7 @@ const MAX_LINE_BYTES: usize = crate::agent::MAX_REQUEST_BYTES as usize;
 
 const INSTRUCTIONS: &str = "TorrentX provides release search, file listing and bounded stream inspection. You choose the sources, release and file; execute only requested actions.\n\n\
 For a known title, call search once with the category, focused enabled sources and strict filters. Start anime with nyaasi and animetosho_community_006 when enabled. Search handles TorBox cache directly; call torbox_cache only when needed for missing evidence. Unknown cache state remains unknown. Keep hashes internal unless requested.\n\n\
-When an episode can come from a pack, search the title and season, set analysis.target.episodes, then select its file with episode_filter. Set filters.coverage only if the user specifies a torrent shape. For a specific property, inspect_torrent verifies real streams. Resolve ambiguous files yourself. Use read_batch for independent evidence and find for comparisons requiring inspection.\n\n\
+When an episode can come from a pack, search the title and season, set analysis.target.episodes, then select its file with episode_filter. When using an existing TorBox copy, search.owned_episode_files can return its provider_transfer reference and episode paths in the same reply. Select a path yourself or use provider_files if evidence is missing. Shared cache is a separate check. Set filters.coverage only if the user specifies a torrent shape. For a specific property, inspect_torrent verifies real streams. Resolve ambiguous files yourself. Use read_batch for independent evidence and find for comparisons requiring inspection.\n\n\
 For an existing cloud transfer, choose a provider_files entry. Pass provider_file to inspect_stream, compare_stream_subtitles or prepare_subtitles as needed. Torrentio discovery is optional. Resolving a Torrentio stream may enqueue it and requires explicit allow_provider_download.\n\n\
 Look for subtitles after choosing the release. For timing evidence, use a chosen stream index or tagged_language for a unique eligible Matroska dialogue track. If ambiguous, use the returned choices or subtitle_tracks. P2P subtitle tools accept source.kind=torrent_file with the exact reference and file_id. Encoding repair, extraction, subtitle matches and timing samples do not prove synchronization.\n\n\
 For requested sync, uncertain, inconsistent or drifting samples require a full extracted reference. Then call subtitle_sync with reference_subtitle_path and omit tool for the full-reference shortcut, LAPSE and alass fallback. Use subtitle_shift only for a supported fixed offset. For reference_timeout follow retry_guidance.\n\n\
@@ -419,6 +419,14 @@ impl Shared {
             Some(_) => return tool_error("view must be \"compact\" or \"full\""),
         };
         use crate::torrent::coverage::EpisodeFileFilter;
+        let owned_episode_files = if tool == "search" {
+            match arguments.remove("owned_episode_files").map(serde_json::from_value).transpose() {
+                Ok(filter) => filter,
+                Err(_) => return tool_error("owned_episode_files expects a single episode and optional season"),
+            }
+        } else {
+            None
+        };
         let episode_filter = if matches!(tool, "torrent_files" | "inspect_torrent") {
             match arguments.remove("episode_filter") {
                 Some(_) if tool == "torrent_files" && view == View::Full => {
@@ -488,7 +496,7 @@ impl Shared {
         if tool == "search" && !failed
             && let Some(report) = value.get_mut("result")
         {
-            crate::torbox_cache::enrich_search(report, cache, cancel).await;
+            crate::torbox_cache::enrich_search(report, cache, cancel.clone()).await;
         }
         if view == View::Compact {
             // Keep the small decision list if filename evidence requires agent selection.
@@ -509,6 +517,13 @@ impl Shared {
                 });
                 tidy(&mut value["result"]["episode_selection"]);
             }
+        }
+        if !failed
+            && let Some(filter) = owned_episode_files
+            && let Some(report) = value.get_mut("result")
+        {
+            crate::execution::provider_files::attach_owned_episode_files(report, filter, cancel)
+                .await;
         }
         preferences::annotate_search(&mut value, rank_by);
         ToolReply::json(value, failed, false)
@@ -869,7 +884,7 @@ fn build_tool_definitions() -> Value {
         {
             "name": "search",
             "title": "Search torrents",
-            "description": "Search torrent sites using the agent's target, constraints and preferences. An episode can come from a pack: search the title and season and put the episode in analysis.target.episodes. Use analysis.filters.coverage only for an explicitly requested pack or single-file shape. Title claims are separate from cache evidence. TorBox cache hits rank first within each eligibility group. Use cache.mode only for verified hits, or off to skip. Strict filters precede cache checks and result limits.",
+            "description": "Search torrent sites using the agent's target, constraints and preferences. An episode can come from a pack: search the title and season and put the episode in analysis.target.episodes. Set analysis.filters.coverage only for a requested pack or single-file shape. Use cache.mode only for verified shared TorBox hits or off to skip. With owned_episode_files, attach matching filename evidence from existing ready TorBox transfers for up to eight returned candidates. You still select the file; use provider_files if evidence is missing. Strict filters precede cache checks and result limits.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -877,6 +892,7 @@ fn build_tool_definitions() -> Value {
                     "analysis": analysis,
                     "limits": search_limits,
                     "cache": crate::torbox_cache::search_schema(),
+                    "owned_episode_files": crate::torrent::coverage::EpisodeFileFilter::schema(),
                     "view": view,
                     "max_results": max_results
                 },

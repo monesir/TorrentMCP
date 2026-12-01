@@ -106,11 +106,15 @@ def main():
                         help="Use a fixture build with the TorBox base pointing to 127.0.0.1:49477/v1/api")
     parser.add_argument("--include-search", action="store_true",
                         help="Start with isolated Jackett results and fixture TorBox cache; agent selects the release")
+    parser.add_argument("--inline-owned-episode", action="store_true",
+                        help="Use search with owned episode evidence, then download the agent-selected path")
     parser.add_argument("--client", choices=("agent", "replay"), default="agent")
     args = parser.parse_args()
     if args.include_search and (not args.provider_fixture or args.client != "agent"
                                 or args.mode not in ("before", "single")):
         parser.error("--include-search requires --provider-fixture, --client agent and mode before or single")
+    if args.inline_owned_episode and (not args.include_search or args.mode != "single"):
+        parser.error("--inline-owned-episode requires --include-search and mode single")
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     if args.trial and not re.fullmatch(r"[a-zA-Z0-9-]{1,32}", args.trial):
@@ -338,6 +342,10 @@ public class Launcher {
         "4. Call subtitle_sync with " + json.dumps(sync) + ". Report tool evidence; stop on an error.",
         ]
     if args.include_search:
+        file_choice = ("Choose the exact file from the matched provider manifest."
+                       if args.inline_owned_episode else
+                       "Use the exact selected release's hash internally to find its manifest, "
+                       "then use the returned transfer ID and exact file path.")
         steps = [
             "This is a synthetic benchmark. Use only the fixture MCP tools. Do not use shell, browser, or other services.",
             f"Find {search_title} season 2 episode 1 using only Jackett (category anime). "
@@ -345,8 +353,7 @@ public class Launcher {
             "A season pack is acceptable, so start with the title and season. "
             "I require 1080p Blu-ray Remux and verified TorBox cache. A higher seed count does not override either requirement. "
             "I authorize downloading only the matching episode from the existing TorBox transfer for your chosen result. "
-            "Use the exact selected release's hash internally to find its manifest, then use the returned transfer ID and exact file path. "
-            "Keep hashes internal and do not add a torrent, play, or download extras.",
+            f"{file_choice} Keep hashes internal and do not add a torrent, play, or download extras.",
             f"Use local aria2 and this output directory: {out}. "
             f"The generated test source's expected bytes are {len(blob)} and SHA-256 is {sha(video)}. "
             f"After the download is verified, save the English dialogue reference to {extracted} "
@@ -360,10 +367,16 @@ public class Launcher {
                 "If the watcher has not completed, use execution_status with wait_ms:20000. Stop if any required evidence is missing.",
             ]
         else:
+            episode_route = (
+                'Use search with its integrated cache and owned_episode_files:{"season":2,"episode":1}. '
+                "Use the verified cached row and independently choose a matching file from its owned_episode_files.files. "
+                "Pass that row's owned_episode_files.reference and exact path to download. "
+                if args.inline_owned_episode else
+                "Use search with its integrated cache, then provider_files with the exact episode filter. "
+            )
             steps += [
                 "Use the efficient route exposed by the tools, keeping the same evidence and constraints. "
-                "Use search with its integrated cache, then provider_files with the exact episode filter. "
-                "Use download.on_completion for the verified copy and subtitle plan, with wait_ms:20000. "
+                f"{episode_route}Use download.on_completion for the verified copy and subtitle plan, with wait_ms:20000. "
                 "Use the English tagged language if the tool accepts it. Poll only if it returns a pending receipt.",
             ]
     prompt = "\n".join(steps)
@@ -448,15 +461,34 @@ public class Launcher {
         "single": ["download"],
     }[args.mode]
     if args.include_search:
-        prefix = ["search", "torbox_cache", "provider_files"] if args.mode == "before" else ["search", "provider_files"]
+        if args.mode == "before":
+            prefix = ["search", "torbox_cache", "provider_files"]
+        elif args.inline_owned_episode:
+            prefix = ["search"]
+        else:
+            prefix = ["search", "provider_files"]
         required_tools = prefix + required_tools
     observed_route = [name for name in tools if name != "execution_status"]
     route_verified = observed_route == required_tools
     selection_verified = None
     if args.include_search:
         exact = next((item.get("arguments", {}) for item in calls if item["tool"] == "provider_files"), {})
-        download = next((item.get("arguments", {}) for item in calls if item["tool"] == "download"), {})
-        selection_verified = (exact.get("info_hash_v1") == cached_release
+        download = next((item.get("arguments", {}) for item in reversed(calls)
+                         if item["tool"] == "download" and call_result(item).get("job_id")), {})
+        if args.inline_owned_episode:
+            search_receipts = [call_result(item).get("result") or {} for item in calls if item["tool"] == "search"]
+            eligible_rows = [row for result in search_receipts for row in result.get("results", [])
+                             if row.get("cache", {}).get("status") == "cached"]
+            file_evidence = eligible_rows[0].get("owned_episode_files", {}) if len(eligible_rows) == 1 else {}
+            selected_release = (len(eligible_rows) == 1
+                                and cached_release in eligible_rows[0].get("reference", {}).get("uri", "")
+                                and eligible_rows[0].get("eligibility") == "eligible"
+                                and file_evidence.get("reference") == download.get("reference")
+                                and [row.get("path") for row in file_evidence.get("files", [])]
+                                == [f"Season/{target.name}"])
+        else:
+            selected_release = exact.get("info_hash_v1") == cached_release
+        selection_verified = (selected_release
                               and download.get("reference", {}).get("id") == "22"
                               and download.get("selection", {}).get("paths") == [f"Season/{target.name}"]
                               and cache_queries == [[cached_release, uncached_release]])
@@ -498,6 +530,7 @@ public class Launcher {
                                                     separators=(",", ":")).encode()) for item in calls),
              "tool_timings_ms":tool_timings,"http_requests":len(requests),"provider_fixture":args.provider_fixture,
              "provider_requests":provider_requests,"search_included":args.include_search,
+             "inline_owned_episode":args.inline_owned_episode,
              "search_request_count":len(search_queries),"cache_request_count":len(cache_queries),
              "download_verified":download_verified,"same_dialogue":same_dialogue,
              "same_video":target.is_file() and sha(target)==sha(video),

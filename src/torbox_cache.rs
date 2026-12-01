@@ -87,6 +87,17 @@ impl Candidate {
     }
 }
 
+pub(crate) fn reference_hash(reference: &Value) -> Option<String> {
+    Candidate {
+        index: 0,
+        reference: serde_json::from_value(reference.clone()).ok(),
+        info_hash_v1: None,
+    }
+    .hash()
+    .ok()
+    .flatten()
+}
+
 fn validate(request: &Request) -> Result<Vec<Option<String>>, Error> {
     if !(1..=MAX_CANDIDATES).contains(&request.candidates.len()) {
         return Err("invalid_cache_candidate_count");
@@ -222,20 +233,7 @@ pub(crate) async fn enrich_search(
     let hashes: Vec<_> = results
         .iter()
         .take(MAX_CANDIDATES)
-        .map(|row| {
-            serde_json::from_value::<Reference>(row["reference"].clone())
-                .ok()
-                .and_then(|reference| {
-                    Candidate {
-                        index: 0,
-                        reference: Some(reference),
-                        info_hash_v1: None,
-                    }
-                    .hash()
-                    .ok()
-                    .flatten()
-                })
-        })
+        .map(|row| reference_hash(&row["reference"]))
         .collect();
     let unique: HashSet<_> = hashes.iter().filter_map(Option::as_deref).collect();
     let check = async {
