@@ -486,3 +486,19 @@ The execution suite on `ssh pc` passed 78 tests. The new test verifies
 the exact-file path selects the isolated provider profile, rejects
 incomplete identities or caller-provided URLs, and stays separate from
 Torrentio consent. A live paid-provider or model timing was not taken.
+
+### Compare against a uniquely tagged subtitle track in one operation
+
+Comparison and subtitle preparation accept an explicit language tag
+instead of a global stream index. The bounded Matroska read verifies
+that exactly one eligible track matches. Ambiguous results return the
+track choices. If the chosen track is unindexed, the bounded packet
+fallback uses that same global index.
+
+The indexed Matroska fixture on `ssh pc` produced the same global
+stream index and all 30 timing samples. A separate catalog pass plus
+sampling made three gateway reads in 1,340 / 1,063 microseconds.
+The combined selection and sampling made two reads in 623 / 553
+microseconds. These are local fixture timings for reference reads,
+without provider, model, or MCP transport latency. All 214 library
+tests passed, with two pre-existing ignored tests.

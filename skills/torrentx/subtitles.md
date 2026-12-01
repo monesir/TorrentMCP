@@ -212,6 +212,10 @@ For an existing ready cloud file, use `compare_stream_subtitles` with
 embedded `stream_index`, and local `candidates`. For Torrentio, use its opaque
 `stream_id` in place of `provider_file`. Torrentio resolution requires
 `allow_provider_download:true`; cache claims alone never authorize resolving.
+When the user specifies the reference language, `tagged_language:"en"`
+can replace `stream_index` in comparison or `prepare_subtitles`. It uses a unique
+eligible Matroska subtitle tag. For multiple matches or an unsupported
+track, use the returned choices to supply an exact stream index.
 The tool reads the selected candidates before requesting provider resolution.
 When none can be read, fix the reported candidate error before retrying. The
 same time budget covers candidate parsing, resolution and sampling. P2P

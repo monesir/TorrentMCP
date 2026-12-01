@@ -43,7 +43,8 @@ fn offset() -> f64 {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PrepareSubtitlesRequest {
     source: SubtitleSource,
-    stream_index: u64,
+    stream_index: Option<u64>,
+    tagged_language: Option<String>,
     candidates: Vec<SelectedSubtitle>,
     output_dir: PathBuf,
     #[serde(default)]
@@ -65,6 +66,7 @@ impl PrepareSubtitlesRequest {
         SubtitleComparisonRequest {
             source: self.source.clone(),
             stream_index: self.stream_index,
+            tagged_language: self.tagged_language.clone(),
             candidates,
             limits: self.limits.clone(),
             window_seconds: self.window_seconds,
@@ -345,7 +347,7 @@ pub(crate) fn schema() -> Value {
         "parallel".into(),
         json!({"type":"integer","minimum":1,"maximum":2,"default":2}),
     );
-    schema["required"] = json!(["source", "stream_index", "candidates", "output_dir"]);
+    schema["required"] = json!(["source", "candidates", "output_dir"]);
     schema
 }
 
@@ -356,6 +358,20 @@ mod tests {
     fn arguments(dir: &Path) -> Value {
         json!({"source":{"kind":"media","input":{"kind":"local_file","path":"missing.mkv"}},"stream_index":2,
             "output_dir":dir,"candidates":[{"id":"chosen","subtitle":{"provider":"subdl","download_url":"https://example.invalid/chosen.ass"}}]})
+    }
+    #[test]
+    fn tagged_preparation_passes_the_validated_selector_to_comparison() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut tagged = arguments(dir.path());
+        tagged["tagged_language"] = json!("en");
+        let both = serde_json::from_value::<PrepareSubtitlesRequest>(tagged.clone()).unwrap();
+        assert!(both.validate().is_err());
+        tagged.as_object_mut().unwrap().remove("stream_index");
+        let request = serde_json::from_value::<PrepareSubtitlesRequest>(tagged).unwrap();
+        request.validate().unwrap();
+        let comparison = request.comparison(Vec::new());
+        assert_eq!(comparison.tagged_language.as_deref(), Some("en"));
+        assert_eq!(comparison.stream_index, None);
     }
     #[test]
     fn rejects_bad_candidates_and_reference_before_writing_any_files() {

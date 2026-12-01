@@ -186,7 +186,8 @@ fn max_offset() -> f64 {
 pub struct SubtitleComparisonRequest {
     pub source: SubtitleSource,
     /// Exact global ffprobe index, never silently take the first or a signs-only track.
-    pub stream_index: u64,
+    pub stream_index: Option<u64>,
+    pub tagged_language: Option<String>,
     pub candidates: Vec<SubtitleCandidate>,
     #[serde(default)]
     pub limits: SubtitleSamplingLimits,
@@ -211,8 +212,13 @@ impl SubtitleComparisonRequest {
             selection: Default::default(),
         }
         .validate()?;
-        if self.stream_index > 10000
-            || !(10..=60).contains(&self.window_seconds)
+        match (self.stream_index, self.tagged_language.as_deref()) {
+            (Some(index), None) if index <= 10000 => {}
+            (None, Some(language)) if language.len() == 2
+                && language.bytes().all(|byte| byte.is_ascii_lowercase()) => {}
+            _ => return Err(invalid("Choose exactly one stream_index or two-letter tagged_language")),
+        }
+        if !(10..=60).contains(&self.window_seconds)
             || !self.max_offset_seconds.is_finite()
             || !(1.0..=120.0).contains(&self.max_offset_seconds)
             || self.candidates.is_empty()
@@ -286,7 +292,7 @@ fn cached_reference(key: &str) -> Option<Arc<SubtitleReferenceSamples>> {
 async fn cache_key(request: &SubtitleComparisonRequest) -> Result<String, SearchError> {
     let mut digest = Sha256::new();
     digest.update(serde_json::to_vec(&request.source)?);
-    digest.update(request.stream_index.to_le_bytes());
+    digest.update(serde_json::to_vec(&(request.stream_index, &request.tagged_language))?);
     digest.update(request.window_seconds.to_le_bytes());
     if let SubtitleSource::Media {
         input: MediaInput::LocalFile { path },
@@ -462,7 +468,13 @@ pub(crate) async fn compare_parsed(
             return Err(SearchError::Runtime("reference_cleanup_failed".into()));
         }
         match output {
-            Ok(samples) => {
+            Ok(SampleOutcome::NeedsSelection(mut value)) => {
+                value["read_bytes_charged"] = json!(bytes);
+                value["read_requests"] = json!(requests);
+                value["elapsed_ms"] = json!(started.elapsed().as_millis());
+                return Ok(value);
+            }
+            Ok(SampleOutcome::Samples(samples)) => {
                 let samples = Arc::new(samples);
                 let mut cache = cache().lock().unwrap();
                 if cache.len() >= 16 {
@@ -611,16 +623,29 @@ async fn probe(
     result
 }
 
+pub(super) enum SampleOutcome {
+    Samples(SubtitleReferenceSamples),
+    NeedsSelection(Value),
+}
+
 async fn sample(
     request: &SubtitleComparisonRequest,
     gateway: &ReadGateway,
     ffprobe: &Path,
     deadline: tokio::time::Instant,
     cancel: &CancellationToken,
-) -> Result<SubtitleReferenceSamples, SearchError> {
-    if let Some(samples) = matroska::sample(request, gateway).await? {
-        return Ok(samples);
-    }
+) -> Result<SampleOutcome, SearchError> {
+    let stream_index = match matroska::sample(request, gateway).await? {
+        Some(matroska::Sample::ProbeIndex(index)) => Some(index),
+        Some(matroska::Sample::Outcome(outcome)) => return Ok(outcome),
+        None => request.stream_index,
+    };
+    let Some(stream_index) = stream_index else {
+        return Ok(SampleOutcome::NeedsSelection(json!({
+            "state":"needs_selection","reason":"choose_an_explicit_subtitle_track",
+            "requested_language":request.tagged_language
+        })));
+    };
     let metadata = probe(
         ffprobe,
         &gateway.url,
@@ -633,7 +658,7 @@ async fn sample(
         .as_array()
         .and_then(|s| {
             s.iter().find(|s| {
-                s["index"].as_u64() == Some(request.stream_index) && s["codec_type"] == "subtitle"
+                s["index"].as_u64() == Some(stream_index) && s["codec_type"] == "subtitle"
             })
         })
         .ok_or_else(|| SearchError::Runtime("reference_stream_missing".into()))?;
@@ -657,7 +682,7 @@ async fn sample(
         &gateway.url,
         &[
             "-select_streams".into(),
-            request.stream_index.to_string(),
+            stream_index.to_string(),
             "-show_packets".into(),
             "-show_entries".into(),
             "packet=stream_index,pts_time,duration_time".into(),
@@ -702,16 +727,16 @@ async fn sample(
     if cues.is_empty() {
         return Err(SearchError::Runtime("reference_no_cues".into()));
     }
-    Ok(SubtitleReferenceSamples {
+    Ok(SampleOutcome::Samples(SubtitleReferenceSamples {
         evidence_source: "ffprobe_packet_timing",
-        stream_index: request.stream_index,
+        stream_index,
         codec: codec.into(),
         language: stream["tags"]["language"].as_str().map(str::to_owned),
         title: stream["tags"]["title"].as_str().map(str::to_owned),
         duration_seconds: duration,
         windows,
         cues,
-    })
+    }))
 }
 
 fn sample_windows(request: &SubtitleComparisonRequest, duration: f64) -> Vec<Window> {
@@ -731,11 +756,12 @@ fn sample_windows(request: &SubtitleComparisonRequest, duration: f64) -> Vec<Win
 pub fn schema() -> Value {
     let mut schema = json!({"type":"object","properties":{
     "source":{"oneOf":[{"type":"object","properties":{"kind":{"const":"media"},"input":{"type":"object","description":"MediaInput: local_file path, remote_https URL, or local download_service URL + exact size_bytes"}},"required":["kind","input"],"additionalProperties":false},{"type":"object","properties":{"kind":{"const":"torrent"},"torrent":{"type":"object","description":"Full catalog returned by torrent_files (view=full)"},"file_id":{"type":"integer","minimum":0}},"required":["kind","torrent","file_id"],"additionalProperties":false}]},
-    "stream_index":{"type":"integer","minimum":0,"description":"Exact global subtitle stream index from inspection; choose a full-dialogue track"},
+    "stream_index":{"type":"integer","minimum":0,"maximum":10000,"description":"Exact global subtitle stream index from inspection"},
+    "tagged_language":{"type":"string","pattern":"^[a-z]{2}$","description":"Use one uniquely tagged Matroska dialogue track. Otherwise choose an explicit index."},
     "candidates":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{"id":{"type":"string"},"path":{"type":"string"}},"required":["id","path"],"additionalProperties":false}},
     "limits":{"type":"object","properties":{"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":12},"max_read_bytes":{"type":"integer","minimum":65536,"maximum":134217728,"default":8388608}},"additionalProperties":false},
     "window_seconds":{"type":"integer","minimum":10,"maximum":60,"default":30},"max_offset_seconds":{"type":"number","minimum":1,"maximum":120,"default":30},"refresh_reference":{"type":"boolean","default":false}
-},"required":["source","stream_index","candidates"],"additionalProperties":false});
+},"required":["source","candidates"],"oneOf":[{"required":["stream_index"]},{"required":["tagged_language"]}],"additionalProperties":false});
     schema["properties"]["source"]["oneOf"].as_array_mut().unwrap().insert(0, json!({"type":"object","properties":{
         "kind":{"const":"torrent_file"},
         "reference":{"type":"object","properties":{"kind":{"enum":["magnet","http"]},"uri":{"type":"string"},"info_hash_v1":{"type":"string"},"source_id":{"type":"string"}},"required":["kind","uri"]},
@@ -803,9 +829,9 @@ mod tests {
         let original = cache_key(&value).await.unwrap();
         value.candidates[0].path = "different.srt".into();
         assert_eq!(cache_key(&value).await.unwrap(), original);
-        value.stream_index += 1;
+        value.stream_index = Some(3);
         assert_ne!(cache_key(&value).await.unwrap(), original);
-        value.stream_index -= 1;
+        value.stream_index = Some(2);
         std::fs::write(&media, b"changed file bytes").unwrap();
         assert_ne!(cache_key(&value).await.unwrap(), original);
     }

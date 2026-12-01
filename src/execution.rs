@@ -567,7 +567,7 @@ impl ExecutionBridge {
         {
             return failure(
                 "invalid_request",
-                "Supply exactly one stream_id or provider_file, an embedded stream_index and local candidates; allow_provider_download applies only to Torrentio",
+                "Supply one stream_id or provider_file, one track selector and local candidates; allow_provider_download applies only to Torrentio",
             );
         }
         if let Some(file) = &provider_file
@@ -861,7 +861,7 @@ pub fn tools() -> Vec<Value> {
                 );
                 Value::Object(fields)
             },
-            vec!["stream_index", "candidates"],
+            vec!["candidates"],
         ),
     ];
     let mut completion_properties = definitions.iter()
@@ -884,6 +884,11 @@ pub fn tools() -> Vec<Value> {
                 "transfer_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},
                 "file_id":{"type":"string","minLength":1,"maxLength":4096}},"required":["service","transfer_id","file_id"],"additionalProperties":false});
             definition["inputSchema"]["oneOf"] = json!([{"required":["stream_id"]},{"required":["provider_file"]}]);
+            if name == "compare_stream_subtitles" {
+                definition["inputSchema"]["allOf"] = json!([{"oneOf":[
+                    {"required":["stream_index"]},{"required":["tagged_language"]}
+                ]}]);
+            }
         } else if name == "provider_files" {
             definition["inputSchema"]["oneOf"] = json!([{"required":["transfer_id"]},{"required":["info_hash_v1"]}]);
         } else if name == "download" && cfg!(windows) {
