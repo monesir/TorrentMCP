@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import sys
 from threading import Event, Thread, local
 import time
 from urllib.parse import urlsplit
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 # The optional bundled Python runtime uses a restrictive ._pth file.
@@ -27,6 +28,15 @@ class TelegramError(RuntimeError):
         super().__init__("Telegram Bot API request failed")
         self.code = code
         self.retry_after = retry_after
+
+
+def flood_wait(payload, header=""):
+    parameters = payload.get("parameters") if isinstance(payload, dict) else None
+    body_delay = parameters.get("retry_after") if isinstance(parameters, dict) else None
+    delays = [body_delay] if type(body_delay) is int else []
+    if header.isascii() and header.isdecimal() and len(header) <= 10:
+        delays.append(int(header))
+    return max((delay for delay in delays if 0 < delay <= 2**31 - 1), default=None)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -51,12 +61,21 @@ class Telegram:
                 result = json.loads(reply.read(2 * 1024 * 1024 + 1))
         except HTTPError as error:
             with error:
-                retry = error.headers.get("Retry-After", "")
-                raise TelegramError(error.code, int(retry) if retry.isdecimal() else None) from None
-        except (OSError, URLError, ValueError):
+                delay = None
+                if error.code == 429:
+                    try:
+                        payload = json.loads(error.read(4096))
+                    except (HTTPException, OSError, ValueError):
+                        payload = None
+                    delay = flood_wait(payload, error.headers.get("Retry-After", ""))
+                raise TelegramError(error.code, delay) from None
+        except (HTTPException, OSError, ValueError):
             raise TelegramError() from None
-        if not isinstance(result, dict) or result.get("ok") is not True:
+        if not isinstance(result, dict):
             raise TelegramError()
+        if result.get("ok") is not True:
+            code = result.get("error_code")
+            raise TelegramError(code if type(code) is int else None, flood_wait(result))
         return result.get("result")
 
     def updates(self, offset):
@@ -124,7 +143,9 @@ class Cursor:
                        "(user_id INTEGER PRIMARY KEY, session_id TEXT NOT NULL UNIQUE)")
 
     def open(self):
-        return sqlite3.connect(self.path)
+        db = sqlite3.connect(self.path)
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
 
     def offset(self):
         with closing(self.open()) as db:
@@ -259,33 +280,38 @@ def control_reply(inbox, chat, command):
     if command == "/cancel":
         return ("ألغيت آخر طلب منتظر." if inbox.cancel_latest(chat)
                 else "ما فيه طلب منتظر. الطلب الجاري يستمر.")
-    queued, running, last = inbox.status(chat)
+    queued, running, last, replies = inbox.status(chat)
     states = {"done":"انتهى ووصل الرد إلى تيليجرام", "cancelled":"أُلغي قبل التنفيذ",
               "expired":"انتهت مهلته قبل التنفيذ", "uncertain":"النتيجة غير مؤكدة",
-              "reply_unconfirmed":"تعذّر تأكيد وصول الرد"}
+              "reply_unconfirmed":"تعذّر تأكيد وصول الرد", "reply_failed":"تعذّر إرسال الرد"}
     text = f"قيد التنفيذ: {running} · في الانتظار: {queued}"
+    if replies:
+        text += f" · ردود بانتظار الإرسال: {replies}"
     if last in states:
         text += f"\nآخر نتيجة: {states[last]}."
     return text
 
 
-def reply_to_request(agent, cursor, telegram, chat, message_id, text):
+def prepare_reply(agent, cursor, chat, text):
     if text.strip() == "/new":
-        telegram.send(chat, message_id, "تم. رسالتك الجاية بتبدأ محادثة جديدة مع Antigravity.")
-        return "done"
+        return "done", ["تم. رسالتك الجاية بتبدأ محادثة جديدة مع Antigravity."]
     state = "done"
     try:
         answer = agent.ask(chat, text, cursor)
     except AgentError as error:
-        print(f"Antigravity: {error}", file=sys.stderr)
+        print(f"Antigravity did not confirm its result ({type(error).__name__})", file=sys.stderr)
         answer = ("ما قدرت أتحقق من نتيجة الطلب. إذا كان تنزيلًا، تحقّق من حالته "
                   "قبل إعادة الطلب.")
         state = "uncertain"
     answer = re.sub(r"(?i)(?:https?://|magnet:\?)\S+", "[رابط محجوب]", answer)
     answer = re.sub(r"\b[0-9a-fA-F]{40,64}\b", "[بصمة محجوبة]", answer)
-    for part in reply_parts(answer):
+    return state, list(reply_parts(answer))
+
+
+def reply_to_request(agent, cursor, telegram, chat, message_id, text):
+    _, parts = prepare_reply(agent, cursor, chat, text)
+    for part in parts:
         telegram.send(chat, message_id, part)
-    return state
 
 
 def reply_parts(text):
@@ -304,12 +330,12 @@ def reply_parts(text):
 
 
 class AgentWorker:
-    def __init__(self, inbox, allowed, cursor, agent, telegram):
+    def __init__(self, inbox, allowed, cursor, agent, reply_ready):
         self.inbox = inbox
         self.allowed = allowed
         self.cursor = cursor
         self.agent = agent
-        self.telegram = telegram
+        self.reply_ready = reply_ready
         self.wake = Event()
         self.stop = Event()
         self.thread = Thread(target=self.run, name="torrentx-telegram-agent")
@@ -331,21 +357,55 @@ class AgentWorker:
                 continue
             if not request:
                 continue
-            identifier, chat, message_id, text = request
-            state = "uncertain"
+            identifier, chat, _, text = request
             try:
-                state = reply_to_request(self.agent, self.cursor, self.telegram, chat, message_id, text)
-            except TelegramError:
-                state = "reply_unconfirmed"
-                print("تعذّر تأكيد إرسال الرد. طلب الإيجنت لن يتكرر.", file=sys.stderr)
+                state, parts = prepare_reply(self.agent, self.cursor, chat, text)
             except Exception as error:
                 print(f"Agent request outcome unknown ({type(error).__name__})", file=sys.stderr)
-                try:
-                    self.telegram.send(chat, message_id, "تعذّر تأكيد نتيجة الطلب. تحقّق من /status قبل إعادة إرساله.")
-                except TelegramError:
-                    state = "reply_unconfirmed"
-            finally:
-                self.inbox.finish(identifier, state)
+                state = "uncertain"
+                parts = ["تعذّر تأكيد نتيجة الطلب. تحقّق من /status قبل إعادة إرساله."]
+            self.inbox.queue_reply(identifier, parts, state)
+            self.reply_ready.set()
+
+    def close(self):
+        self.stop.set()
+        self.wake.set()
+        self.thread.join()
+
+
+class ReplyWorker:
+    def __init__(self, inbox, allowed, telegram):
+        self.inbox = inbox
+        self.allowed = allowed
+        self.telegram = telegram
+        self.wake = Event()
+        self.stop = Event()
+        self.thread = Thread(target=self.run, name="torrentx-telegram-replies")
+
+    def send(self, reply):
+        try:
+            self.telegram.send(reply.user, reply.message, reply.parts[0])
+        except TelegramError as error:
+            if error.code == 429:
+                # A Telegram flood response explicitly rejects this part.
+                self.inbox.retry_reply(reply, error.retry_after or 3)
+            elif error.code is not None and 400 <= error.code < 500 and error.code != 408:
+                self.inbox.reply_failed(reply, "reply_failed")
+            else:
+                self.inbox.reply_failed(reply, "reply_unconfirmed")
+        else:
+            self.inbox.reply_delivered(reply)
+
+    def run(self):
+        while True:
+            self.wake.clear()
+            if self.stop.is_set():
+                return
+            reply, delay = self.inbox.take_reply(self.allowed)
+            if reply is None:
+                self.wake.wait(delay)
+            else:
+                self.send(reply)
 
     def close(self):
         self.stop.set()
@@ -357,26 +417,29 @@ def listen(telegram, allowed, cursor, agent, pairing=None):
     inbox = Inbox(cursor)
     with inbox.listen_lock():
         inbox.recover()
-        work = AgentWorker(inbox, allowed, cursor, agent, telegram)
+        replies = ReplyWorker(inbox, allowed, telegram)
+        work = AgentWorker(inbox, allowed, cursor, agent, replies.wake)
+        replies.thread.start()
         work.thread.start()
         try:
-            while work.thread.is_alive():
+            while work.thread.is_alive() and replies.thread.is_alive():
                 try:
                     updates = telegram.updates(cursor.offset())
                 except TelegramError as error:
                     if error.code in (401, 403, 404, 409):
                         raise
                     print("تعذر استقبال رسائل تيليجرام. ستُعاد المحاولة.", file=sys.stderr)
-                    time.sleep(min(60, max(3, error.retry_after or 3)))
+                    time.sleep(max(3, error.retry_after or 3))
                     continue
                 for update in updates:
                     try:
                         handle(update, allowed, cursor, agent, telegram, pairing, work)
                     except TelegramError:
                         print("تعذر تأكيد إرسال الرد. طلب الإيجنت لن يتكرر.", file=sys.stderr)
-            raise RuntimeError("Telegram agent worker stopped unexpectedly")
+            raise RuntimeError("A Telegram bridge worker stopped unexpectedly")
         finally:
             work.close()
+            replies.close()
 
 
 def main(argv=None):

@@ -1,6 +1,8 @@
 import json
 import os
 from contextlib import closing
+from email.message import Message
+from io import BytesIO
 from pathlib import Path
 import sys
 import tempfile
@@ -8,11 +10,12 @@ from threading import Event
 import time
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/torrentx"))
 from telegram_agent import AgentError, Antigravity, TOKEN_ENV
-from telegram_bridge import AgentWorker, Cursor, TelegramError, handle, listen
+from telegram_bridge import AgentWorker, Cursor, ReplyWorker, Telegram, TelegramError, handle, listen
 from telegram_inbox import Inbox, InboxInUse, PER_ACCOUNT_LIMIT, QUEUE_TTL
 
 
@@ -80,7 +83,7 @@ class BridgeTests(unittest.TestCase):
         self.agent.ask.assert_not_called()
 
     def test_running_agent_does_not_block_another_telegram_poll_or_control_commands(self):
-        started, release = Event(), Event()
+        started, release, answered = Event(), Event(), Event()
         pairing = Mock(origin="https://torrentx.example.com")
         received = []
         def ask(*_):
@@ -92,6 +95,7 @@ class BridgeTests(unittest.TestCase):
         def send(_chat, message_id, text, **_options):
             if message_id == 2:
                 received.append(text)
+                answered.set()
             if message_id == 4:
                 received.append(text)
                 release.set()
@@ -107,6 +111,7 @@ class BridgeTests(unittest.TestCase):
             if offset == 42:
                 self.assertTrue(started.wait(2))
                 return [status, downloads]
+            self.assertTrue(answered.wait(3))
             raise KeyboardInterrupt
         self.out.updates.side_effect = poll
         try:
@@ -124,10 +129,10 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(inbox.enqueue(41, 9, 21, "طلب قد يكون بدأ"), "queued")
         self.assertEqual(inbox.enqueue(42, 9, 22, "طلب في الانتظار"), "queued")
         first, _, _, _ = inbox.take({9})
-        self.assertEqual(inbox.status(9), (1, 1, None))
+        self.assertEqual(inbox.status(9), (1, 1, None, 0))
         restarted = Inbox(Cursor(self.database))
         restarted.recover()
-        self.assertEqual(restarted.status(9), (1, 0, "uncertain"))
+        self.assertEqual(restarted.status(9), (1, 0, "uncertain", 0))
         self.assertEqual(restarted.enqueue(41, 9, 21, "replay"), "duplicate")
         next_request, _, _, text = restarted.take({9})
         self.assertNotEqual(first, next_request)
@@ -143,15 +148,15 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(inbox.enqueue(51, 8, 42, "other user"), "queued")
         self.assertFalse(inbox.cancel_latest(123))
         self.assertTrue(inbox.cancel_latest(9))
-        self.assertEqual(inbox.status(9), (PER_ACCOUNT_LIMIT-1, 0, "cancelled"))
-        self.assertEqual(inbox.status(8), (1, 0, None))
+        self.assertEqual(inbox.status(9), (PER_ACCOUNT_LIMIT-1, 0, "cancelled", 0))
+        self.assertEqual(inbox.status(8), (1, 0, None, 0))
         with closing(self.cursor.open()) as db, db:
             db.execute("UPDATE agent_inbox SET received=? WHERE user=9 AND state='queued'",
                        (int(time.time()) - QUEUE_TTL,))
         inbox.recover()
         self.assertEqual(inbox.status(9)[0], 0)
         self.assertEqual(inbox.take({9}), ())
-        self.assertEqual(inbox.status(8), (0, 0, "cancelled"))
+        self.assertEqual(inbox.status(8), (0, 0, "cancelled", 0))
 
     def test_queued_new_is_applied_in_order_to_the_saved_conversation(self):
         inbox = Inbox(self.cursor)
@@ -166,12 +171,15 @@ class BridgeTests(unittest.TestCase):
             return "رد"
         self.agent.ask.side_effect = ask
         self.out.send.side_effect = lambda _chat, message, _text: done.set() if message == 23 else None
-        work = AgentWorker(inbox, {9}, self.cursor, self.agent, self.out)
+        replies = ReplyWorker(inbox, {9}, self.out)
+        work = AgentWorker(inbox, {9}, self.cursor, self.agent, replies.wake)
+        replies.thread.start()
         work.thread.start()
         try:
             self.assertTrue(done.wait(3))
         finally:
             work.close()
+            replies.close()
         self.assertEqual([x[0] for x in observed], ["قبل", "بعد"])
         self.assertIsNotNone(observed[0][1])
         self.assertIsNone(observed[1][1])
@@ -201,16 +209,103 @@ class BridgeTests(unittest.TestCase):
         notified = Event()
         self.agent.ask.side_effect = RuntimeError("private details")
         self.out.send.side_effect = lambda *_: notified.set()
-        work = AgentWorker(inbox, {9}, self.cursor, self.agent, self.out)
+        replies = ReplyWorker(inbox, {9}, self.out)
+        work = AgentWorker(inbox, {9}, self.cursor, self.agent, replies.wake)
+        replies.thread.start()
         work.thread.start()
         try:
             self.assertTrue(notified.wait(3))
         finally:
             work.close()
-        self.assertEqual(inbox.status(9), (0, 0, "uncertain"))
+            replies.close()
+        self.assertEqual(inbox.status(9), (0, 0, "uncertain", 0))
         self.assertIn("/status", self.out.send.call_args.args[2])
         self.assertNotIn("private details", self.out.send.call_args.args[2])
         self.agent.ask.assert_called_once()
+
+    def test_flood_wait_preserves_the_unsent_parts_and_other_accounts_keep_receiving(self):
+        inbox = Inbox(self.cursor)
+        for update_id, user, message, parts in (
+            (41, 9, 21, ["first", "second"]),
+            (42, 9, 22, ["later"]),
+            (43, 8, 23, ["other"]),
+        ):
+            self.assertEqual(inbox.enqueue(update_id, user, message, "request"), "queued")
+            request, *_ = inbox.take({8, 9})
+            inbox.queue_reply(request, parts, "done")
+
+        clock = time.time()
+        with patch("telegram_inbox.time.time", return_value=clock) as now:
+            sender = ReplyWorker(inbox, {8, 9}, self.out)
+            first, _ = inbox.take_reply({8, 9})
+            sender.send(first)
+            self.out.send.side_effect = TelegramError(429, 12)
+            second, _ = inbox.take_reply({8, 9})
+            sender.send(second)
+            self.out.send.side_effect = None
+
+            restarted = Inbox(Cursor(self.database))
+            restarted.recover()
+            sender = ReplyWorker(restarted, {8, 9}, self.out)
+            other, _ = restarted.take_reply({8, 9})
+            self.assertEqual(other.message, 23)
+            sender.send(other)
+            self.assertEqual(restarted.take_reply({8, 9}), (None, 12))
+            self.assertEqual(restarted.status(9), (0, 0, None, 2))
+            now.return_value = clock + 12
+            remaining, _ = restarted.take_reply({8, 9})
+            self.assertEqual(remaining.parts, ["second"])
+            sender.send(remaining)
+            later, _ = restarted.take_reply({8, 9})
+            sender.send(later)
+            self.assertEqual(restarted.status(9), (0, 0, "done", 0))
+        self.assertEqual([call.args[2] for call in self.out.send.call_args_list],
+                         ["first", "second", "other", "second", "later"])
+
+    def test_pending_reply_survives_restart_but_ambiguous_send_is_not_repeated(self):
+        inbox = Inbox(self.cursor)
+        inbox.enqueue(41, 9, 21, "request")
+        identifier, *_ = inbox.take({9})
+        inbox.queue_reply(identifier, ["answer"], "done")
+
+        restarted = Inbox(Cursor(self.database))
+        restarted.recover()
+        reply, _ = restarted.take_reply({9})
+        self.assertEqual(reply.parts, ["answer"])
+        restarted.recover()
+        self.assertEqual(restarted.take_reply({9}), (None, None))
+        self.assertEqual(restarted.status(9), (0, 0, "reply_unconfirmed", 0))
+        self.assertEqual(restarted.enqueue(41, 9, 21, "request"), "duplicate")
+        self.agent.ask.assert_not_called()
+
+    def test_transport_timeout_does_not_repeat_send_and_definitive_error_is_reported(self):
+        inbox = Inbox(self.cursor)
+        sender = ReplyWorker(inbox, {9}, self.out)
+        for number, (error, state) in enumerate((
+            (TelegramError(), "reply_unconfirmed"),
+            (TelegramError(403), "reply_failed"),
+        ), start=41):
+            inbox.enqueue(number, 9, number, "request")
+            identifier, *_ = inbox.take({9})
+            inbox.queue_reply(identifier, ["answer"], "done")
+            reply, _ = inbox.take_reply({9})
+            self.out.send.side_effect = error
+            sender.send(reply)
+            self.assertEqual(inbox.status(9), (0, 0, state, 0))
+            self.assertEqual(inbox.take_reply({9}), (None, None))
+        self.assertEqual(self.out.send.call_count, 2)
+
+    def test_retry_after_is_read_from_the_telegram_response_body(self):
+        telegram = Telegram("1234:test")
+        payload = b'{"ok":false,"error_code":429,"parameters":{"retry_after":17}}'
+        headers = Message()
+        headers["Retry-After"] = "3"
+        error = HTTPError("https://api.telegram.org", 429, "rate", headers, BytesIO(payload))
+        telegram.openers.opener = Mock()
+        telegram.openers.opener.open.side_effect = error
+        with self.assertRaises(TelegramError) as raised:
+            telegram.send(9, 21, "reply")
+        self.assertEqual((raised.exception.code, raised.exception.retry_after), (429, 17))
 
     def test_new_resets_only_the_senders_session_and_ignores_replays(self):
         self.cursor.save_session(9, str(uuid4()))
