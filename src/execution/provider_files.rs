@@ -115,8 +115,16 @@ fn filter_episodes(result: &mut Value, filter: EpisodeFileFilter) {
         "uncertain_videos":uncertain_videos});
 }
 
-pub(super) fn validate_resolution(args: &Value) -> ProviderResult<()> {
+pub(crate) fn validate_resolution(args: &Value) -> ProviderResult<()> {
     Request::parse(args, true).map(|_| ())
+}
+
+pub(crate) fn file_selector_schema() -> Value {
+    json!({"type":"object","properties":{
+        "service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},
+        "transfer_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},
+        "file_id":{"type":"string","minLength":1,"maxLength":4096}},
+        "required":["service","transfer_id","file_id"],"additionalProperties":false})
 }
 
 pub(super) async fn resolve(args: Value, cancel: CancellationToken, profile: Option<&Path>) -> Value {

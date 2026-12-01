@@ -1,9 +1,10 @@
 //! Optional composition of explicit subtitle downloads and one native timing comparison.
 use crate::{
     SearchError,
-    execution::ExecutionBridge,
-    media::subtitles::{
-        SubtitleCandidate, SubtitleComparisonRequest, SubtitleSamplingLimits, SubtitleSource,
+    execution::{ExecutionBridge, provider_files},
+    media::{
+        MediaInput,
+        subtitles::{SubtitleCandidate, SubtitleComparisonRequest, SubtitleSamplingLimits, SubtitleSource},
     },
     torrent::{TorrentPool, TorrentRuntime},
 };
@@ -42,7 +43,8 @@ fn offset() -> f64 {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PrepareSubtitlesRequest {
-    source: SubtitleSource,
+    source: Option<SubtitleSource>,
+    provider_file: Option<Value>,
     stream_index: Option<u64>,
     tagged_language: Option<String>,
     candidates: Vec<SelectedSubtitle>,
@@ -64,7 +66,9 @@ pub(crate) struct PrepareSubtitlesRequest {
 impl PrepareSubtitlesRequest {
     fn comparison(&self, candidates: Vec<SubtitleCandidate>) -> SubtitleComparisonRequest {
         SubtitleComparisonRequest {
-            source: self.source.clone(),
+            source: self.source.clone().unwrap_or_else(|| SubtitleSource::Media {
+                input: MediaInput::LocalFile { path: "validation".into() },
+            }),
             stream_index: self.stream_index,
             tagged_language: self.tagged_language.clone(),
             candidates,
@@ -77,6 +81,12 @@ impl PrepareSubtitlesRequest {
 
     fn validate(&self) -> Result<(), SearchError> {
         let invalid = |s: &str| SearchError::InvalidRequest(s.into());
+        if self.source.is_some() == self.provider_file.is_some() {
+            return Err(invalid("Choose exactly one source or provider_file"));
+        }
+        if let Some(file) = &self.provider_file {
+            provider_files::validate_resolution(file).map_err(invalid)?;
+        }
         if !self.output_dir.is_absolute()
             || !self.output_dir.is_dir()
             || !(1..=180).contains(&self.timeout_seconds)
@@ -308,12 +318,24 @@ async fn prepare_with_download<F: std::future::Future<Output = Value>>(
     let comparison = if ready > 0 && remaining > 0 && !cancel.is_cancelled() {
         let mut comparison = request.comparison(candidates);
         comparison.limits.timeout_seconds = comparison.limits.timeout_seconds.min(remaining);
-        match crate::media::subtitles::compare(comparison, ffprobe, runtime, pool, cancel.clone())
-            .await
-        {
-            Ok(value) => value,
-            Err(error) => {
-                json!({"state":"failed","error":{"code":"subtitle_comparison_failed","message":error.to_string()}})
+        if let Some(file) = &request.provider_file {
+            let mut arguments = serde_json::to_value(comparison).expect("validated comparison fields");
+            let arguments_object = arguments.as_object_mut().expect("comparison fields");
+            arguments_object.remove("source");
+            arguments_object.insert("provider_file".into(), file.clone());
+            match tokio::time::timeout_at(
+                deadline,
+                bridge.call("compare_stream_subtitles", arguments, ffprobe, cancel.clone()),
+            ).await {
+                Ok(value) => value,
+                Err(_) => json!({"state":"timed_out","side_effects_unknown":false}),
+            }
+        } else {
+            match crate::media::subtitles::compare(comparison, ffprobe, runtime, pool, cancel.clone()).await {
+                Ok(value) => value,
+                Err(error) => json!({"state":"failed","error":{
+                    "code":"subtitle_comparison_failed","message":error.to_string()
+                }}),
             }
         }
     } else {
@@ -339,6 +361,7 @@ pub(crate) fn schema() -> Value {
     let mut schema = crate::media::subtitles::schema();
     let props = schema["properties"].as_object_mut().unwrap();
     props.remove("refresh_reference");
+    props.insert("provider_file".into(), provider_files::file_selector_schema());
     props.insert("candidates".into(), json!({"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{"id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}$"},"subtitle":{"type":"object","description":"Exact selected provider record with download_url or SubScene page_url"},"archive_member":{"type":"string"}},"required":["id","subtitle"],"additionalProperties":false}}));
     props.insert("output_dir".into(), json!({"type":"string","description":"Existing absolute directory; targets must not already exist"}));
     props.insert("repair_encoding".into(), json!({"type":"boolean","default":false,"description":"Explicitly repair diagnosed reversible mojibake in a new copy"}));
@@ -347,7 +370,8 @@ pub(crate) fn schema() -> Value {
         "parallel".into(),
         json!({"type":"integer","minimum":1,"maximum":2,"default":2}),
     );
-    schema["required"] = json!(["source", "candidates", "output_dir"]);
+    schema["required"] = json!(["candidates", "output_dir"]);
+    schema["allOf"] = json!([{"oneOf":[{"required":["source"]},{"required":["provider_file"]}]}]);
     schema
 }
 
@@ -372,6 +396,19 @@ mod tests {
         let comparison = request.comparison(Vec::new());
         assert_eq!(comparison.tagged_language.as_deref(), Some("en"));
         assert_eq!(comparison.stream_index, None);
+    }
+
+    #[test]
+    fn preparation_accepts_an_exact_owned_file_instead_of_a_media_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut owned = arguments(dir.path());
+        owned["provider_file"] = json!({"service":"torbox","transfer_id":"42","file_id":"7"});
+        let parse = |value| serde_json::from_value::<PrepareSubtitlesRequest>(value).unwrap();
+        assert!(parse(owned.clone()).validate().is_err());
+        owned.as_object_mut().unwrap().remove("source");
+        assert!(parse(owned.clone()).validate().is_ok());
+        owned["provider_file"]["url"] = json!("https://example.invalid/private");
+        assert!(parse(owned).validate().is_err());
     }
     #[test]
     fn rejects_bad_candidates_and_reference_before_writing_any_files() {

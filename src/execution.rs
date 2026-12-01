@@ -18,7 +18,7 @@ mod playback;
 mod media_mux;
 #[cfg(windows)]
 mod windows_process;
-mod provider_files;
+pub(crate) mod provider_files;
 #[cfg(windows)]
 mod storage;
 #[cfg(windows)]
@@ -879,10 +879,7 @@ pub fn tools() -> Vec<Value> {
         "outputSchema":{"type":"object","properties":{"state":{"type":"string"}},"required":["state"],"additionalProperties":true}
         });
         if matches!(name, "inspect_stream" | "compare_stream_subtitles") {
-            definition["inputSchema"]["properties"]["provider_file"] = json!({"type":"object","properties":{
-                "service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},
-                "transfer_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},
-                "file_id":{"type":"string","minLength":1,"maxLength":4096}},"required":["service","transfer_id","file_id"],"additionalProperties":false});
+            definition["inputSchema"]["properties"]["provider_file"] = provider_files::file_selector_schema();
             definition["inputSchema"]["oneOf"] = json!([{"required":["stream_id"]},{"required":["provider_file"]}]);
             if name == "compare_stream_subtitles" {
                 definition["inputSchema"]["allOf"] = json!([{"oneOf":[

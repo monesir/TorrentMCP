@@ -502,3 +502,18 @@ The combined selection and sampling made two reads in 623 / 553
 microseconds. These are local fixture timings for reference reads,
 without provider, model, or MCP transport latency. All 214 library
 tests passed, with two pre-existing ignored tests.
+
+### Prepare chosen subtitles directly for an existing provider file
+
+`prepare_subtitles` accepts the same exact `provider_file` selector
+as inspection and cloud comparison. One request saves the chosen
+subtitle candidates and compares the readable files against the
+specified cloud reference. Previously this cloud route needed separate
+subtitle download and comparison calls. If none of the selected
+subtitles can be prepared, the reference is not resolved.
+
+The 215 Rust library tests passed on `ssh pc` with two existing ignored
+tests. They cover the exclusive source contract, the native provider
+comparison route, and preservation of successful subtitle results
+when another candidate fails. The reduction is in required tool
+steps. This change has not been timed against a live debrid account.
