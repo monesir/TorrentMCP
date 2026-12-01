@@ -5,6 +5,7 @@ import json
 import os
 import random
 import re
+import shutil
 import ssl
 import subprocess
 import threading
@@ -103,8 +104,13 @@ def main():
     parser.add_argument("--trial", default="", help="Optional suffix for repeated runs against the same fixture")
     parser.add_argument("--provider-fixture", action="store_true",
                         help="Use a fixture build with the TorBox base pointing to 127.0.0.1:49477/v1/api")
+    parser.add_argument("--include-search", action="store_true",
+                        help="Start with isolated Jackett results and fixture TorBox cache; agent selects the release")
     parser.add_argument("--client", choices=("agent", "replay"), default="agent")
     args = parser.parse_args()
+    if args.include_search and (not args.provider_fixture or args.client != "agent"
+                                or args.mode not in ("before", "single")):
+        parser.error("--include-search requires --provider-fixture, --client agent and mode before or single")
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     if args.trial and not re.fullmatch(r"[a-zA-Z0-9-]{1,32}", args.trial):
@@ -198,13 +204,26 @@ public class Launcher {
     http.socket = tls.wrap_socket(http.socket, server_side=True)
     thread = threading.Thread(target=http.serve_forever, daemon=True)
     thread.start()
-    target, extracted, fixed = [out / name for name in ("episode.mkv", "reference.srt", "arabic.srt")]
+    target, extracted, fixed = [out / name for name in (
+        "Aster.Harbor.S02E01.mkv" if args.include_search else "episode.mkv", "reference.srt", "arabic.srt")]
     source_hash = sha(original)
     submit = {"reference":{"kind":"https","uri":f"https://127.0.0.1:{http.server_port}/episode.mkv"},
               "download":{"client":"aria2","service":"none","output_dir":str(out)},"filename":target.name}
     provider_requests = []
+    search_queries = []
+    cache_queries = []
+    cached_release, uncached_release, rejected_release = [digit * 40 for digit in "acf"]
+    search_title = "Aster Harbor"
+    mcp_args = ["mcp"]
     provider = provider_thread = None
     if args.provider_fixture:
+        files = [{"id":1,"name":"Season/other.mkv","size":421},
+                 {"id":2,"name":f"Season/{target.name}","size":len(blob)}]
+        if args.include_search:
+            files.extend({"id":index + 2,"name":f"Season/Aster.Harbor.S02E{index:02}.mkv",
+                          "size":len(blob)} for index in range(2, 61))
+        manifest = {"id":22,"download_state":"cached","download_finished":True,"files":files,
+                    "hash":cached_release}
         class TorBoxFixture(BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
@@ -212,14 +231,44 @@ public class Launcher {
             def do_GET(self):
                 parsed = urlsplit(self.path)
                 query = parse_qs(parsed.query)
+                if args.include_search and parsed.path == "/api/v2.0/indexers/all/results/torznab/api":
+                    if query.get("apikey") != ["fixture-only"] or not query.get("q"):
+                        self.send_error(400)
+                        return
+                    search_queries.append(query["q"][0])
+                    rows = [
+                        (cached_release, "1080p BluRay REMUX H264", "AsterDisc", 22),
+                        (uncached_release, "1080p BluRay REMUX H264", "HarborDisc", 190),
+                        (rejected_release, "720p WEB-DL H264", "HarborWeb", 200),
+                    ]
+                    items = "".join(f"<item><title>{search_title} S02 {spec}-{group}</title>"
+                                    f"<size>24000000000</size><jackettindexer>Fixture</jackettindexer>"
+                                    f'<torznab:attr name="magneturl" value="magnet:?xt=urn:btih:{digest}"/>'
+                                    f'<torznab:attr name="seeders" value="{seeds}"/></item>'
+                                    for digest, spec, group, seeds in rows)
+                    payload = ('<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>'
+                               + items + '</channel></rss>').encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/rss+xml")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
                 provider_requests.append(parsed.path.rsplit("/", 1)[-1])
-                if (parsed.path == "/v1/api/torrents/mylist"
-                        and query == {"id": ["22"], "bypass_cache": ["true"]}
-                        and self.headers.get("Authorization") == "Bearer fixture-only"):
-                    result = {"id":22,"download_state":"cached","download_finished":True,"files":[
-                        {"id":1,"name":"Season/other.mkv","size":421},
-                        {"id":2,"name":"Season/episode.mkv","size":len(blob)}
-                    ]}
+                authorized = self.headers.get("Authorization") == "Bearer fixture-only"
+                if parsed.path == "/v1/api/torrents/mylist" and authorized:
+                    if query == {"id": ["22"], "bypass_cache": ["true"]}:
+                        result = manifest
+                    elif args.include_search and query == {"bypass_cache": ["true"]}:
+                        result = [manifest]
+                    else:
+                        self.send_error(400)
+                        return
+                elif args.include_search and parsed.path == "/v1/api/torrents/checkcached" and authorized:
+                    hashes = sorted(query.get("hash",[""])[0].split(","))
+                    cache_queries.append(hashes)
+                    result = {digest: {"size":24000000000} for digest in hashes
+                              if digest in (cached_release, rejected_release)}
                 elif (parsed.path == "/v1/api/torrents/requestdl"
                       and query == {"token": ["fixture-only"], "torrent_id": ["22"],
                                     "file_id": ["2"], "redirect": ["false"]}):
@@ -236,13 +285,25 @@ public class Launcher {
 
         submit_url = submit["reference"]["uri"]
         submit = {"reference":{"kind":"provider_transfer","service":"torbox","id":"22"},
-                  "selection":{"paths":["Season/episode.mkv"]},
+                  "selection":{"paths":[f"Season/{target.name}"]},
                   "download":{"client":"aria2","output_dir":str(out)}}
         (profile / "debrid.json").write_text(
             json.dumps({"services":{"torbox":{"api_key":"fixture-only"}}}), encoding="utf-8")
         provider = ThreadingHTTPServer(("127.0.0.1", 49477), TorBoxFixture)
         provider_thread = threading.Thread(target=provider.serve_forever, daemon=True)
         provider_thread.start()
+        if args.include_search:
+            assets = out / "resources"
+            shutil.copytree(args.bundle.resolve() / "resources", assets)
+            registry = assets / "sources.json"
+            source_config = json.loads(registry.read_text(encoding="utf-8-sig"))
+            source_config["sources"] = [row for row in source_config["sources"] if row["id"] == "jackett"]
+            assert len(source_config["sources"]) == 1
+            registry.write_text(json.dumps(source_config), encoding="utf-8")
+            jackett = assets / "qbit" / "engines" / "jackett.json"
+            jackett.write_text(json.dumps({"url": "http://127.0.0.1:49477", "api_key":"fixture-only",
+                                           "thread_count":1}), encoding="utf-8")
+            mcp_args = ["--assets", assets.as_posix(), "mcp"]
     watch = {"target_path":str(target),"expected_size_bytes":len(blob),"expected_sha256":sha(video),"timeout_seconds":55}
     if args.mode != "before":
         watch["wait_ms"] = 20000
@@ -276,11 +337,45 @@ public class Launcher {
             "call subtitle_tracks on " + json.dumps({"source":source}) + " and use its global English stream_index with subtitle_extract " + json.dumps(extract)),
         "4. Call subtitle_sync with " + json.dumps(sync) + ". Report tool evidence; stop on an error.",
         ]
+    if args.include_search:
+        steps = [
+            "This is a synthetic benchmark. Use only the fixture MCP tools. Do not use shell, browser, or other services.",
+            f"Find {search_title} season 2 episode 1 using only Jackett (category anime). "
+            'Set search.sources to ["jackett"]. The fixture config has only this source. '
+            "A season pack is acceptable, so start with the title and season. "
+            "I require 1080p Blu-ray Remux and verified TorBox cache. A higher seed count does not override either requirement. "
+            "I authorize downloading only the matching episode from the existing TorBox transfer for your chosen result. "
+            "Use the exact selected release's hash internally to find its manifest, then use the returned transfer ID and exact file path. "
+            "Keep hashes internal and do not add a torrent, play, or download extras.",
+            f"Use local aria2 and this output directory: {out}. "
+            f"The generated test source's expected bytes are {len(blob)} and SHA-256 is {sha(video)}. "
+            f"After the download is verified, save the English dialogue reference to {extracted} "
+            f"and synchronize this supplied Arabic subtitle {original} to {fixed}. Preserve both source inputs.",
+        ]
+        if args.mode == "before":
+            steps += [
+                "For the separate-tool route, search with cache mode off, then verify cache for every eligible result in one torbox_cache call. "
+                "Use provider_files by the chosen hash and select the episode. "
+                "Use download, download_watch with wait_ms:20000, subtitle_tracks, subtitle_extract by index, then subtitle_sync. "
+                "If the watcher has not completed, use execution_status with wait_ms:20000. Stop if any required evidence is missing.",
+            ]
+        else:
+            steps += [
+                "Use the efficient route exposed by the tools, keeping the same evidence and constraints. "
+                "Use search with its integrated cache, then provider_files with the exact episode filter. "
+                "Use download.on_completion for the verified copy and subtitle plan, with wait_ms:20000. "
+                "Use the English tagged language if the tool accepts it. Poll only if it returns a pending receipt.",
+            ]
     prompt = "\n".join(steps)
     (out / "request.txt").write_text(prompt, encoding="utf-8")
     allow = ["download", "download_watch", "execution_status", "subtitle_tracks", "subtitle_extract", "subtitle_sync"]
+    if args.include_search:
+        allow += ["search", "torbox_cache", "provider_files"]
     server = args.bundle.resolve() / "torrentx.exe"
-    option = 'mcp_servers.fixture={command=' + json.dumps(server.as_posix()) + ',args=["mcp"],default_tools_approval_mode="approve",enabled_tools=' + json.dumps(allow) + ',env={TORRENTX_CONFIG_DIR=' + json.dumps(profile.as_posix()) + ',PATH=' + json.dumps(str(out) + os.pathsep + os.environ["PATH"]) + '},tool_timeout_sec=70}'
+    option = ('mcp_servers.fixture={command=' + json.dumps(server.as_posix())
+              + ',args=' + json.dumps(mcp_args) + ',default_tools_approval_mode="approve",enabled_tools='
+              + json.dumps(allow) + ',env={TORRENTX_CONFIG_DIR=' + json.dumps(profile.as_posix())
+              + ',PATH=' + json.dumps(str(out) + os.pathsep + os.environ["PATH"]) + '},tool_timeout_sec=70}')
     cli = ["node", str(args.codex), "exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
            "-s", "read-only", "--json", "--color", "never", "-c", option]
     if args.model:
@@ -352,7 +447,24 @@ public class Launcher {
         "fused": ["download", "download_watch"],
         "single": ["download"],
     }[args.mode]
-    route_verified = [name for name in tools if name != "execution_status"] == required_tools
+    if args.include_search:
+        prefix = ["search", "torbox_cache", "provider_files"] if args.mode == "before" else ["search", "provider_files"]
+        required_tools = prefix + required_tools
+    observed_route = [name for name in tools if name != "execution_status"]
+    route_verified = observed_route == required_tools
+    selection_verified = None
+    if args.include_search:
+        exact = next((item.get("arguments", {}) for item in calls if item["tool"] == "provider_files"), {})
+        download = next((item.get("arguments", {}) for item in calls if item["tool"] == "download"), {})
+        selection_verified = (exact.get("info_hash_v1") == cached_release
+                              and download.get("reference", {}).get("id") == "22"
+                              and download.get("selection", {}).get("paths") == [f"Season/{target.name}"]
+                              and cache_queries == [[cached_release, uncached_release]])
+        route_verified = route_verified and selection_verified and len(search_queries) == 1
+    expected_stages = observed_route == required_tools or (
+        args.include_search and observed_route.count("search") > 0
+        and [step for step in observed_route if step != "search"] == required_tools[1:]
+    )
     turn_events = [event for event in events if event["type"] == "turn.completed"]
     usage = {}
     for event in turn_events:
@@ -380,11 +492,13 @@ public class Launcher {
     audit = {"mode":args.mode,"client":args.client,"binary_sha256":sha(server),"elapsed_ms":elapsed,
              "agent_turns":len(turn_events) if args.client == "agent" else None,
              "agent_reported_token_usage":usage or None,"route_verified":route_verified,
+             "selection_verified":selection_verified,
              "tool_calls":len(tools),"dependent_tool_steps":len(tools),"tools":tools,
              "result_json_bytes":sum(len(json.dumps(call_result(item), ensure_ascii=False,
                                                     separators=(",", ":")).encode()) for item in calls),
              "tool_timings_ms":tool_timings,"http_requests":len(requests),"provider_fixture":args.provider_fixture,
-             "provider_requests":provider_requests,
+             "provider_requests":provider_requests,"search_included":args.include_search,
+             "search_request_count":len(search_queries),"cache_request_count":len(cache_queries),
              "download_verified":download_verified,"same_dialogue":same_dialogue,
              "same_video":target.is_file() and sha(target)==sha(video),
              "reference_created":extracted.is_file(),"equal_timestamps":actual_times==expected_times,
@@ -392,9 +506,12 @@ public class Launcher {
              "cues":len(actual_times),"original_preserved":sha(original)==source_hash,"exit":client_exit}
     (out / "audit.json").write_text(json.dumps(audit, indent=2), encoding="utf-8")
     print(json.dumps(audit))
-    return 0 if all([client_exit == 0, route_verified, audit["same_video"], download_verified,
+    expected_provider_requests = (["checkcached", "mylist", "mylist", "requestdl"]
+                                  if args.include_search else ["mylist", "requestdl"])
+    return 0 if all([client_exit == 0, expected_stages, selection_verified is not False,
+                     audit["same_video"], download_verified,
                      len(requests) == 1, audit["reference_created"], same_dialogue,
-                     not args.provider_fixture or provider_requests == ["mylist", "requestdl"],
+                     not args.provider_fixture or provider_requests == expected_provider_requests,
                      max_error is not None and max_error <= 2, audit["original_preserved"]]) else 1
 
 if __name__ == "__main__":

@@ -643,3 +643,37 @@ In the next real-agent run on `ssh pc`, the same redundant field
 was accepted and the agent completed the download and subtitle work
 in one download call. The synchronized subtitle digest and 1 ms
 maximum error matched the earlier run. All 217 library tests passed.
+
+### Search, select an episode, download and synchronize with a real agent
+
+The `--include-search` benchmark starts with the title and constraints
+and lets the agent choose the release and exact manifest path. It
+uses an isolated Jackett registry and a TorBox response fixture with
+one eligible cached release, one faster-seeded but uncached release,
+and one cached release that fails the quality filters. The watcher
+compares the completed output against the same generated input used
+by both routes.
+
+| Paired run | Separate route | Combined route |
+| --- | --- | --- |
+| Original search guidance, same binary and prompt constraints | 8 MCP calls, 79.391 s, 24,357 result JSON bytes | 4 calls, 67.703 s, 12,395 bytes |
+| Pack-aware guidance and the same explicit permission for packs | 9 MCP calls, 77.219 s, 20,970 result JSON bytes | 3 calls, 69.359 s, 10,777 bytes |
+
+The second pair used the same executable and inputs. The separate
+route retried an invalid episode selector, so the harness correctly
+reported that its expected tool sequence did not pass. The cached
+release and exact file selection still verified. The combined route
+passed the strict sequence and made 66.7% fewer calls and took 10.2%
+less wall time than that separate run. The first pair shows that
+removing a call does not guarantee a proportional drop in wall time.
+All four runs returned one user-facing turn, performed one media
+fetch and produced byte-identical synchronized subtitles with a
+maximum 1 ms cue-boundary error. The 1080p Remux constraint was
+verified as a release-name claim in this controlled fixture.
+
+Audits are under `full-workflow-agent-2` on `ssh pc`. Build the fixture
+from a source copy with the loopback endpoints in both
+`src/torbox_cache.rs` and `src/execution/provider_files.rs`. Run the
+existing verifier with `--provider-fixture --include-search`, using
+`before` and `single` against the same root and distinct trial labels.
+Use sequential runs because the fixture binds one port.
