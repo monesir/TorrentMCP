@@ -517,3 +517,18 @@ tests. They cover the exclusive source contract, the native provider
 comparison route, and preservation of successful subtitle results
 when another candidate fails. The reduction is in required tool
 steps. This change has not been timed against a live debrid account.
+
+### Reuse reference windows across subtitle timing hypotheses
+
+Timing comparison prepares the reference intervals once per window.
+The candidate-side interval buffer is reused across offsets, and
+ordered cues are narrowed to the requested onset window without a copy.
+The scoring inputs, tie-breaks, and coverage requirements are unchanged.
+
+On `ssh pc` an isolated binary ran both Rust implementations on eight
+paired fixtures with about 1,200 candidate cues each, including offsets,
+frame-rate drift, jitter, and ambiguous timing. The complete timing
+results were identical. The debug-build batch took 105 / 104 ms before
+and 87 / 91 ms after. All 216 library checks in that build passed,
+including the paired comparison, with two pre-existing ignored tests.
+This measures scoring time and no model or network latency.
