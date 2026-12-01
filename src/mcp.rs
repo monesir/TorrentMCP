@@ -312,6 +312,11 @@ impl Shared {
         } else {
             (arguments, View::Full)
         };
+        if matches!(tool, "search" | "search_page" | "search_start" | "find")
+            && let Err(message) = crate::analysis::filters::expand_bluray_remux(&mut arguments)
+        {
+            return tool_error(message);
+        }
         let rank_by = preferences::apply_to_search(tool, &mut arguments).await;
         if tool == "torbox_cache" {
             return native_result(crate::torbox_cache::call(arguments, cancel).await);
@@ -775,7 +780,10 @@ fn build_tool_definitions() -> Value {
                     "year": {"type": "integer"},
                     "season": {"type": "integer"},
                     "part": {"type": "integer"},
-                    "episodes": {"type": "object", "properties": {"start": {"type": "integer"}, "end": {"type": "integer"}}}
+                    "episodes": {"description":"For episode 1, send 1 or {\"start\":1,\"end\":1}.",
+                        "oneOf":[{"type":"integer","minimum":1,"maximum":9999},
+                            {"type":"object","properties":{"start":{"type":"integer"},"end":{"type":"integer"}},
+                             "required":["start","end"],"additionalProperties":false}]}
                 },
                 "required": ["title"]
             },

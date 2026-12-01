@@ -132,6 +132,67 @@ pub fn validate_filters(filters: &ReleaseConstraints) -> Result<(), SearchError>
     .validate()
 }
 
+pub(super) fn deserialize_resolutions<'de, D>(deserializer: D) -> Result<Vec<u16>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Height {
+        Number(u16),
+        Text(String),
+    }
+    Vec::<Height>::deserialize(deserializer)?
+        .into_iter()
+        .map(|value| match value {
+            Height::Number(height) => Ok(height),
+            Height::Text(text) => {
+                let text = text.trim();
+                text.strip_suffix(['p', 'P']).unwrap_or(text).parse().map_err(|_| {
+                    serde::de::Error::custom("resolutions accepts heights such as 1080 or 1080p")
+                })
+            }
+        })
+        .collect()
+}
+
+/// A sole compound format declares both a remux and a Blu-ray source.
+/// Lists of alternatives still require the regular structured fields.
+pub(crate) fn expand_bluray_remux(arguments: &mut Value) -> Result<(), &'static str> {
+    let Some(analysis) = arguments.get_mut("analysis").and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    for key in ["constraints", "filters"] {
+        let Some(fields) = analysis.get_mut(key).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let Some([format]) = fields.get("formats").and_then(Value::as_array).map(Vec::as_slice) else {
+            continue;
+        };
+        if !format.as_str().is_some_and(|value| matches!(
+            value.trim().to_ascii_lowercase().as_str(), "blu-ray remux" | "bluray remux" | "blu ray remux"
+        )) {
+            continue;
+        }
+        if let Some(sources) = fields.get("release_sources") {
+            let Some(sources) = sources.as_array() else {
+                return Err("release_sources must be an array");
+            };
+            if sources.len() > 4 || !sources.iter().all(|source| {
+                matches!(source.as_str(), Some("bluray" | "web" | "hdtv" | "dvd"))
+            }) {
+                return Err("release_sources accepts bluray, web, hdtv, dvd");
+            }
+            if !sources.is_empty() && !sources.iter().any(|source| source == "bluray") {
+                return Err("Blu-ray Remux conflicts with the specified release_sources");
+            }
+        }
+        fields.insert("formats".into(), json!(["remux"]));
+        fields.insert("release_sources".into(), json!(["bluray"]));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct FilterSummary {
     pub input: usize,
@@ -190,4 +251,31 @@ pub fn schema() -> Value {
         "resolutions":{"type":"array","items":{"type":"integer","enum":[480,576,720,1080,1440,2160,4320]}},"codecs":{"type":"array","items":{"type":"string","enum":["h264","hevc","av1","vp9","mpeg2","xvid"]}},
         "audio_languages":{"type":"array","items":{"type":"string","enum":AUDIO_LANGUAGES}},"subtitle_languages":{"type":"array","items":{"type":"string","enum":AUDIO_LANGUAGES}},"coverage":{"type":"string","enum":["single_episode","episode_batch","season_pack","multi_season_pack","complete_claim"]}
     }})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_search_aliases_deserialize_to_canonical_evidence_without_widening_filters() {
+        let mut args = json!({"analysis":{
+            "target":{"title":"Example","season":2,"episodes":[1]},
+            "filters":{"resolutions":["1080p"],"formats":["Blu-ray Remux"]}
+        }});
+        expand_bluray_remux(&mut args).unwrap();
+        let analysis: AnalysisRequest = serde_json::from_value(args["analysis"].clone()).unwrap();
+        analysis.validate().unwrap();
+        let episode = analysis.target.episodes.unwrap();
+        assert_eq!((episode.start, episode.end), (1, 1));
+        let filter = analysis.filters.unwrap();
+        assert_eq!(filter.resolutions, [1080]);
+        assert_eq!(filter.formats, ["remux"]);
+        assert_eq!(filter.release_sources, ["bluray"]);
+        args["analysis"]["filters"] = json!({"formats":["Blu-ray Remux"],"release_sources":["web"]});
+        assert!(expand_bluray_remux(&mut args).is_err());
+        args["analysis"]["filters"] = json!({"formats":["Blu-ray Remux","webdl"]});
+        expand_bluray_remux(&mut args).unwrap();
+        assert_eq!(args["analysis"]["filters"]["formats"], json!(["Blu-ray Remux","webdl"]));
+    }
 }

@@ -36,7 +36,7 @@ pub struct SearchTarget {
     pub season: Option<u16>,
     #[serde(default)]
     pub part: Option<u16>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_target_episodes")]
     pub episodes: Option<EpisodeRange>,
 }
 
@@ -45,6 +45,26 @@ pub struct SearchTarget {
 pub struct EpisodeRange {
     pub start: u16,
     pub end: u16,
+}
+
+fn deserialize_target_episodes<'de, D>(deserializer: D) -> Result<Option<EpisodeRange>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Requested {
+        Range(EpisodeRange),
+        Single(u16),
+        Singleton([u16; 1]),
+    }
+    Ok(Option::<Requested>::deserialize(deserializer)?.map(|request| match request {
+        Requested::Range(range) => range,
+        Requested::Single(episode) | Requested::Singleton([episode]) => EpisodeRange {
+            start: episode,
+            end: episode,
+        },
+    }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,7 +103,7 @@ fn default_reject_formats() -> Vec<String> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseConstraints {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "filters::deserialize_resolutions")]
     pub resolutions: Vec<u16>,
     #[serde(default)]
     pub codecs: Vec<String>,
@@ -136,7 +156,7 @@ impl Default for ReleaseConstraints {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleasePreferences {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "filters::deserialize_resolutions")]
     pub resolutions: Vec<u16>,
     #[serde(default)]
     pub codecs: Vec<String>,
