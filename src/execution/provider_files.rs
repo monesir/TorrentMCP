@@ -80,7 +80,7 @@ pub(super) async fn catalog(mut args: Value, cancel: CancellationToken) -> Value
     let filter: Option<EpisodeFileFilter> = match filter.map(serde_json::from_value).transpose() {
         Ok(filter) => filter,
         Err(_) => return json!({"schema_version":1,"operation":"provider_files","state":"failed",
-            "error":{"code":"ValueError","message":"episode_filter needs an episode and an optional season"}}),
+            "error":{"code":"ValueError","message":"episode_filter expects episode or equal episodes.start/end, with optional season"}}),
     };
     let mut result = process(args, false, cancel, None).await;
     if let Some(filter) = filter {

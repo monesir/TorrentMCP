@@ -140,10 +140,31 @@ pub(crate) fn local_episode_numbers(path: &str) -> (Option<u16>, Option<(u16, u1
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "EpisodeFileSelector")]
 pub struct EpisodeFileFilter {
     pub season: Option<u16>,
     pub episode: u16,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EpisodeFileSelector {
+    season: Option<u16>,
+    episode: Option<u16>,
+    episodes: Option<EpisodeRange>,
+}
+
+impl TryFrom<EpisodeFileSelector> for EpisodeFileFilter {
+    type Error = &'static str;
+
+    fn try_from(value: EpisodeFileSelector) -> Result<Self, Self::Error> {
+        let episode = match (value.episode, value.episodes) {
+            (Some(episode), None) => episode,
+            (None, Some(range)) if range.start == range.end => range.start,
+            _ => return Err("Choose one exact episode, or an episodes range with equal start and end"),
+        };
+        Ok(Self { season: value.season, episode })
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -156,9 +177,12 @@ pub(crate) enum EpisodeFileMatch {
 
 impl EpisodeFileFilter {
     pub(crate) fn schema() -> serde_json::Value {
-        serde_json::json!({"type":"object","required":["episode"],"additionalProperties":false,
+        let number = serde_json::json!({"type":"integer","minimum":0,"maximum":65535});
+        serde_json::json!({"type":"object","oneOf":[{"required":["episode"]},{"required":["episodes"]}],"additionalProperties":false,
             "properties":{"episode":{"type":"integer","minimum":0,"maximum":65535},
-                "season":{"type":"integer","minimum":0,"maximum":65535}}})
+                "season":number,
+                "episodes":{"type":"object","description":"The exact search target range with equal start and end.",
+                    "properties":{"start":number,"end":number},"required":["start","end"],"additionalProperties":false}}})
     }
 
     pub(crate) fn classify(self, path: &str) -> EpisodeFileMatch {
@@ -388,6 +412,23 @@ pub fn file_differences(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_episode_range_reuses_search_target_without_selecting_multiple_files() {
+        use serde_json::{from_value, json, to_value};
+        let scalar: EpisodeFileFilter = from_value(json!({"season":2,"episode":1})).unwrap();
+        let range: EpisodeFileFilter = from_value(json!({"season":2,"episodes":{"start":1,"end":1}})).unwrap();
+        assert_eq!(to_value(range).unwrap(), to_value(scalar).unwrap());
+        assert!(matches!(range.classify("Aster.Harbor.S02E01.mkv"), EpisodeFileMatch::Exact));
+        for invalid in [
+            json!({"season":2,"episodes":{"start":1,"end":2}}),
+            json!({"season":2,"episodes":{"start":1,"end":1},"episode":2}),
+            json!({"episodes":{"start":-1,"end":-1}}),
+            json!({"episodes":{"start":1,"end":1,"other":true}}),
+        ] {
+            assert!(from_value::<EpisodeFileFilter>(invalid).is_err());
+        }
+    }
     use crate::TorrentReference;
     use crate::torrent::TorrentFile;
 

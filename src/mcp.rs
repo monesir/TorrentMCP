@@ -42,7 +42,7 @@ const MAX_LINE_BYTES: usize = crate::agent::MAX_REQUEST_BYTES as usize;
 
 const INSTRUCTIONS: &str = "TorrentX provides release search, file listing and bounded stream inspection. You choose the sources, release and file; execute only requested actions.\n\n\
 For a known title, call search once with the category, focused enabled sources and strict filters. Start anime with nyaasi and animetosho_community_006 when enabled. Search handles TorBox cache directly; call torbox_cache only when needed for missing evidence. Unknown cache state remains unknown. Keep hashes internal unless requested.\n\n\
-Use torrent_files with episode_filter for pack selection. For a specific property, inspect_torrent checks real streams, including uniquely named episodes. Resolve ambiguous files yourself. Release names supply claims; if inspection fails, nothing about that file's streams is known. Use read_batch for independent evidence and find for comparisons that require inspection.\n\n\
+When an episode can come from a pack, search the title and season, set analysis.target.episodes, then select its file with episode_filter. Set filters.coverage only if the user specifies a torrent shape. For a specific property, inspect_torrent verifies real streams. Resolve ambiguous files yourself. Use read_batch for independent evidence and find for comparisons requiring inspection.\n\n\
 For an existing cloud transfer, choose a provider_files entry. Pass provider_file to inspect_stream, compare_stream_subtitles or prepare_subtitles as needed. Torrentio discovery is optional. Resolving a Torrentio stream may enqueue it and requires explicit allow_provider_download.\n\n\
 Look for subtitles after choosing the release. For timing evidence, use a chosen stream index or tagged_language for a unique eligible Matroska dialogue track. If ambiguous, use the returned choices or subtitle_tracks. P2P subtitle tools accept source.kind=torrent_file with the exact reference and file_id. Encoding repair, extraction, subtitle matches and timing samples do not prove synchronization.\n\n\
 For requested sync, uncertain, inconsistent or drifting samples require a full extracted reference. Then call subtitle_sync with reference_subtitle_path and omit tool for the full-reference shortcut, LAPSE and alass fallback. Use subtitle_shift only for a supported fixed offset. For reference_timeout follow retry_guidance.\n\n\
@@ -426,7 +426,7 @@ impl Shared {
                 }
                 Some(value) => match serde_json::from_value::<EpisodeFileFilter>(value) {
                     Ok(filter) => Some(filter),
-                    Err(_) => return tool_error("episode_filter expects episode and optional season as 0..65535 integers"),
+                    Err(_) => return tool_error("episode_filter expects episode or equal episodes.start/end, with optional season"),
                 },
                 None => None,
             }
@@ -869,7 +869,7 @@ fn build_tool_definitions() -> Value {
         {
             "name": "search",
             "title": "Search torrents",
-            "description": "Search torrent sites using the agent's target, constraints and preferences. Title claims are separate from provider cache evidence. Within each eligibility group, configured TorBox cache hits rank first by default. Use cache.mode only for verified cache hits, or off to skip. Set analysis.filters for strict release constraints, applied before the cache check and result limit.",
+            "description": "Search torrent sites using the agent's target, constraints and preferences. An episode can come from a pack: search the title and season and put the episode in analysis.target.episodes. Use analysis.filters.coverage only for an explicitly requested pack or single-file shape. Title claims are separate from cache evidence. TorBox cache hits rank first within each eligibility group. Use cache.mode only for verified hits, or off to skip. Strict filters precede cache checks and result limits.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -677,3 +677,10 @@ from a source copy with the loopback endpoints in both
 existing verifier with `--provider-fixture --include-search`, using
 `before` and `single` against the same root and distinct trial labels.
 Use sequential runs because the fixture binds one port.
+
+The agent also reused the search target's exact range format in
+the file selector. File filters now accept a single number or a
+range with identical start and end. Both forms normalize to the
+same file filter. Multiple episodes and conflicting selectors
+are rejected. The full library suite on `ssh pc` passed 218
+tests, with two pre-existing ignored tests.
