@@ -243,7 +243,7 @@ impl SubtitleComparisonRequest {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub(super) struct Cue {
     pub start: f64,
     pub end: f64,
@@ -338,6 +338,41 @@ pub(crate) async fn parse_candidates(
     .await
     .map(ParsedCandidates)
     .map_err(|_| SearchError::Runtime("Subtitle parsing failed".into()))
+}
+
+fn score_candidates(
+    candidates: &[ParsedCandidate],
+    cancel: &CancellationToken,
+    deadline: tokio::time::Instant,
+    mut score: impl FnMut(&[Cue]) -> Value,
+) -> Vec<Value> {
+    // Different files and dialogue can have exactly the same timing. Only
+    // share the timing calculation, and keep one result for every candidate.
+    let mut scored = Vec::<(&[Cue], Value)>::new();
+    candidates
+        .iter()
+        .map(|(id, path, cues)| {
+            if cancel.is_cancelled() || tokio::time::Instant::now() >= deadline {
+                return json!({"id":id,"path":path,"verdict":"uncertain","reason":"comparison_deadline"});
+            }
+            let cues = match cues {
+                Ok(cues) => cues,
+                Err(error) => return json!({"id":id,"path":path,"verdict":"uncertain","reason":error}),
+            };
+            let mut result = if let Some((_, prior)) = scored.iter().find(|(other, _)| *other == cues.as_slice()) {
+                prior.clone()
+            } else {
+                let value = score(cues);
+                if value["reason"] != "comparison_deadline" {
+                    scored.push((cues, value.clone()));
+                }
+                value
+            };
+            result["id"] = json!(id);
+            result["path"] = json!(path);
+            result
+        })
+        .collect()
 }
 
 pub async fn compare(
@@ -503,20 +538,9 @@ pub(crate) async fn compare_parsed(
     let offset = request.max_offset_seconds;
     let signal = cancel.clone();
     let work = tokio::task::spawn_blocking(move || {
-        parsed.into_iter().map(|(id, path, cues)| {
-            if signal.is_cancelled() || tokio::time::Instant::now() >= deadline {
-                return json!({"id":id,"path":path,"verdict":"uncertain","reason":"comparison_deadline"});
-            }
-            match cues {
-                Ok(cues) => {
-                    let mut result = matching::compare(&reference, &cues, offset, &signal, deadline);
-                    result["id"] = json!(id);
-                    result["path"] = json!(path);
-                    result
-                }
-                Err(error) => json!({"id":id,"path":path,"verdict":"uncertain","reason":error}),
-            }
-        }).collect::<Vec<_>>()
+        score_candidates(&parsed, &signal, deadline, |cues| {
+            matching::compare(&reference, cues, offset, &signal, deadline)
+        })
     }).await.map_err(|_| SearchError::Runtime("Subtitle matching failed".into()))?;
     Ok(
         json!({"state":if cancel.is_cancelled(){"cancelled"}else if work.iter().any(|r|r["verdict"]=="uncertain"){"partial"}else{"completed"},
@@ -818,6 +842,62 @@ mod tests {
         );
         value["unexpected"] = json!(true);
         assert!(serde_json::from_value::<SubtitleComparisonRequest>(value).is_err());
+    }
+
+    #[test]
+    fn exact_timing_duplicates_share_scoring_and_keep_individual_results() {
+        let windows: Vec<_> = [100.0, 600.0, 1100.0].into_iter()
+            .map(|start| Window { start, end: start + 30.0 }).collect();
+        let cues: Vec<_> = windows.iter().flat_map(|window| (0..30).map(|index| {
+            let start = window.start + index as f64 * 0.91 + (index * 13 % 11) as f64 * 0.012;
+            Cue { start, end: start + 0.5 + (index % 3) as f64 * 0.1 }
+        })).collect();
+        let reference = SubtitleReferenceSamples {
+            evidence_source:"test_fixture",
+            stream_index:1,
+            codec:"subrip".into(),
+            language:None,
+            title:None,
+            duration_seconds:1200.0,
+            windows,
+            cues:cues.clone(),
+        };
+        let candidates: Vec<ParsedCandidate> = (0..8).map(|index| {
+            let shift = if index == 7 { 7.3 } else { 0.0 };
+            (format!("chosen-{index}"), format!("mirror-{index}.srt").into(),
+             Ok(cues.iter().map(|cue| Cue { start:cue.start + shift, end:cue.end + shift }).collect()))
+        }).collect();
+        let signal = CancellationToken::new();
+        let mut measurements = Vec::new();
+        let mut baseline = None;
+        for combined in [false, true, true, false] {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            let started = Instant::now();
+            let mut calls = 0;
+            let mut timing = |cues: &[Cue]| {
+                calls += 1;
+                matching::compare(&reference, cues, 30.0, &signal, deadline)
+            };
+            let results: Vec<_> = if combined {
+                score_candidates(&candidates, &signal, deadline, &mut timing)
+            } else {
+                candidates.iter().map(|(id, path, cues)| {
+                    let mut result = timing(cues.as_ref().unwrap());
+                    result["id"] = json!(id);
+                    result["path"] = json!(path);
+                    result
+                }).collect()
+            };
+            measurements.push((combined,calls,started.elapsed().as_micros()));
+            assert_eq!(calls, if combined { 2 } else { 8 });
+            assert_eq!(results[0]["verdict"], "compatible_samples");
+            assert_eq!(results[7]["verdict"], "constant_offset");
+            if let Some(expected) = &baseline {
+                assert_eq!(&results, expected);
+            }
+            baseline = Some(results);
+        }
+        println!("duplicate_timing_scoring_calls_and_micros={measurements:?}");
     }
 
     #[tokio::test]

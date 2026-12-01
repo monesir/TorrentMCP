@@ -547,3 +547,27 @@ Two separate tool calls took 485 / 449 ms; one combined call took
 480 / 470 ms. This exercises the real tool boundary and partial result
 contract. It does not establish successful cloud comparison, provider
 latency savings or model-turn speed.
+
+### Prepare two selected subtitles and compare them through MCP
+
+A replay client on `ssh pc` used the same generated Matroska reference
+and two selected SRT downloads over HTTPS. Two downloads followed by a
+comparison took three calls and 629 / 601 ms. The combined
+`prepare_subtitles` call took 471 / 494 ms. Both saved the exact
+expected bytes and returned identical candidate evidence, including the
+compatible result and the measured 7.3-second offset. Both charged
+4,961 bytes in two reference reads. This measures the successful local
+reference path with public subtitle HTTPS, without a paid debrid
+account or model inference.
+
+### Reuse the timing calculation for identical cue sequences
+
+Candidates with exactly equal parsed cue timings share one score within
+the same comparison. The result still contains each candidate's ID,
+path, and original verdict. Different timings are still scored separately.
+
+On `ssh pc` an eight-candidate fixture with two distinct cue sequences
+reduced internal scoring calls from eight to two and took 33.750 /
+33.884 ms before versus 8.315 / 8.843 ms after. The complete result
+matched in both modes, including the candidate with a 7.3-second
+offset. All 216 library tests passed and two existing tests were ignored.
