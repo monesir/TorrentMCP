@@ -62,12 +62,13 @@ impl SubtitleExtractRequest {
         Ok(())
     }
 
-    fn selector(&self) -> Result<TrackSelector<'_>, SearchError> {
+    fn selector(&self) -> Result<TrackSelector, SearchError> {
         match (self.stream_index, self.tagged_language.as_deref()) {
             (Some(index @ 0..=10000), None) => Ok(TrackSelector::Index(index)),
-            (None, Some(language)) if language.len() == 2
-                && language.bytes().all(|byte| byte.is_ascii_lowercase()) =>
-                Ok(TrackSelector::TaggedLanguage(language)),
+            (None, Some(language)) => crate::media::normalize_language(language)
+                .filter(|code| code.len() == 2)
+                .map(TrackSelector::TaggedLanguage)
+                .ok_or_else(|| SearchError::InvalidRequest("Use a language code such as en, eng, ar or ara".into())),
             _ => Err(SearchError::InvalidRequest(
                 "Choose exactly one valid stream_index or a two-letter tagged_language such as ar".into()
             )),
@@ -260,7 +261,7 @@ pub fn extract_schema() -> Value {
     json!({"type":"object","properties":{
         "source":source["properties"]["source"],
         "stream_index":{"type":"integer","minimum":0,"maximum":10000,"description":"Exact GLOBAL index from subtitle_tracks, not ordinal within subtitles"},
-        "tagged_language":{"type":"string","pattern":"^[a-z]{2}$","description":"Explicit language for one uniquely tagged subtitle track. Multiple, unsupported, forced or commentary tracks require selection. This reads container tags."},
+        "tagged_language":{"type":"string","pattern":"^[A-Za-z]{2,3}$","description":"Language code such as en, eng, ar or ara for one uniquely tagged subtitle track. Multiple, unsupported, forced or commentary tracks require selection."},
         "output_path":{"type":"string","description":"New .srt/.ass/.ssa path matching embedded codec, existing directory, no overwrite"},
         "limits":{"type":"object","properties":{"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":30},"max_read_bytes":{"type":"integer","minimum":65536,"maximum":134217728,"default":33554432}},"additionalProperties":false}
     },"required":["source","output_path"],"oneOf":[{"required":["stream_index"]},{"required":["tagged_language"]}],"additionalProperties":false})

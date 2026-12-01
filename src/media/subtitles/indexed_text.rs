@@ -202,9 +202,9 @@ fn frame_count(tags: &[u8], uid: u64) -> Result<Option<u64>, SearchError> {
     Ok(count)
 }
 
-pub(super) enum TrackSelector<'a> {
+pub(super) enum TrackSelector {
     Index(u64),
-    TaggedLanguage(&'a str),
+    TaggedLanguage(String),
 }
 
 pub(super) enum Extraction {
@@ -214,7 +214,7 @@ pub(super) enum Extraction {
 
 pub(super) async fn extract(
     gateway: &ReadGateway,
-    selector: TrackSelector<'_>,
+    selector: TrackSelector,
     extension: &str,
 ) -> Result<Extraction, SearchError> {
     let client = reqwest::Client::builder()
@@ -243,7 +243,7 @@ pub(super) async fn extract(
     let track = match selector {
         TrackSelector::Index(index) => selected_track(&tracks, index)?
             .ok_or_else(|| failure("reference_stream_missing"))?,
-        TrackSelector::TaggedLanguage(language) => match tagged_track(&tracks, language)? {
+        TrackSelector::TaggedLanguage(language) => match tagged_track(&tracks, &language)? {
             TaggedTrack::Unique(track) => track,
             TaggedTrack::NeedsSelection(value) => return Ok(Extraction::NeedsSelection(value)),
         },

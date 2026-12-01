@@ -37,16 +37,17 @@ pub(super) fn planned_aria2_target(args: &Value) -> Result<PathBuf, &'static str
             .filename
             .ok_or("on_completion requires an explicit filename")?,
         Reference::Cloud { .. } => {
-            if request.filename.is_some() {
-                return Err("on_completion uses the selected provider filename");
-            }
             let Some([path]) = request.paths else {
                 return Err("on_completion requires exactly one selected provider file");
             };
-            path.as_str()
+            let name = path.as_str()
                 .and_then(|path| path.rsplit('/').next())
                 .filter(|name| !name.is_empty())
-                .ok_or("on_completion requires a selected provider filename")?
+                .ok_or("on_completion requires a selected provider filename")?;
+            if request.filename.is_some_and(|requested| requested != name) {
+                return Err("on_completion filename must match the selected provider basename");
+            }
+            name
         }
         _ => {
             return Err(
@@ -664,6 +665,8 @@ mod tests {
             invalid["selection"] = selection;
             assert!(planned_aria2_target(&invalid).is_err());
         }
+        input["filename"] = json!("E01 & E02.mkv");
+        assert_eq!(planned_aria2_target(&input).unwrap(), root.path().join("E01 _ E02.mkv"));
         input["filename"] = json!("different.mkv");
         assert!(planned_aria2_target(&input).is_err());
         input.as_object_mut().unwrap().remove("filename");

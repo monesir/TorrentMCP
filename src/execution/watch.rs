@@ -614,6 +614,11 @@ mod tests {
             value.as_object().unwrap(), &target, &bridge, &path("ffprobe.exe"),
         );
         assert!(parse(&args).unwrap().requested());
+        let mut equivalent = args.clone();
+        equivalent["embedded_reference"]["tagged_language"] = json!("eng");
+        assert!(parse(&equivalent).unwrap().requested());
+        equivalent["embedded_reference"]["stream_index"] = json!(0);
+        assert!(parse(&equivalent).is_err());
         let mut repeated = args.clone();
         repeated["sync_jobs"][0]["reference_subtitle_path"] = json!(path("reference.srt"));
         assert!(parse(&repeated).unwrap().requested());
