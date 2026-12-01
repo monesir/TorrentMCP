@@ -346,6 +346,19 @@ public class Launcher {
     calls = [event["item"] for event in events if event["type"] == "item.completed"
              and event.get("item", {}).get("type") == "mcp_tool_call"]
     tools = [item["tool"] for item in calls]
+    required_tools = {
+        "before": ["download", "download_watch", "subtitle_tracks", "subtitle_extract", "subtitle_sync"],
+        "after": ["download", "download_watch", "subtitle_extract", "subtitle_sync"],
+        "fused": ["download", "download_watch"],
+        "single": ["download"],
+    }[args.mode]
+    route_verified = [name for name in tools if name != "execution_status"] == required_tools
+    turn_events = [event for event in events if event["type"] == "turn.completed"]
+    usage = {}
+    for event in turn_events:
+        for field, count in event.get("usage", {}).items():
+            if type(count) is int and count >= 0:
+                usage[field] = usage.get(field, 0) + count
     receipts = [call_result(item) for item in calls if item["tool"] in ("download_watch", "execution_status")]
     receipts.extend(call_result(item).get("watcher", {}) for item in calls if item["tool"] == "download")
     terminal_watch = next((row for row in reversed(receipts) if row.get("completion_confirmed")), {})
@@ -365,7 +378,8 @@ public class Launcher {
                 if line and not line.isdecimal() and "-->" not in line]
     same_dialogue = fixed.exists() and dialogue(fixed) == dialogue(original)
     audit = {"mode":args.mode,"client":args.client,"binary_sha256":sha(server),"elapsed_ms":elapsed,
-             "agent_turns":sum(event["type"] == "turn.completed" for event in events) if args.client == "agent" else None,
+             "agent_turns":len(turn_events) if args.client == "agent" else None,
+             "agent_reported_token_usage":usage or None,"route_verified":route_verified,
              "tool_calls":len(tools),"dependent_tool_steps":len(tools),"tools":tools,
              "result_json_bytes":sum(len(json.dumps(call_result(item), ensure_ascii=False,
                                                     separators=(",", ":")).encode()) for item in calls),
@@ -378,7 +392,7 @@ public class Launcher {
              "cues":len(actual_times),"original_preserved":sha(original)==source_hash,"exit":client_exit}
     (out / "audit.json").write_text(json.dumps(audit, indent=2), encoding="utf-8")
     print(json.dumps(audit))
-    return 0 if all([client_exit == 0, audit["same_video"], download_verified,
+    return 0 if all([client_exit == 0, route_verified, audit["same_video"], download_verified,
                      len(requests) == 1, audit["reference_created"], same_dialogue,
                      not args.provider_fixture or provider_requests == ["mylist", "requestdl"],
                      max_error is not None and max_error <= 2, audit["original_preserved"]]) else 1

@@ -584,3 +584,36 @@ The complete JSON verdicts matched. The batch took 714 / 747 ms
 before and 233 / 238 ms after in the debug fixture. All 216 library
 checks in that build passed, including the paired comparison, with
 two existing ignored tests.
+
+### Paired TorBox delivery and subtitle timing with Codex CLI
+
+An authenticated Codex CLI on `ssh pc` executed both routes against
+the same fixture-only binary, exact provider file, source MKV, and
+100-cue Arabic SRT. The TorBox lookup and link endpoints were
+controlled. aria2 downloaded through HTTPS and the real watcher
+verified the bytes before extracting the English reference and
+synchronizing the Arabic subtitle. The benchmark prompts specified
+which route to use. The six-second fixture transfer was identical.
+
+| Metric | Separate tools | Completion plan |
+| --- | ---: | ---: |
+| MCP calls and dependent tool steps | 6 per run | 1 per run |
+| User-facing turns reported by the CLI | 1 per run | 1 per run |
+| End-to-end wall time | 53.890 / 50.344 s | 38.172 / 34.828 s |
+| Sum of tool-result JSON | 6,147 / 6,148 bytes | 5,004 / 5,015 bytes |
+| CLI-reported input tokens, including cached tokens | 231,212 / 220,134 | 78,707 / 78,835 |
+
+The two-sample midpoint moved from 52.117 to 36.500 seconds, a
+29.97% reduction. MCP calls fell 83.33%. The CLI exposes one top-level
+turn for each run. It does not expose inference-round counts as a
+separate metric. All four runs preserved the original inputs,
+delivered identical video and synchronized SRT bytes, and measured a
+1 ms maximum error over 200 cue boundaries. The one lookup, one
+selected link request and one media fetch were constant. This
+exercises a real agent and synthetic TorBox responses. The paid
+provider service, Antigravity, and freeform release search are outside
+this comparison.
+
+Audits are under `download-subtitle-provider-agent-2` on the test host.
+The verifier checks the required tool sequence and reports the CLI's
+aggregate token counters when the client exposes them.
