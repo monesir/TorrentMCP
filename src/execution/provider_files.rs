@@ -513,7 +513,7 @@ impl<'a> Request<'a> {
             id
         };
         let data = torbox_status(transport, &id).await?;
-        let status = Transfer::decode(&id, &data)?;
+        let status = Transfer::decode_for_file(&id, &data, self.file_id)?;
         if let Some(expected) = self.info_hash_v1
             && !status.hash.as_str().is_some_and(|actual| actual.eq_ignore_ascii_case(expected))
         {
@@ -759,7 +759,7 @@ fn manifest<'a>(value: &'a Value, field: &str) -> ProviderResult<&'a [Value]> {
     })
 }
 
-fn public_file(id: &Value, path: &Value, size: &Value, selected: bool) -> ProviderResult<Value> {
+fn file_fields<'a>(id: &Value, path: &'a Value) -> ProviderResult<(String, &'a str)> {
     let id = id_text(id)
         .filter(|id| !id.is_empty())
         .ok_or("Provider returned no file identity")?;
@@ -767,6 +767,11 @@ fn public_file(id: &Value, path: &Value, size: &Value, selected: bool) -> Provid
         .as_str()
         .filter(|path| !path.is_empty() && !path.contains(['\0', '\r', '\n']))
         .ok_or("Invalid provider response")?;
+    Ok((id, path))
+}
+
+fn public_file(id: &Value, path: &Value, size: &Value, selected: bool) -> ProviderResult<Value> {
+    let (id, path) = file_fields(id, path)?;
     Ok(json!({"id":id,"path":path,"size_bytes":size,"selected":selected}))
 }
 
@@ -853,6 +858,14 @@ struct Transfer<'a> {
 
 impl<'a> Transfer<'a> {
     fn decode(id: &str, value: &'a Value) -> ProviderResult<Self> {
+        Self::decode_for_file(id, value, None)
+    }
+
+    fn decode_for_file(
+        id: &str,
+        value: &'a Value,
+        selected_file: Option<&str>,
+    ) -> ProviderResult<Self> {
         let matches_id = |value: &Value| id_text(&value["id"]).as_deref() == Some(id);
         let value = if let Some(rows) = value.as_array() {
             let mut matches = rows.iter().filter(|row| matches_id(row));
@@ -880,11 +893,30 @@ impl<'a> Transfer<'a> {
         if files.len() > 10000 {
             return Err("Provider manifest exceeds limit");
         }
-        let files = files
-            .iter()
-            .map(|file| public_file(&file["id"], &file["name"], &file["size"], true))
-            .collect::<ProviderResult<Vec<_>>>()?;
-        unique_ids(&files)?;
+        let files = if let Some(selected) = selected_file.filter(|_| ready) {
+            // Validate every row, including unrelated IDs, but materialize
+            // only the requested file when generating an exact download link.
+            let mut selected_entry = Vec::new();
+            let mut seen = HashSet::with_capacity(files.len());
+            let mut duplicates = false;
+            for file in files {
+                let (id, path) = file_fields(&file["id"], &file["name"])?;
+                if id == selected {
+                    selected_entry.push(json!({"id":id,"path":path,"size_bytes":file["size"],"selected":true}));
+                }
+                duplicates |= !seen.insert(id);
+            }
+            if duplicates {
+                return Err("Provider returned duplicate file identities");
+            }
+            selected_entry
+        } else {
+            let public = files.iter()
+                .map(|file| public_file(&file["id"], &file["name"], &file["size"], true))
+                .collect::<ProviderResult<Vec<_>>>()?;
+            unique_ids(&public)?;
+            public
+        };
         Ok(Self {
             state,
             hash: &value["hash"],
@@ -1041,6 +1073,34 @@ mod tests {
 
     fn envelope(value: Value) -> Value {
         json!({"success":true,"data":value})
+    }
+
+    #[test]
+    fn exact_torbox_resolution_validates_every_file_without_materializing_the_pack() {
+        let mut transfer = ready();
+        transfer["files"] = json!((0..8000).map(|id| {
+            json!({"id":id,"name":format!("Season/E{id:04}.mkv"),"size":6791})
+        }).collect::<Vec<_>>());
+        let mut timings = Vec::new();
+        for exact in [false, true, true, false] {
+            let started = std::time::Instant::now();
+            let decoded = Transfer::decode_for_file("19", &transfer, exact.then_some("7977")).unwrap();
+            let file = exact_file(&decoded.files, "7977").unwrap();
+            timings.push((exact, decoded.files.len(), started.elapsed().as_micros()));
+            assert_eq!(file, &json!({"id":"7977","path":"Season/E7977.mkv","size_bytes":6791,"selected":true}));
+            assert_eq!(decoded.files.len(), if exact { 1 } else { 8000 });
+        }
+        let mut invalid = transfer.clone();
+        invalid["files"][1]["id"] = json!("0");
+        assert_eq!(Transfer::decode_for_file("19", &invalid, Some("7977")).err(),
+                   Transfer::decode("19", &invalid).err());
+        invalid["files"][1]["name"] = json!("bad\npath");
+        assert_eq!(Transfer::decode_for_file("19", &invalid, Some("7977")).err(),
+                   Transfer::decode("19", &invalid).err());
+        transfer["download_finished"] = json!(false);
+        let pending = Transfer::decode_for_file("19", &transfer, Some("7977")).unwrap();
+        assert_eq!(pending.files.len(), 8000);
+        println!("torbox_manifest_materialized_and_micros={timings:?}");
     }
 
     #[tokio::test]

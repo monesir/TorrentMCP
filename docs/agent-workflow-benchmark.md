@@ -617,3 +617,14 @@ this comparison.
 Audits are under `download-subtitle-provider-agent-2` on the test host.
 The verifier checks the required tool sequence and reports the CLI's
 aggregate token counters when the client exposes them.
+
+### Materialize only the resolved entry in a ready TorBox manifest
+
+Exact TorBox link resolution validates every manifest row and rejects
+duplicate identities, then materializes just the selected file. Full
+catalogs and pending-transfer receipts still include all entries. On
+`ssh pc` the same 8,000-file manifest took 41.918 / 43.805 ms when
+materializing all rows and 11.469 / 12.049 ms for the selected row.
+The selected record and malformed-manifest outcomes matched. This
+measures manifest processing without provider requests. All 217
+library tests passed with two pre-existing ignored tests.
