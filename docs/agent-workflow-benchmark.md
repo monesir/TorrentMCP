@@ -778,6 +778,30 @@ Reproduce with `--provider-read-delay-ms 650 --inline-owned-episode
 The audits are in `single-delay-serial` and `single-delay-parallel`
 under the same remote fixture root.
 
+### Reuse the exact target in the owned-episode request
+
+With `d10fc8a`, the agent can reuse its one search target with
+`owned_episode_files:true`. The field also accepts the explicit
+TorBox episode-filter shape seen in the earlier agent run. A target
+spanning multiple episodes still needs an explicit single selection.
+
+In a same-prompt retest with the normal Codex context, the agent used
+eight calls and took 82.125 s. It retried a malformed bare range and
+a wait above the 20-second limit. It still fetched and synchronized the
+correct file. The lean-client retest took 66.484 s and three calls
+through `search`, `provider_files` and `download`. Both tests used
+the same inputs, selected the verified cached episode, and produced
+the same video bytes and Arabic subtitle with 1 ms maximum error.
+The client settings differed between those two runs.
+
+The standalone cache check also accepts equivalent candidate indices
+and a copied release label. When callers supply a v1 hash beside its
+reference, the two must agree. The loopback provider test confirms
+that a duplicate identity still produces one lookup, and the
+conflict test rejects a mismatched hash before contacting TorBox.
+On `ssh pc`, the library suite passed 223 tests with two
+pre-existing ignored tests.
+
 ### Implemented workflow changes
 
 The table counts distinct changes in the agent path or its runtime.
@@ -835,3 +859,5 @@ wall-time figures are available where listed.
 | 50–52 | Accept a singleton search episode, an exact height such as 1080p, and one compound Blu-ray Remux condition | `d88913b` |
 | 53–54 | Accept a matching provider basename and equivalent language tags in the watcher | `1a3d3bb` |
 | 55 | Overlap the shared-cache check and the explicitly requested owned-episode read | `daf45bd` |
+| 56 | Reuse the exact search target for owned episode evidence and accept equivalent explicit TorBox selectors | `d10fc8a` |
+| 57 | Accept equivalent standalone cache candidate records while checking duplicate identities | `b51e099` |
