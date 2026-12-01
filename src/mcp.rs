@@ -13,7 +13,7 @@ mod preferences;
 use crate::{
     SearchError, SearchSource,
     agent::{AgentRequest, AgentResponse, AgentStatus, execute_with_pool},
-    torrent::{TorrentPool, TorrentRuntime},
+    torrent::{TorrentPool, TorrentRuntime, coverage::EpisodeFileFilter},
 };
 use futures_util::{StreamExt, stream};
 use serde_json::{Map, Value, json};
@@ -423,11 +423,10 @@ impl Shared {
             Some(Value::String(v)) if v == "full" => View::Full,
             Some(_) => return tool_error("view must be \"compact\" or \"full\""),
         };
-        use crate::torrent::coverage::EpisodeFileFilter;
         let owned_episode_files = if tool == "search" {
-            match arguments.remove("owned_episode_files").map(serde_json::from_value).transpose() {
+            match take_owned_episode_filter(&mut arguments) {
                 Ok(filter) => filter,
-                Err(_) => return tool_error("owned_episode_files expects a single episode and optional season"),
+                Err(error) => return tool_error(error),
             }
         } else {
             None
@@ -552,6 +551,38 @@ impl Shared {
 enum View {
     Compact,
     Full,
+}
+
+fn take_owned_episode_filter(
+    arguments: &mut Map<String, Value>,
+) -> Result<Option<EpisodeFileFilter>, &'static str> {
+    let Some(request) = arguments.remove("owned_episode_files") else {
+        return Ok(None);
+    };
+    let invalid = "Use owned_episode_files=true for a single search target episode, or provide {season,episode}";
+    let filter = match request {
+        Value::Bool(false) => return Ok(None),
+        Value::Bool(true) => {
+            let target = arguments.get("analysis").and_then(|analysis| analysis.get("target"));
+            let target = target.cloned()
+                .and_then(|target| serde_json::from_value::<crate::analysis::SearchTarget>(target).ok())
+                .ok_or(invalid)?;
+            let range = target.episodes.filter(|range| range.start == range.end).ok_or(invalid)?;
+            return Ok(Some(EpisodeFileFilter { season: target.season, episode: range.start }));
+        }
+        Value::Object(mut fields) => {
+            if fields.remove("service").is_some_and(|service| service != "torbox") {
+                return Err("Owned episode evidence supports TorBox transfers");
+            }
+            match fields.remove("episode_filter") {
+                Some(filter) if fields.is_empty() => filter,
+                Some(_) => return Err(invalid),
+                None => Value::Object(fields),
+            }
+        }
+        _ => return Err(invalid),
+    };
+    serde_json::from_value(filter).map(Some).map_err(|_| invalid)
 }
 
 fn take_view(mut arguments: Value) -> Result<(Value, View), &'static str> {
@@ -777,6 +808,8 @@ fn build_tool_definitions() -> Value {
     });
     let languages = "ISO 639-1 codes such as en, ja, ar.";
     let filters = crate::analysis::filters::schema();
+    let mut owned_filter = EpisodeFileFilter::schema();
+    owned_filter["properties"]["service"] = json!({"const":"torbox"});
     let mut constraints = filters.clone();
     constraints["description"] = json!(
         "Evaluate constraints while retaining matching, excluded and uncertain results. Use analysis.filters to return matches only."
@@ -905,7 +938,7 @@ fn build_tool_definitions() -> Value {
         {
             "name": "search",
             "title": "Search torrents",
-            "description": "Find public releases. Put mandatory conditions in analysis.filters. For 1080p Blu-ray Remux use resolutions:[1080], release_sources:[\"bluray\"], formats:[\"remux\"]. analysis.constraints retains nonmatches for comparison. Keep the compact default for choosing a release. An episode can come from a pack: search title and season and set analysis.target.episodes. For verified shared TorBox hits use cache.mode only. When looking for an episode in an existing TorBox transfer, owned_episode_files attaches candidate paths and references in one reply. Choose the exact file yourself.",
+            "description": "Find public releases. Put mandatory conditions in analysis.filters. For 1080p Blu-ray Remux use resolutions:[1080], release_sources:[\"bluray\"], formats:[\"remux\"]. analysis.constraints retains nonmatches for comparison. Keep the compact default for choosing a release. An episode can come from a pack: search title and season and set analysis.target.episodes. For verified shared TorBox hits use cache.mode only. For a named episode from an existing TorBox transfer, set owned_episode_files:true to include candidate paths. Choose the exact file yourself.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -913,7 +946,12 @@ fn build_tool_definitions() -> Value {
                     "analysis": analysis,
                     "limits": search_limits,
                     "cache": crate::torbox_cache::search_schema(),
-                    "owned_episode_files": crate::torrent::coverage::EpisodeFileFilter::schema(),
+                    "owned_episode_files":{
+                        "description":"true uses the exact episode in analysis.target; or specify an episode filter.",
+                        "oneOf":[{"type":"boolean"},owned_filter,
+                            {"type":"object","properties":{"service":{"const":"torbox"},
+                                "episode_filter":EpisodeFileFilter::schema()},
+                             "required":["episode_filter"],"additionalProperties":false}]},
                     "view": view,
                     "max_results": max_results
                 },
@@ -1497,6 +1535,25 @@ mod output_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owned_episode_search_reuses_only_an_exact_target_or_an_explicit_torbox_filter() {
+        let mut args = json!({"analysis":{"target":{"title":"Example","season":2,"episodes":[1]}}});
+        let parse = |args: &mut Value| take_owned_episode_filter(args.as_object_mut().unwrap());
+        args["owned_episode_files"] = json!(true);
+        let filter = parse(&mut args).unwrap().unwrap();
+        assert_eq!((filter.season, filter.episode), (Some(2), 1));
+        args["owned_episode_files"] = json!({"service":"torbox","episode_filter":{"season":2,"episode":1}});
+        let filter = parse(&mut args).unwrap().unwrap();
+        assert_eq!((filter.season, filter.episode), (Some(2), 1));
+        args["owned_episode_files"] = json!({"service":"premiumize","season":2,"episode":1});
+        assert!(parse(&mut args).is_err());
+        args["analysis"]["target"]["episodes"] = json!({"start":1,"end":2});
+        args["owned_episode_files"] = json!(true);
+        assert!(parse(&mut args).is_err());
+        args["owned_episode_files"] = json!(false);
+        assert!(parse(&mut args).unwrap().is_none());
+    }
 
     #[test]
     fn compact_catalog_keeps_sidecars_and_their_sizes_separate_from_video_limit() {
