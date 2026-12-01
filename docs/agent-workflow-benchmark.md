@@ -756,6 +756,28 @@ still counting every attempt in the timing and call totals. Raw
 events are in `before-exact-same-prompt` and
 `single-exact-same-prompt` under `full-workflow-agent-2` on the PC.
 
+### Overlap the two independent TorBox reads
+
+The account manifest read and shared-cache check now overlap when an
+owned episode is requested and public candidates have usable hashes.
+The cache result still determines which public candidates are shown.
+The episode evidence is attached after filtering and limiting results.
+
+With 650 ms of controlled latency on each provider read, a Codex pair
+on `ssh pc` took 1,375 ms for search with serial reads and 734 ms
+with overlapping reads, a 46.6% reduction for that tool call. The
+fixture observed overlapping request windows only in the new build.
+Full wall time was 56.157 s and 48.532 s. Each run used two calls
+and one user-facing turn, selected the same cached episode and
+delivered byte-identical video and Arabic subtitle results. This
+test controls provider delay. The agent's own timing can still vary
+between runs.
+
+Reproduce with `--provider-read-delay-ms 650 --inline-owned-episode
+--lean-agent`, paired against the serial and concurrent builds.
+The audits are in `single-delay-serial` and `single-delay-parallel`
+under the same remote fixture root.
+
 ### Implemented workflow changes
 
 The table counts distinct changes in the agent path or its runtime.
@@ -812,3 +834,4 @@ wall-time figures are available where listed.
 | 49 | Attach ready, owned episode file evidence to public search | `fff2f85` |
 | 50–52 | Accept a singleton search episode, an exact height such as 1080p, and one compound Blu-ray Remux condition | `d88913b` |
 | 53–54 | Accept a matching provider basename and equivalent language tags in the watcher | `1a3d3bb` |
+| 55 | Overlap the shared-cache check and the explicitly requested owned-episode read | `daf45bd` |
