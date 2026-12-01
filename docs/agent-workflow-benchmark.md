@@ -532,3 +532,18 @@ results were identical. The debug-build batch took 105 / 104 ms before
 and 87 / 91 ms after. All 216 library checks in that build passed,
 including the paired comparison, with two pre-existing ignored tests.
 This measures scoring time and no model or network latency.
+
+#### MCP verification with a provider unavailable
+
+A replay client called the actual MCP executable on `ssh pc` with an
+empty isolated provider profile. In four alternating runs, the selected
+synthetic WebVTT downloaded over HTTPS and its bytes matched the
+independently expected file. Both routes returned the identical
+`Provider API key is not configured` error for the cloud reference.
+The combined route returned a partial result containing that error
+and the original successful download receipt.
+
+Two separate tool calls took 485 / 449 ms; one combined call took
+480 / 470 ms. This exercises the real tool boundary and partial result
+contract. It does not establish successful cloud comparison, provider
+latency savings or model-turn speed.
