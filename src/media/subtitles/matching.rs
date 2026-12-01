@@ -1,7 +1,6 @@
 //! Match speech intervals and cue onsets together; ambiguous timing remains unknown.
 use super::{Cue, SubtitleReferenceSamples, Window};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
@@ -144,16 +143,30 @@ fn fit(reference: &SampleWindow<'_>, all: &[Cue], scale: f64, max_offset: f64) -
             end: c.end * scale,
         })
         .collect::<Vec<_>>();
-    let mut votes = HashMap::<i32, usize>::new();
+    // Both onset lists are ordered. Keep the candidate range that can
+    // vote for a permitted offset and count in the bounded 100 ms bins.
+    let bin_limit = (max_offset * 10.0).round() as i32;
+    let mut votes = vec![0; (2 * bin_limit + 1) as usize];
+    let (mut first, mut last) = (0, 0);
     for r in &reference.onsets {
-        for c in &candidate {
-            let delta = r.start - c.start;
-            if delta.abs() <= max_offset {
-                *votes.entry((delta * 10.0).round() as i32).or_default() += 1;
-            }
+        while first < candidate.len() && r.start - candidate[first].start > max_offset {
+            first += 1;
+        }
+        last = last.max(first);
+        while last < candidate.len() && r.start - candidate[last].start >= -max_offset {
+            last += 1;
+        }
+        for c in &candidate[first..last] {
+            let bin = ((r.start - c.start) * 10.0).round() as i32;
+            votes[(bin + bin_limit) as usize] += 1;
         }
     }
-    let mut peaks = votes.into_iter().collect::<Vec<_>>();
+    let mut peaks = votes
+        .into_iter()
+        .enumerate()
+        .filter(|&(_, count)| count > 0)
+        .map(|(index, count)| (index as i32 - bin_limit, count))
+        .collect::<Vec<_>>();
     peaks.sort_by(|a, b| {
         b.1.cmp(&a.1)
             .then_with(|| a.0.abs().cmp(&b.0.abs()))

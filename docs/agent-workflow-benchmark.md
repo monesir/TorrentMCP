@@ -571,3 +571,16 @@ reduced internal scoring calls from eight to two and took 33.750 /
 33.884 ms before versus 8.315 / 8.843 ms after. The complete result
 matched in both modes, including the candidate with a 7.3-second
 offset. All 216 library tests passed and two existing tests were ignored.
+
+### Restrict subtitle offset voting to feasible cue pairs
+
+The matcher advances through ordered candidate onsets and counts only
+pairs within the requested time range. It keeps the 100 ms rounding,
+ranking, tie-breaks, and all downstream timing checks.
+
+On `ssh pc` the old and new scoring code ran against the same 40 cases,
+including five maximum-offset limits between 1 and 120 seconds.
+The complete JSON verdicts matched. The batch took 714 / 747 ms
+before and 233 / 238 ms after in the debug fixture. All 216 library
+checks in that build passed, including the paired comparison, with
+two existing ignored tests.
