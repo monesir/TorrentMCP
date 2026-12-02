@@ -49,13 +49,16 @@ pub fn magnet_from_hash(hash: &str, title: &str) -> String {
 static HASH_SEGMENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^/([0-9A-Fa-f]{40})(?:/|$)").unwrap());
 static HASH_FILE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"/(?:torrent|download)/([0-9A-Fa-f]{40})(?:\.torrent)?$").unwrap()
+    Regex::new(r"/(?:torrent|download)/([0-9A-Fa-f]{40})(?i:\.torrent)?$").unwrap()
 });
 
 /// The v1 infohash embedded in an HTTP reference, in lowercase hex.
 pub fn info_hash_in_url(uri: &str) -> Option<String> {
     let parsed = Url::parse(uri).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https") {
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
         return None;
     }
     let path = parsed.path();
@@ -67,7 +70,18 @@ pub fn info_hash_in_url(uri: &str) -> Option<String> {
 
 /// True when the HTTP reference names the .torrent file itself rather than a page.
 pub fn is_torrent_file_url(uri: &str) -> bool {
-    Url::parse(uri).is_ok_and(|parsed| parsed.path().ends_with(".torrent"))
+    Url::parse(uri).is_ok_and(|parsed| {
+        matches!(parsed.scheme(), "http" | "https")
+            && parsed.path().rsplit_once('.').is_some_and(|(_, extension)| {
+                extension.eq_ignore_ascii_case("torrent")
+            })
+    })
+}
+
+fn urn_payload<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    value.get(..prefix.len())
+        .filter(|actual| actual.eq_ignore_ascii_case(prefix))
+        .and_then(|_| value.get(prefix.len()..))
 }
 
 pub fn parse_reference(uri: &str, source_id: &str) -> Result<TorrentReference, SearchError> {
@@ -79,12 +93,12 @@ pub fn parse_reference(uri: &str, source_id: &str) -> Result<TorrentReference, S
     match parsed.scheme() {
         "magnet" => {
             let mut info_hash_v1 = None;
-            let mut has_identity = false;
+            let mut info_hash_v2 = None;
             for (key, value) in parsed.query_pairs() {
                 if key != "xt" {
                     continue;
                 }
-                if let Some(hash) = value.strip_prefix("urn:btih:") {
+                if let Some(hash) = urn_payload(&value, "urn:btih:") {
                     let normalized =
                         if hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
                             Some(hash.to_ascii_lowercase())
@@ -106,12 +120,18 @@ pub fn parse_reference(uri: &str, source_id: &str) -> Result<TorrentReference, S
                         return Err(SearchError::Runtime("Conflicting magnet identities".into()));
                     }
                     info_hash_v1 = Some(hash);
-                    has_identity = true;
-                } else if let Some(hash) = value.strip_prefix("urn:btmh:1220") {
-                    has_identity |= hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit());
+                } else if let Some(hash) = urn_payload(&value, "urn:btmh:1220") {
+                    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(SearchError::Runtime("Invalid magnet v2 infohash".into()));
+                    }
+                    let hash = hash.to_ascii_lowercase();
+                    if info_hash_v2.as_ref().is_some_and(|previous| previous != &hash) {
+                        return Err(SearchError::Runtime("Conflicting magnet identities".into()));
+                    }
+                    info_hash_v2 = Some(hash);
                 }
             }
-            if !has_identity {
+            if info_hash_v1.is_none() && info_hash_v2.is_none() {
                 return Err(SearchError::Runtime(
                     "Magnet has no supported torrent identity".into(),
                 ));
@@ -198,5 +218,40 @@ mod tests {
         ] {
             assert!(parse_reference(uri, "source").is_err(), "{uri}");
         }
+    }
+
+    #[test]
+    fn accepts_mixed_case_btih_urns() {
+        let uri = "magnet:?xt=URN:bTiH:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let TorrentReference::Magnet { info_hash_v1, .. } = parse_reference(uri, "fixture").unwrap()
+        else { panic!("expected magnet") };
+        assert_eq!(info_hash_v1.unwrap(), "a".repeat(40));
+    }
+
+    #[test]
+    fn validates_each_v2_identity_in_hybrid_magnets() {
+        let v1 = "a".repeat(40);
+        let v2 = "b".repeat(64);
+        let hybrid = format!("magnet:?xt=urn:btih:{v1}&xt=URN:BTMH:1220{v2}");
+        assert!(parse_reference(&hybrid, "fixture").is_ok());
+        assert!(parse_reference(&format!("{hybrid}&xt=urn:btmh:1220bad"), "fixture").is_err());
+        assert!(parse_reference(&format!("{hybrid}&xt=urn:btmh:1220{}", "c".repeat(64)), "fixture").is_err());
+    }
+
+    #[test]
+    fn detects_uppercase_torrent_extensions_on_web_urls_only() {
+        let hash = "a".repeat(40);
+        let uri = format!("https://example.test/download/{hash}.TORRENT?token=fixture");
+        assert!(is_torrent_file_url(&uri));
+        assert_eq!(info_hash_in_url(&uri), Some(hash));
+        assert!(!is_torrent_file_url("file:///tmp/example.torrent"));
+        assert!(!is_torrent_file_url("https://example.test/page?name=file.torrent"));
+    }
+
+    #[test]
+    fn does_not_infer_hashes_from_password_bearing_urls() {
+        let uri = format!("https://user:password@example.test/download/{}.torrent", "c".repeat(40));
+        assert!(parse_reference(&uri, "fixture").is_err());
+        assert_eq!(info_hash_in_url(&uri), None);
     }
 }

@@ -142,6 +142,14 @@ fn label(value: &Value) -> Option<String> {
 
 fn date(value: &Value) -> Option<&str> {
     let raw = value.as_str()?;
+    if raw.len() != 10
+        || !raw.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        })
+    {
+        return None;
+    }
     chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()?;
     Some(raw)
 }
@@ -175,12 +183,15 @@ fn kitsu_identity(data: &Value) -> Option<Value> {
         .ok()
         .filter(|&id| id > 0)?;
     let attrs = data.get("attributes")?;
-    let title = label(&attrs["canonicalTitle"])?;
-    let start = date(&attrs["startDate"]);
     let title_variants = attrs["titles"]
         .as_object()
         .into_iter()
         .flat_map(|titles| titles.values());
+    let title = label(&attrs["canonicalTitle"])
+        .or_else(|| label(&attrs["titles"]["en"]))
+        .or_else(|| label(&attrs["titles"]["en_jp"]))
+        .or_else(|| title_variants.clone().find_map(label))?;
+    let start = date(&attrs["startDate"]);
     let short_titles = attrs["abbreviatedTitles"].as_array().into_iter().flatten();
     let alternatives = aliases(&title, title_variants.chain(short_titles).filter_map(label));
     Some(
@@ -243,6 +254,7 @@ fn season_rows(body: Value) -> ApiResult {
             "episode_count_basis":"tvmaze_episode_order","first_aired":date(&row["premiereDate"])}),
         );
     }
+    seasons.sort_by_key(|row| row["number"].as_u64());
     Ok(json!(seasons))
 }
 
@@ -451,6 +463,24 @@ pub(crate) fn schema() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kitsu_keeps_alternate_titles_when_canonical_is_missing() {
+        let entry = json!({"type":"anime","id":"17","attributes":{
+            "canonicalTitle":" ", "titles":{"en":"Readable title","ja_jp":"作品"}
+        }});
+        let result = kitsu_identity(&entry).unwrap();
+        assert_eq!(result["title"], "Readable title");
+        assert_eq!(result["aliases"], json!(["作品"]));
+    }
+
+    #[test]
+    fn catalog_dates_are_iso_shaped_and_seasons_are_ordered() {
+        assert_eq!(date(&json!("2024-1-2")), None);
+        assert_eq!(date(&json!("2024-02-29")), Some("2024-02-29"));
+        let seasons = season_rows(json!([{"id":7,"number":2},{"id":4,"number":1}])).unwrap();
+        assert_eq!(seasons[0]["number"], 1);
+    }
 
     #[test]
     fn anime_parts_stay_separate_and_do_not_invent_a_season_or_imdb_id() {

@@ -131,12 +131,15 @@ fn bits_per_pixel_per_frame(stream: &MediaStream, bitrate: u64) -> Option<f64> {
         .then_some(bitrate as f64 / (pixels * frames))
 }
 
-static HEIGHT_CHANNELS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b[2-9]\.[01]\.[2-9]\b").unwrap());
-
 fn channels(layout: &str) -> Option<u64> {
-    let (base, lfe) = layout.split_once('.')?;
-    Some(base.parse::<u64>().ok()? + lfe.parse::<u64>().ok()?)
+    let mut parts = layout.split('.');
+    let base = parts.next()?.parse::<u64>().ok()?;
+    let lfe = parts.next()?.parse::<u64>().ok()?;
+    let height = parts.next().map_or(Some(0), |part| part.parse().ok())?;
+    if parts.next().is_some() {
+        return None;
+    }
+    base.checked_add(lfe)?.checked_add(height)
 }
 
 fn language_mismatches(
@@ -222,8 +225,7 @@ impl MediaInspectionReport {
         if UPSCALE.is_match(filename) {
             checks.push(QualityAnomalyFlag::UpscaleDeclaredInFilename);
         }
-        if !HEIGHT_CHANNELS.is_match(filename)
-            && let Some(claimed) = quality.audio_channels.as_deref().and_then(channels)
+        if let Some(claimed) = quality.audio_channels.as_deref().and_then(channels)
             && let Some(observed) = self
                 .streams
                 .iter()
@@ -265,6 +267,19 @@ impl MediaInspectionReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_height_speaker_layouts_to_channel_totals() {
+        assert_eq!(channels("7.1.4"), Some(12));
+        assert_eq!(channels("5.1.2"), Some(8));
+        assert_eq!(channels("5.1"), Some(6));
+        assert_eq!(channels("5.1.2.4"), None);
+        let raw = json!({"streams":[{"index":0,"codec_type":"audio","channels":6}]});
+        let mut report = build_report(raw, &StreamSelection::default(), 10, "local_file").unwrap();
+        report.check_filename("Film.1080p.TrueHD.7.1.4.Atmos.mkv");
+        assert!(report.quality_anomaly_flags.iter().any(|flag| matches!(flag,
+            QualityAnomalyFlag::FilenameAudioChannelsMismatch { claimed_channels:12, .. })));
+    }
     use crate::media::{StreamSelection, report::build_report};
     use serde_json::json;
 

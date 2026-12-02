@@ -197,20 +197,19 @@ pub(crate) async fn response_data(request: RequestBuilder) -> Result<Value, Erro
 }
 
 fn transfer_id(value: &Value) -> Option<String> {
-    if let Some(id) = value.as_u64() {
-        return Some(id.to_string());
-    }
-    value
-        .as_str()
-        .filter(|id| !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()))
-        .map(str::to_owned)
+    let id = value.as_u64().or_else(|| {
+        value.as_str()
+            .filter(|id| !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|id| id.parse().ok())
+    })?;
+    (id > 0).then(|| id.to_string())
 }
 
 fn public_name(raw: &Value) -> Option<String> {
     let name = raw.as_str()?.trim();
     if name.is_empty()
         || name.contains("://")
-        || name.starts_with("magnet:")
+        || name.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("magnet:"))
         || name.chars().any(char::is_control)
     {
         return None;
@@ -299,7 +298,7 @@ async fn scan(
                 malformed += 1;
                 continue;
             };
-            if !seen.insert(id.clone()) || !accepts(&request, row, query.as_deref()) {
+            if !accepts(&request, row, query.as_deref()) || !seen.insert(id.clone()) {
                 continue;
             }
             rows.push(public_transfer(row, id));
@@ -398,7 +397,7 @@ mod tests {
                         .contains("authorization: bearer fixture-token")
                 );
                 let body=match expected_offset {
-                    0=>json!({"success":true,"data":(1..=20).map(|id|json!({"id":id,"name":"Sample","download_finished":false})).collect::<Vec<_>>()}),
+                    0=>json!({"success":true,"data":(2..=21).map(|id|json!({"id":id,"name":"Sample","download_finished":false})).collect::<Vec<_>>()}),
                     20=>json!({"success":true,"data":[
                         {"id":21,"name":"Title Match","hash":owned_hash,"download_finished":true,"download_present":true,
                          "files":[{"url":"https://example.invalid/?token=hidden"}],"token":"hidden"},
@@ -433,6 +432,20 @@ mod tests {
         assert_eq!(next["reached_end"], true);
         assert_eq!(next["next_offset"], Value::Null);
         server.await.unwrap();
+    }
+
+    #[test]
+    fn provider_ids_are_positive_and_canonical() {
+        assert_eq!(transfer_id(&json!("00015")).as_deref(), Some("15"));
+        assert_eq!(transfer_id(&json!(15)).as_deref(), Some("15"));
+        assert_eq!(transfer_id(&json!("99999999999999999999")), None);
+        assert_eq!(transfer_id(&json!(0)), None);
+    }
+
+    #[test]
+    fn omits_magnet_uris_in_account_title_fields_regardless_of_case() {
+        assert_eq!(public_name(&json!("MAGNET:?xt=fixture")), None);
+        assert_eq!(public_name(&json!("Magnet Adventures")).as_deref(), Some("Magnet Adventures"));
     }
 
     #[test]

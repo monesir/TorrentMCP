@@ -55,9 +55,8 @@ impl TorrentOperation {
     }
 }
 
-/// The episodes or the film: video files at least a fifth of the largest
-/// one's size, which skips samples and extras. Audio-only torrents (music,
-/// audiobooks) yield their audio files.
+/// Choose typical videos after excluding explicitly labeled extras.
+/// Audio-only torrents yield their audio files.
 pub(crate) fn main_videos(torrent: &TorrentCatalog) -> Vec<&TorrentFile> {
     let of_kind = |kind: &str| -> Vec<&TorrentFile> {
         torrent
@@ -67,6 +66,7 @@ pub(crate) fn main_videos(torrent: &TorrentCatalog) -> Vec<&TorrentFile> {
             .collect()
     };
     let mut videos = of_kind("video");
+    videos.retain(|file| !obvious_extra(&file.path));
     if videos.is_empty() {
         videos = of_kind("audio");
     }
@@ -75,15 +75,29 @@ pub(crate) fn main_videos(torrent: &TorrentCatalog) -> Vec<&TorrentFile> {
     videos
 }
 
+fn obvious_extra(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let Some(name) = parts.next() else { return false };
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let stem = stem.to_ascii_lowercase();
+    parts.any(|part| matches!(part.to_ascii_lowercase().as_str(),
+        "sample" | "samples" | "extras" | "trailers" | "featurettes"))
+        || stem.split(|c: char| !c.is_ascii_alphanumeric()).any(|token| {
+            let token = token.trim_end_matches(|c: char| c.is_ascii_digit());
+            matches!(token, "ncop" | "nced")
+        })
+        || matches!(stem.as_str(), "sample" | "trailer")
+}
+
 /// Choose video files to inspect without the caller reading the catalog.
 ///
-/// Main videos are those at least a fifth of the largest video's size, which
-/// skips samples and extras (audio files when there is no video). One file:
+/// Main videos exclude labeled extras and are at least a fifth of the largest
+/// remaining file's size (audio files when there is no video). One file:
 /// the median-sized main video. Several: spread evenly over the main videos
 /// in path order (first, middle, last episode).
 pub fn sample_files(torrent: &TorrentCatalog, count: usize) -> Vec<usize> {
     let mut videos = main_videos(torrent);
-    if videos.is_empty() {
+    if videos.is_empty() || count == 0 {
         return vec![];
     }
     if count <= 1 {
