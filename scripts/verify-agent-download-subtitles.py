@@ -120,6 +120,8 @@ def main():
                         help="Use search with owned episode evidence, then download the agent-selected path")
     parser.add_argument("--same-prompt", action="store_true",
                         help="Compare different builds using the same task prompt and no route instructions")
+    parser.add_argument("--workflow-skill", type=Path,
+                        help="Preload a revision-matched TorrentX skill directory within the isolated agent workspace")
     parser.add_argument("--client", choices=("agent", "replay"), default="agent")
     args = parser.parse_args()
     if args.include_search and (not args.provider_fixture or args.client != "agent"
@@ -129,6 +131,8 @@ def main():
         parser.error("--inline-owned-episode requires --include-search and mode single")
     if args.same_prompt and (not args.include_search or args.inline_owned_episode):
         parser.error("--same-prompt requires --include-search without --inline-owned-episode")
+    if args.workflow_skill and not args.same_prompt:
+        parser.error("--workflow-skill requires --same-prompt")
     if args.lean_agent and args.client != "agent":
         parser.error("--lean-agent requires --client agent")
     if not 0 <= args.provider_read_delay_ms <= 1000 or (args.provider_read_delay_ms and not args.include_search):
@@ -139,6 +143,14 @@ def main():
         parser.error("--trial requires a short alphanumeric suffix")
     out = root / (args.mode + ("-" + args.trial if args.trial else ""))
     out.mkdir()
+    workflow_skill_hashes = {}
+    if args.workflow_skill:
+        guides = []
+        for name in ("SKILL.md", "execute-selected.md"):
+            guide = args.workflow_skill / name
+            workflow_skill_hashes[name] = sha(guide)
+            guides.append(guide.read_text(encoding="utf-8-sig").strip())
+        (out / "AGENTS.md").write_text("\n\n".join(guides) + "\n", encoding="utf-8")
     profile = out / "profile"
     profile.mkdir()
     fixture = root / "fixture"
@@ -589,6 +601,7 @@ public class Launcher {
     audit = {"mode":args.mode,"client":args.client,"binary_sha256":sha(server),"elapsed_ms":elapsed,
              "agent_turns":len(turn_events) if args.client == "agent" else None,
              "lean_agent":args.lean_agent,
+             "workflow_skill_sha256":workflow_skill_hashes,
              "agent_reported_token_usage":usage or None,"route_verified":route_verified,
              "selection_verified":selection_verified,
              "tool_calls":len(tools),"observable_mcp_batches":mcp_batches,"mcp_active_ms":mcp_active_ms,"tools":tools,

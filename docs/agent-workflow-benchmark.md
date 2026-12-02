@@ -802,6 +802,19 @@ conflict test rejects a mismatched hash before contacting TorBox.
 On `ssh pc`, the library suite passed 223 tests with two
 pre-existing ignored tests.
 
+### Same request with revision-matched guidance preloaded
+
+The harness can preload the exact `SKILL.md` and `execute-selected.md`
+from each build as workspace instructions with `--workflow-skill`.
+It records both file hashes and leaves the user prompt's route
+unchanged. On `ssh pc`, the `136977c` attempt completed in eight
+MCP calls, eight observable batches, and 66.188 seconds. The selected
+episode and downloaded bytes verified, and the maximum subtitle cue
+error was 1 ms. Codex reported exhausted workspace credits before
+the new-build attempt made any tool call. This pair has no measured
+speedup. The logs are under `before-revision-skill` and
+`single-revision-skill` in the remote fixture root.
+
 ### Implemented workflow changes
 
 The table counts distinct changes in the agent path or its runtime.
