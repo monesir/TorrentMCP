@@ -1278,8 +1278,8 @@ pub(crate) fn compact_search(report: &Value, max_results: usize) -> Value {
     compact
 }
 
-/// Magnet display names duplicate the title and are not needed for resolution.
-/// Keep every tracker and every non-display parameter; never shorten HTTP URLs.
+/// Trim a duplicate display name and an identity already carried by a single
+/// canonical BTIH. Keep every tracker, web seed and identity parameter.
 fn compact_search_references(report: &mut Value) {
     if let Some(rows) = report["results"].as_array_mut() {
         for row in rows {
@@ -1289,17 +1289,32 @@ fn compact_search_references(report: &mut Value) {
             let Some(uri) = reference["uri"].as_str() else { continue; };
             let Ok(mut parsed) = url::Url::parse(uri) else { continue; };
             if parsed.scheme() != "magnet" { continue; }
+            let duplicate_hash = reference["info_hash_v1"].as_str().is_some_and(|hash| {
+                if hash.len() != 40
+                    || !hash.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                {
+                    return false;
+                }
+                let mut identities = parsed.query_pairs().filter(|(key, _)| key == "xt");
+                identities.next().is_some_and(|(_, identity)| {
+                    identity.strip_prefix("urn:btih:") == Some(hash)
+                }) && identities.next().is_none()
+            });
             let query = parsed.query().unwrap_or("");
             let pairs: Vec<&str> = query.split('&').filter(|pair| {
                 !url::form_urlencoded::parse(pair.as_bytes()).next()
                     .is_some_and(|(key, value)| key == "dn" && value == title.as_str())
             }).collect();
             let shortened = pairs.join("&");
-            if shortened == query { continue; }
-            // Preserve raw encoding of all remaining parameters, including
-            // opaque web-seed URLs, rather than decoding/re-encoding them.
-            parsed.set_query(Some(&shortened));
-            reference["uri"] = json!(parsed.as_str());
+            if shortened != query {
+                // Preserve raw encoding of all remaining parameters, including
+                // opaque web-seed URLs, rather than decoding/re-encoding them.
+                parsed.set_query(Some(&shortened));
+                reference["uri"] = json!(parsed.as_str());
+            }
+            if duplicate_hash && let Some(fields) = reference.as_object_mut() {
+                fields.remove("info_hash_v1");
+            }
         }
     }
 }
@@ -1469,32 +1484,46 @@ fn compact_episode_files(
 
 fn compact_torrent(torrent: &Value, max_files: usize) -> Value {
     let files = torrent["files"].as_array().map_or(&[][..], Vec::as_slice);
-    let media: Vec<&Value> = files
-        .iter()
-        .filter(|f| matches!(f["media_kind"].as_str(), Some("video" | "audio")))
-        .collect();
-    let subtitles: Vec<&Value> = files
-        .iter()
-        .filter(|f| f["media_kind"] == "subtitle")
-        .collect();
-    let total: u64 = files.iter().filter_map(|f| f["size_bytes"].as_u64()).sum();
+    let mut media_count = 0;
+    let mut subtitle_count = 0;
+    let mut media = Vec::new();
+    let mut subtitles = Vec::new();
+    let mut total = 0;
+    for file in files {
+        total += file["size_bytes"].as_u64().unwrap_or(0);
+        match file["media_kind"].as_str() {
+            Some("video" | "audio") => {
+                media_count += 1;
+                if media.len() < max_files {
+                    media.push(file);
+                }
+            }
+            Some("subtitle") => {
+                subtitle_count += 1;
+                if subtitles.len() < max_files {
+                    subtitles.push(file);
+                }
+            }
+            _ => {}
+        }
+    }
     let mut compact = json!({
         "name": torrent["name"],
         "info_hash_v1": torrent["info_hash_v1"],
         "reference": torrent["resolved_reference"],
         "file_count": files.len(),
-        "media_file_count": media.len(),
-        "subtitle_file_count": subtitles.len(),
+        "media_file_count": media_count,
+        "subtitle_file_count": subtitle_count,
         "total_size_bytes": total,
     });
     if max_files > 0 {
-        compact["files"] = json!(media.iter().take(max_files).collect::<Vec<_>>());
-        compact["sidecar_subtitles"] = json!(subtitles.iter().take(max_files).collect::<Vec<_>>());
-        if subtitles.len() > max_files {
-            compact["subtitles_omitted"] = json!(subtitles.len() - max_files);
+        compact["files"] = json!(media);
+        compact["sidecar_subtitles"] = json!(subtitles);
+        if subtitle_count > max_files {
+            compact["subtitles_omitted"] = json!(subtitle_count - max_files);
         }
-        if media.len() > max_files {
-            compact["files_omitted"] = json!(media.len() - max_files);
+        if media_count > max_files {
+            compact["files_omitted"] = json!(media_count - max_files);
         }
     }
     compact

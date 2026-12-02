@@ -239,7 +239,7 @@ pub fn evaluate_release(
     result: &SearchResult,
     filters: &ReleaseConstraints,
 ) -> (Eligibility, Vec<CriterionEvaluation>, ReleaseAnalysis) {
-    let analysis = super::extraction::extract_release(result, None);
+    let (analysis, _) = super::extraction::extract_release(result, None);
     let criteria = super::matching::evaluate_constraints(result, &analysis, filters);
     (eligibility(&criteria), criteria, analysis)
 }

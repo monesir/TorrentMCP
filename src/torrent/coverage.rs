@@ -299,16 +299,26 @@ pub fn episode_coverage(
     }
     let missing = target.episodes.map(|wanted| {
         let mixed_seasons = by_season.keys().any(|season| season.is_some() && *season != target.season);
-        let have: Vec<u16> = by_season
+        let first = usize::from(wanted.start);
+        let end = usize::from(wanted.end) + 1;
+        let mut present = vec![false; end.saturating_sub(first)];
+        let have = by_season
             .iter()
             .filter(|(season, _)| {
                 target.season.is_none() || **season == target.season || season.is_none() && !mixed_seasons
             })
-            .flat_map(|(_, numbers)| numbers.iter().copied())
-            .collect();
+            .flat_map(|(_, numbers)| numbers.iter().copied());
+        for number in have {
+            if let Some(index) = usize::from(number).checked_sub(first)
+                && let Some(found) = present.get_mut(index)
+            {
+                *found = true;
+            }
+        }
         merge(
             (wanted.start..=wanted.end)
-                .filter(|n| !have.contains(n))
+                .zip(present)
+                .filter_map(|(number, found)| (!found).then_some(number))
                 .collect(),
         )
     });

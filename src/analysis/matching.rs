@@ -1,4 +1,4 @@
-use super::{title::title_prefix_end, *};
+use super::{extraction::extract_release, title::TitlePrefixes, *};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -77,13 +77,14 @@ fn evaluate(
     result: &SearchResult,
     analysis: &ReleaseAnalysis,
     request: &AnalysisRequest,
+    matched_titles: usize,
 ) -> Vec<CriterionEvaluation> {
-    let title_matches: Vec<_> = analysis
-        .titles
-        .iter()
-        .map(|title| title_prefix_end(&title.normalized, &request.target).is_some())
-        .collect();
-    let mut title_state = state_from_matches(&title_matches);
+    let mut title_state = match (matched_titles, analysis.titles.len()) {
+        (_, 0) => CriterionState::Unknown,
+        (0, _) => CriterionState::Mismatch,
+        (matched, total) if matched == total => CriterionState::Match,
+        _ => CriterionState::Unknown,
+    };
     if title_state == CriterionState::Mismatch
         && analysis
             .titles
@@ -385,11 +386,12 @@ pub fn analyze_report(
 ) -> Result<AnalyzedReport, SearchError> {
     request.validate()?;
     validate_report(&report)?;
+    let prefixes = TitlePrefixes::new(&request.target);
     let mut results = Vec::new();
     let mut summary = AnalysisSummary::default();
     for result in report.results {
-        let analysis = analyze_release(&result, &request);
-        let evaluations = evaluate(&result, &analysis, &request);
+        let (analysis, matched_titles) = extract_release(&result, Some(&prefixes));
+        let evaluations = evaluate(&result, &analysis, &request, matched_titles);
         let eligibility = super::filters::eligibility(&evaluations);
         match eligibility {
             Eligibility::Eligible => summary.eligible += 1,

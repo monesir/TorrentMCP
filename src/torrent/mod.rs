@@ -87,10 +87,19 @@ pub struct TorrentFile {
 pub fn media_kind(path: &str) -> &'static str {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let extension = name.rsplit_once('.').map_or("", |(_, ext)| ext);
-    match extension.to_ascii_lowercase().as_str() {
-        "mkv" | "mp4" | "m4v" | "avi" | "m2ts" | "mts" | "ts" | "webm" | "mov" | "mpg" | "mpeg" | "vob" | "wmv" => "video",
-        "wav" | "flac" | "ogg" | "opus" | "m4a" | "m4b" | "mp3" | "aac" | "alac" => "audio",
-        "srt" | "ass" | "ssa" | "sub" | "vtt" | "sup" => "subtitle",
+    let extension = extension.as_bytes();
+    let mut lowered = [0; 4];
+    let Some(output) = lowered.get_mut(..extension.len()) else {
+        return "other";
+    };
+    for (target, source) in output.iter_mut().zip(extension) {
+        *target = source.to_ascii_lowercase();
+    }
+    match &*output {
+        b"mkv" | b"mp4" | b"m4v" | b"avi" | b"m2ts" | b"mts" | b"ts" | b"webm"
+        | b"mov" | b"mpg" | b"mpeg" | b"vob" | b"wmv" => "video",
+        b"wav" | b"flac" | b"ogg" | b"opus" | b"m4a" | b"m4b" | b"mp3" | b"aac" | b"alac" => "audio",
+        b"srt" | b"ass" | b"ssa" | b"sub" | b"vtt" | b"sup" => "subtitle",
         _ => "other",
     }
 }

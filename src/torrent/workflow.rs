@@ -105,8 +105,9 @@ pub fn sample_files(torrent: &TorrentCatalog, count: usize) -> Vec<usize> {
     if count <= 1 {
         // The median size is a typical episode, not a movie bundled with the
         // series; with a lone main video it is that video.
-        videos.sort_by_key(|f| (f.size_bytes, f.id));
-        return vec![videos[(videos.len() - 1) / 2].id];
+        let middle = (videos.len() - 1) / 2;
+        let (_, median, _) = videos.select_nth_unstable_by_key(middle, |f| (f.size_bytes, f.id));
+        return vec![median.id];
     }
     videos.sort_by(|a, b| a.path.cmp(&b.path));
     let count = count.min(videos.len());
