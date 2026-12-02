@@ -25,6 +25,10 @@ const ASS: &str = "[Script Info]\nScriptType: v4.00+\n[V4+ Styles]\nFormat: Name
 
 // Sparse 64-MiB A/V payload separates the headers from real subtitle packets.
 fn fixture(path: &Path, ass: bool, count: Option<u64>, missing: bool, wrong: bool) {
+    fixture_with_tags(path, ass, count, missing, wrong, &[]);
+}
+
+fn fixture_with_tags(path: &Path, ass: bool, count: Option<u64>, missing: bool, wrong: bool, tags: &[&str]) {
     let track = |number_value, kind, codec: &str, extra: Vec<u8>| {
         element(
             0xae,
@@ -42,6 +46,13 @@ fn fixture(path: &Path, ass: bool, count: Option<u64>, missing: bool, wrong: boo
     } else {
         vec![]
     };
+    let language_tag = if tags.is_empty() { vec![] } else { element(0x22b59c, b"ara") };
+    let title = tags.first().map_or_else(Vec::new, |title| element(0x536e, title.as_bytes()));
+    let extra_track = if let Some(other) = tags.get(1) {
+        track(29, 17, "S_TEXT/UTF8", [element(0x22b59c, b"ara"), element(0x536e, other.as_bytes())].concat())
+    } else {
+        vec![]
+    };
     let tracks = element(
         0x1654ae6b,
         &[
@@ -50,8 +61,9 @@ fn fixture(path: &Path, ass: bool, count: Option<u64>, missing: bool, wrong: boo
                 27,
                 17,
                 if ass { "S_TEXT/ASS" } else { "S_TEXT/UTF8" },
-                [number(0x73c5, 42), private].concat(),
+                [number(0x73c5, 42), private, language_tag, title].concat(),
             ),
+            extra_track,
         ]
         .concat(),
     );
@@ -249,10 +261,44 @@ async fn missing_incomplete_wrong_index_and_wrong_format_never_publish_a_partial
         );
         let mut req = request(&input, &output);
         if mode == "stream" {
-            req.stream_index = 0;
+            req.stream_index = Some(0);
         }
         let result = run(req).await;
         assert_eq!(result["state"], "partial", "{mode}: {result}");
+        assert!(!output.exists());
+    }
+}
+
+#[tokio::test]
+async fn tagged_language_extracts_only_a_unique_supported_track() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("arabic.mkv");
+    fixture_with_tags(&source, false, Some(2), false, false, &["Full dialogue"]);
+    let index_path = dir.path().join("by-index.srt");
+    let language_path = dir.path().join("by-language.srt");
+    let chosen = run(request(&source, &index_path)).await;
+    let mut tagged = request(&source, &language_path);
+    tagged.stream_index = None;
+    tagged.tagged_language = Some("ar".into());
+    let automatic = run(tagged).await;
+    assert_eq!(automatic["state"], "completed");
+    assert_eq!(automatic["stream_index"], chosen["stream_index"]);
+    assert_eq!(automatic["sha256"], chosen["sha256"]);
+    assert_eq!(automatic["language_selection_evidence"], "matroska_track_headers");
+    for (suffix, tags, count) in [
+        ("multiple", &["Full dialogue", "Alternate"][..], 2),
+        ("limited", &["Signs and Songs"][..], 1),
+        ("untagged", &[][..], 1),
+    ] {
+        let input = dir.path().join(format!("{suffix}.mkv"));
+        let output = dir.path().join(format!("{suffix}.srt"));
+        fixture_with_tags(&input, false, Some(2), false, false, tags);
+        let mut tagged = request(&input, &output);
+        tagged.stream_index = None;
+        tagged.tagged_language = Some("ar".into());
+        let result = run(tagged).await;
+        assert_eq!(result["state"], "needs_selection", "{result}");
+        assert_eq!(result["tracks"].as_array().unwrap().len(), count);
         assert!(!output.exists());
     }
 }

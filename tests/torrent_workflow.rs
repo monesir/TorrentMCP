@@ -92,6 +92,7 @@ struct Service {
     metadata_calls: AtomicUsize,
     path: PathBuf,
     mode: &'static str,
+    metadata_files: Vec<TorrentFile>,
     shutdown_flag: Arc<AtomicBool>,
 }
 impl Service {
@@ -105,6 +106,7 @@ impl Service {
             metadata_calls: AtomicUsize::new(0),
             path,
             mode,
+            metadata_files: files(),
             shutdown_flag: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -131,7 +133,7 @@ impl TorrentService for Service {
                 "Bad metadata",
             ));
         }
-        let mut f = files();
+        let mut f = self.metadata_files.clone();
         if self.mode == "changed" {
             f[0].size_bytes += 1;
         }
@@ -436,6 +438,63 @@ async fn inspects_several_files_concurrently_in_order_and_releases_each() {
     assert_eq!(service.closed.load(Ordering::SeqCst), 3);
     assert_eq!(service.open_now.load(Ordering::SeqCst), 0);
     assert_eq!(service.metadata_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn exact_episode_inspection_preserves_evidence_and_only_opens_a_unique_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let sample = dir.path().join("sample.wav");
+    std::fs::write(&sample, wav()).unwrap();
+    let mut service = Service::new(sample, "ok");
+    for (index, file) in service.metadata_files.iter_mut().enumerate() {
+        if file.media_kind == "audio" {
+            file.path = format!("Show/Show S02E{:02}.mkv", index + 1);
+            file.media_kind = "video".into();
+        }
+    }
+    let list = TorrentOperation::Files { reference: reference(), resolve_http: true };
+    let inspect = |source, files| TorrentOperation::InspectFiles {
+        source, files,
+        inspection_limits: MediaInspectionLimits::default(),
+        selection: StreamSelection::default(),
+        parallel: 1,
+    };
+    let selector = coverage::EpisodeFileFilter { season: Some(2), episode: 2 };
+    let by_reference = || TorrentSource::Reference { reference: reference(), resolve_http: true };
+    let probe_path = probe();
+    let run = |operation| perform(
+        operation, vec![], TorrentServiceLimits::default(), &service, &probe_path, CancellationToken::new()
+    );
+    let baseline_start = std::time::Instant::now();
+    let (catalog, error) = run(list).await;
+    assert!(error.is_none(), "{error:?}");
+    let file_catalog = catalog.torrent.unwrap();
+    let (before, error) = run(inspect(TorrentSource::Catalog(file_catalog), FileChoice::Ids(vec![1]))).await;
+    let baseline_ms = baseline_start.elapsed().as_millis();
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(service.metadata_calls.load(Ordering::SeqCst), 2);
+    let one_call_start = std::time::Instant::now();
+    let (after, error) = run(inspect(by_reference(), FileChoice::ExactEpisode(selector))).await;
+    let one_call_ms = one_call_start.elapsed().as_millis();
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(service.metadata_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(before.inspections[0].file_id, after.inspections[0].file_id);
+    assert_eq!(before.inspections[0].file.as_ref().unwrap().path, after.inspections[0].file.as_ref().unwrap().path);
+    let before_streams = &before.inspections[0].media.as_ref().unwrap().streams;
+    let after_streams = &after.inspections[0].media.as_ref().unwrap().streams;
+    assert!(!before_streams.is_empty());
+    assert_eq!(serde_json::to_value(before_streams).unwrap(), serde_json::to_value(after_streams).unwrap());
+    println!("pack_calls_before=2 pack_calls_after=1 pack_ms_before={baseline_ms} pack_ms_after={one_call_ms}");
+
+    service.metadata_files[0].path = "Show/Show S02E02-E03.mkv".into();
+    let (ambiguous, error) = perform(
+        inspect(by_reference(), FileChoice::ExactEpisode(selector)), vec![], TorrentServiceLimits::default(),
+        &service, &probe_path, CancellationToken::new(),
+    ).await;
+    assert_eq!(error.unwrap().code, "episode_selection_required");
+    assert_eq!(ambiguous.torrent.unwrap().files.len(), 4);
+    assert!(ambiguous.inspections.is_empty());
+    assert_eq!(service.closed.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

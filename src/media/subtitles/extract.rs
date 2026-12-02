@@ -1,6 +1,7 @@
 //! Explicit, bounded extraction of indexed Matroska text subtitles.
 //! Index coverage is reported separately from successful file creation.
 use super::{SubtitleSamplingLimits, SubtitleSource};
+use super::indexed_text::{Extraction, TrackSelector};
 use crate::{
     SearchError,
     media::gateway::ReadGateway,
@@ -28,7 +29,8 @@ fn limits() -> SubtitleSamplingLimits {
 #[serde(deny_unknown_fields)]
 pub struct SubtitleExtractRequest {
     pub source: SubtitleSource,
-    pub stream_index: u64,
+    pub stream_index: Option<u64>,
+    pub tagged_language: Option<String>,
     pub output_path: PathBuf,
     #[serde(default = "limits")]
     pub limits: SubtitleSamplingLimits,
@@ -41,8 +43,8 @@ impl SubtitleExtractRequest {
             limits: self.limits.clone(),
         }
         .validate()?;
-        if self.stream_index > 10000
-            || self.output_path.file_name().is_none()
+        self.selector()?;
+        if self.output_path.file_name().is_none()
             || self.output_path.try_exists()?
             || !matches!(
                 self.output_path.extension().and_then(|s| s.to_str()),
@@ -55,9 +57,22 @@ impl SubtitleExtractRequest {
                 .unwrap_or(std::path::Path::new("."))
                 .is_dir()
         {
-            return Err(SearchError::InvalidRequest("Choose an exact subtitle stream_index and a NEW .srt/.ass/.ssa path in an existing directory; the extension must match the embedded codec".into()));
+            return Err(SearchError::InvalidRequest("Choose a NEW .srt/.ass/.ssa path in an existing directory; the extension must match the embedded codec".into()));
         }
         Ok(())
+    }
+
+    fn selector(&self) -> Result<TrackSelector, SearchError> {
+        match (self.stream_index, self.tagged_language.as_deref()) {
+            (Some(index @ 0..=10000), None) => Ok(TrackSelector::Index(index)),
+            (None, Some(language)) => crate::media::normalize_language(language)
+                .filter(|code| code.len() == 2)
+                .map(TrackSelector::TaggedLanguage)
+                .ok_or_else(|| SearchError::InvalidRequest("Use a language code such as en, eng, ar or ara".into())),
+            _ => Err(SearchError::InvalidRequest(
+                "Choose exactly one valid stream_index or a two-letter tagged_language such as ar".into()
+            )),
+        }
     }
 }
 
@@ -74,6 +89,7 @@ pub async fn extract_subtitle(
     let mut service = None;
     let mut opened = None;
     let mut read_state = None;
+    let selector = request.selector()?;
     let extension = request.output_path.extension().unwrap().to_str().unwrap();
     let reading = async {
         let input = match &request.source {
@@ -104,7 +120,7 @@ pub async fn extract_subtitle(
         read_state = Some(gateway.state.clone());
         let result = Box::pin(super::indexed_text::extract(
             &gateway,
-            request.stream_index,
+            selector,
             extension,
         ))
         .await;
@@ -141,7 +157,7 @@ pub async fn extract_subtitle(
     // No final or partial output exists until every indexed packet was read and
     // the owned torrent reader was closed. create_new also handles output races.
     let mut value = match result {
-        Ok((bytes, mut value)) if cleanup_ok && !cancel.is_cancelled() => {
+        Ok(Extraction::Text(bytes, mut value)) if cleanup_ok && !cancel.is_cancelled() => {
             let mut output = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -157,6 +173,7 @@ pub async fn extract_subtitle(
             value["sha256"] = json!(format!("{:x}", Sha256::digest(&bytes)));
             value
         }
+        Ok(Extraction::NeedsSelection(value)) if cleanup_ok && !cancel.is_cancelled() => value,
         Ok(_) => {
             json!({"state":if cancel.is_cancelled() {"cancelled"} else {"failed"},"reason":if cancel.is_cancelled() {"cancelled"} else {"reference_cleanup_failed"}})
         }
@@ -165,7 +182,13 @@ pub async fn extract_subtitle(
         }
     };
     value["source_identity"] = request.source.identity();
-    value["stream_index"] = json!(request.stream_index);
+    if let Some(index) = request.stream_index {
+        value["stream_index"] = json!(index);
+    }
+    if request.tagged_language.is_some() {
+        value["requested_language"] = json!(request.tagged_language);
+        value["language_selection_evidence"] = json!("matroska_track_headers");
+    }
     value["elapsed_ms"] = json!(started.elapsed().as_millis());
     value["read_bytes_charged"] = json!(
         read_state
@@ -238,7 +261,8 @@ pub fn extract_schema() -> Value {
     json!({"type":"object","properties":{
         "source":source["properties"]["source"],
         "stream_index":{"type":"integer","minimum":0,"maximum":10000,"description":"Exact GLOBAL index from subtitle_tracks, not ordinal within subtitles"},
+        "tagged_language":{"type":"string","pattern":"^[A-Za-z]{2,3}$","description":"Language code such as en, eng, ar or ara for one uniquely tagged subtitle track. Multiple, unsupported, forced or commentary tracks require selection."},
         "output_path":{"type":"string","description":"New .srt/.ass/.ssa path matching embedded codec, existing directory, no overwrite"},
         "limits":{"type":"object","properties":{"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":30},"max_read_bytes":{"type":"integer","minimum":65536,"maximum":134217728,"default":33554432}},"additionalProperties":false}
-    },"required":["source","stream_index","output_path"],"additionalProperties":false})
+    },"required":["source","output_path"],"oneOf":[{"required":["stream_index"]},{"required":["tagged_language"]}],"additionalProperties":false})
 }

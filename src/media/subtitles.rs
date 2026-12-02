@@ -42,7 +42,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex, OnceLock, atomic::Ordering},
+    sync::{Arc, Mutex, OnceLock, Weak, atomic::Ordering},
     time::{Duration, Instant},
 };
 use tokio::{io::AsyncReadExt, process::Command};
@@ -153,14 +153,14 @@ impl SubtitleSource {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubtitleCandidate {
     pub id: String,
     pub path: PathBuf,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SubtitleSamplingLimits {
     pub timeout_seconds: u64,
@@ -181,12 +181,13 @@ fn max_offset() -> f64 {
     30.0
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubtitleComparisonRequest {
     pub source: SubtitleSource,
     /// Exact global ffprobe index, never silently take the first or a signs-only track.
-    pub stream_index: u64,
+    pub stream_index: Option<u64>,
+    pub tagged_language: Option<String>,
     pub candidates: Vec<SubtitleCandidate>,
     #[serde(default)]
     pub limits: SubtitleSamplingLimits,
@@ -211,8 +212,13 @@ impl SubtitleComparisonRequest {
             selection: Default::default(),
         }
         .validate()?;
-        if self.stream_index > 10000
-            || !(10..=60).contains(&self.window_seconds)
+        match (self.stream_index, self.tagged_language.as_deref()) {
+            (Some(index), None) if index <= 10000 => {}
+            (None, Some(language)) if language.len() == 2
+                && language.bytes().all(|byte| byte.is_ascii_lowercase()) => {}
+            _ => return Err(invalid("Choose exactly one stream_index or two-letter tagged_language")),
+        }
+        if !(10..=60).contains(&self.window_seconds)
             || !self.max_offset_seconds.is_finite()
             || !(1.0..=120.0).contains(&self.max_offset_seconds)
             || self.candidates.is_empty()
@@ -237,7 +243,7 @@ impl SubtitleComparisonRequest {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub(super) struct Cue {
     pub start: f64,
     pub end: f64,
@@ -264,10 +270,29 @@ fn cache() -> &'static Mutex<Cache> {
     CACHE.get_or_init(Default::default)
 }
 
+type ReferenceLock = tokio::sync::Mutex<()>;
+fn reference_lock(key: &str) -> Arc<ReferenceLock> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Weak<ReferenceLock>>>> = OnceLock::new();
+    let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap();
+    locks.retain(|_, lock| lock.strong_count() != 0);
+    if let Some(lock) = locks.get(key).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(ReferenceLock::new(()));
+    locks.insert(key.into(), Arc::downgrade(&lock));
+    lock
+}
+
+fn cached_reference(key: &str) -> Option<Arc<SubtitleReferenceSamples>> {
+    let mut cache = cache().lock().unwrap();
+    cache.retain(|_, (when, _)| when.elapsed() < Duration::from_secs(300));
+    cache.get(key).map(|(_, samples)| samples.clone())
+}
+
 async fn cache_key(request: &SubtitleComparisonRequest) -> Result<String, SearchError> {
     let mut digest = Sha256::new();
     digest.update(serde_json::to_vec(&request.source)?);
-    digest.update(request.stream_index.to_le_bytes());
+    digest.update(serde_json::to_vec(&(request.stream_index, &request.tagged_language))?);
     digest.update(request.window_seconds.to_le_bytes());
     if let SubtitleSource::Media {
         input: MediaInput::LocalFile { path },
@@ -282,30 +307,26 @@ async fn cache_key(request: &SubtitleComparisonRequest) -> Result<String, Search
     Ok(format!("{:x}", digest.finalize()))
 }
 
-pub async fn compare(
-    request: SubtitleComparisonRequest,
-    ffprobe: &Path,
-    runtime: &TorrentRuntime,
-    pool: Option<&TorrentPool>,
-    cancel: CancellationToken,
-) -> Result<Value, SearchError> {
-    request.validate()?;
-    let started = Instant::now();
-    let deadline =
-        tokio::time::Instant::now() + Duration::from_secs(request.limits.timeout_seconds);
-    let key = cache_key(&request).await?;
-    let cached = {
-        let mut cache = cache().lock().unwrap();
-        cache.retain(|_, (when, _)| when.elapsed() < Duration::from_secs(300));
-        if request.refresh_reference {
-            None
-        } else {
-            cache.get(&key).map(|(_, samples)| samples.clone())
-        }
-    };
-    // Parse all candidates once, before opening the network source.
+type ParsedCandidate = (String, PathBuf, Result<Vec<Cue>, String>);
+
+pub(crate) struct ParsedCandidates(Vec<ParsedCandidate>);
+
+impl ParsedCandidates {
+    pub(crate) fn unreadable_result(&self) -> Option<Value> {
+        self.0.iter().all(|(_, _, cues)| cues.is_err()).then(|| {
+            json!({"state":"failed","reason":"no_readable_candidates",
+                "candidates":self.0.iter().map(|(id,path,cues)|json!({
+                    "id":id,"path":path,"verdict":"uncertain","reason":cues.as_ref().err()
+                })).collect::<Vec<_>>()})
+        })
+    }
+}
+
+pub(crate) async fn parse_candidates(
+    request: &SubtitleComparisonRequest,
+) -> Result<ParsedCandidates, SearchError> {
     let candidates = request.candidates.clone();
-    let parsed = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         candidates
             .into_iter()
             .map(|c| {
@@ -315,12 +336,100 @@ pub async fn compare(
             .collect::<Vec<_>>()
     })
     .await
-    .map_err(|_| SearchError::Runtime("Subtitle parsing failed".into()))?;
-    if parsed.iter().all(|(_, _, c)| c.is_err()) {
-        return Ok(
-            json!({"state":"failed","reason":"no_readable_candidates","candidates":parsed.iter().map(|(id,path,c)|json!({"id":id,"path":path,"verdict":"uncertain","reason":c.as_ref().err()})).collect::<Vec<_>>()}),
-        );
+    .map(ParsedCandidates)
+    .map_err(|_| SearchError::Runtime("Subtitle parsing failed".into()))
+}
+
+fn score_candidates(
+    candidates: &[ParsedCandidate],
+    cancel: &CancellationToken,
+    deadline: tokio::time::Instant,
+    mut score: impl FnMut(&[Cue]) -> Value,
+) -> Vec<Value> {
+    // Different files and dialogue can have exactly the same timing. Only
+    // share the timing calculation, and keep one result for every candidate.
+    let mut scored = Vec::<(&[Cue], Value)>::new();
+    candidates
+        .iter()
+        .map(|(id, path, cues)| {
+            if cancel.is_cancelled() || tokio::time::Instant::now() >= deadline {
+                return json!({"id":id,"path":path,"verdict":"uncertain","reason":"comparison_deadline"});
+            }
+            let cues = match cues {
+                Ok(cues) => cues,
+                Err(error) => return json!({"id":id,"path":path,"verdict":"uncertain","reason":error}),
+            };
+            let mut result = if let Some((_, prior)) = scored.iter().find(|(other, _)| *other == cues.as_slice()) {
+                prior.clone()
+            } else {
+                let value = score(cues);
+                if value["reason"] != "comparison_deadline" {
+                    scored.push((cues, value.clone()));
+                }
+                value
+            };
+            result["id"] = json!(id);
+            result["path"] = json!(path);
+            result
+        })
+        .collect()
+}
+
+pub async fn compare(
+    request: SubtitleComparisonRequest,
+    ffprobe: &Path,
+    runtime: &TorrentRuntime,
+    pool: Option<&TorrentPool>,
+    cancel: CancellationToken,
+) -> Result<Value, SearchError> {
+    request.validate()?;
+    let started = tokio::time::Instant::now();
+    let deadline = started + Duration::from_secs(request.limits.timeout_seconds);
+    let candidates = parse_candidates(&request).await?;
+    if let Some(result) = candidates.unreadable_result() {
+        return Ok(result);
     }
+    compare_parsed(request, candidates, ffprobe, runtime, pool, cancel, deadline).await
+}
+
+pub(crate) async fn compare_parsed(
+    request: SubtitleComparisonRequest,
+    candidates: ParsedCandidates,
+    ffprobe: &Path,
+    runtime: &TorrentRuntime,
+    pool: Option<&TorrentPool>,
+    cancel: CancellationToken,
+    deadline: tokio::time::Instant,
+) -> Result<Value, SearchError> {
+    let started = deadline - Duration::from_secs(request.limits.timeout_seconds);
+    let parsed = candidates.0;
+    let key = cache_key(&request).await?;
+    let mut cached = if request.refresh_reference { None } else { cached_reference(&key) };
+    let reference_guard = if !request.refresh_reference && cached.is_none() {
+        let lock = reference_lock(&key);
+        let lock = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err("cancelled"),
+            result = tokio::time::timeout_at(deadline, lock.lock_owned()) =>
+                result.map_err(|_| "reference_timeout"),
+        };
+        match lock {
+            Ok(guard) => {
+                cached = cached_reference(&key);
+                Some(guard)
+            }
+            Err(reason) => return Ok(json!({
+                "state":if cancel.is_cancelled() {"cancelled"} else {"partial"},
+                "reason":reason,"read_bytes_charged":0,"read_requests":0,
+                "elapsed_ms":started.elapsed().as_millis(),
+                "candidates":parsed.iter().map(|(id,path,_)|json!({
+                    "id":id,"path":path,"verdict":"uncertain","reason":"reference_not_available"
+                })).collect::<Vec<_>>()
+            })),
+        }
+    } else {
+        None
+    };
     let mut bytes = 0;
     let mut requests = 0;
     let cache_hit = cached.is_some();
@@ -394,7 +503,13 @@ pub async fn compare(
             return Err(SearchError::Runtime("reference_cleanup_failed".into()));
         }
         match output {
-            Ok(samples) => {
+            Ok(SampleOutcome::NeedsSelection(mut value)) => {
+                value["read_bytes_charged"] = json!(bytes);
+                value["read_requests"] = json!(requests);
+                value["elapsed_ms"] = json!(started.elapsed().as_millis());
+                return Ok(value);
+            }
+            Ok(SampleOutcome::Samples(samples)) => {
                 let samples = Arc::new(samples);
                 let mut cache = cache().lock().unwrap();
                 if cache.len() >= 16 {
@@ -417,24 +532,15 @@ pub async fn compare(
             }
         }
     };
+    // Matching each candidate is independent once the bounded reference samples exist.
+    drop(reference_guard);
     let reference = samples.clone();
     let offset = request.max_offset_seconds;
     let signal = cancel.clone();
     let work = tokio::task::spawn_blocking(move || {
-        parsed.into_iter().map(|(id, path, cues)| {
-            if signal.is_cancelled() || tokio::time::Instant::now() >= deadline {
-                return json!({"id":id,"path":path,"verdict":"uncertain","reason":"comparison_deadline"});
-            }
-            match cues {
-                Ok(cues) => {
-                    let mut result = matching::compare(&reference, &cues, offset, &signal, deadline);
-                    result["id"] = json!(id);
-                    result["path"] = json!(path);
-                    result
-                }
-                Err(error) => json!({"id":id,"path":path,"verdict":"uncertain","reason":error}),
-            }
-        }).collect::<Vec<_>>()
+        score_candidates(&parsed, &signal, deadline, |cues| {
+            matching::compare(&reference, cues, offset, &signal, deadline)
+        })
     }).await.map_err(|_| SearchError::Runtime("Subtitle matching failed".into()))?;
     Ok(
         json!({"state":if cancel.is_cancelled(){"cancelled"}else if work.iter().any(|r|r["verdict"]=="uncertain"){"partial"}else{"completed"},
@@ -541,16 +647,29 @@ async fn probe(
     result
 }
 
+pub(super) enum SampleOutcome {
+    Samples(SubtitleReferenceSamples),
+    NeedsSelection(Value),
+}
+
 async fn sample(
     request: &SubtitleComparisonRequest,
     gateway: &ReadGateway,
     ffprobe: &Path,
     deadline: tokio::time::Instant,
     cancel: &CancellationToken,
-) -> Result<SubtitleReferenceSamples, SearchError> {
-    if let Some(samples) = matroska::sample(request, gateway).await? {
-        return Ok(samples);
-    }
+) -> Result<SampleOutcome, SearchError> {
+    let stream_index = match matroska::sample(request, gateway).await? {
+        Some(matroska::Sample::ProbeIndex(index)) => Some(index),
+        Some(matroska::Sample::Outcome(outcome)) => return Ok(outcome),
+        None => request.stream_index,
+    };
+    let Some(stream_index) = stream_index else {
+        return Ok(SampleOutcome::NeedsSelection(json!({
+            "state":"needs_selection","reason":"choose_an_explicit_subtitle_track",
+            "requested_language":request.tagged_language
+        })));
+    };
     let metadata = probe(
         ffprobe,
         &gateway.url,
@@ -563,7 +682,7 @@ async fn sample(
         .as_array()
         .and_then(|s| {
             s.iter().find(|s| {
-                s["index"].as_u64() == Some(request.stream_index) && s["codec_type"] == "subtitle"
+                s["index"].as_u64() == Some(stream_index) && s["codec_type"] == "subtitle"
             })
         })
         .ok_or_else(|| SearchError::Runtime("reference_stream_missing".into()))?;
@@ -587,7 +706,7 @@ async fn sample(
         &gateway.url,
         &[
             "-select_streams".into(),
-            request.stream_index.to_string(),
+            stream_index.to_string(),
             "-show_packets".into(),
             "-show_entries".into(),
             "packet=stream_index,pts_time,duration_time".into(),
@@ -632,16 +751,16 @@ async fn sample(
     if cues.is_empty() {
         return Err(SearchError::Runtime("reference_no_cues".into()));
     }
-    Ok(SubtitleReferenceSamples {
+    Ok(SampleOutcome::Samples(SubtitleReferenceSamples {
         evidence_source: "ffprobe_packet_timing",
-        stream_index: request.stream_index,
+        stream_index,
         codec: codec.into(),
         language: stream["tags"]["language"].as_str().map(str::to_owned),
         title: stream["tags"]["title"].as_str().map(str::to_owned),
         duration_seconds: duration,
         windows,
         cues,
-    })
+    }))
 }
 
 fn sample_windows(request: &SubtitleComparisonRequest, duration: f64) -> Vec<Window> {
@@ -661,11 +780,12 @@ fn sample_windows(request: &SubtitleComparisonRequest, duration: f64) -> Vec<Win
 pub fn schema() -> Value {
     let mut schema = json!({"type":"object","properties":{
     "source":{"oneOf":[{"type":"object","properties":{"kind":{"const":"media"},"input":{"type":"object","description":"MediaInput: local_file path, remote_https URL, or local download_service URL + exact size_bytes"}},"required":["kind","input"],"additionalProperties":false},{"type":"object","properties":{"kind":{"const":"torrent"},"torrent":{"type":"object","description":"Full catalog returned by torrent_files (view=full)"},"file_id":{"type":"integer","minimum":0}},"required":["kind","torrent","file_id"],"additionalProperties":false}]},
-    "stream_index":{"type":"integer","minimum":0,"description":"Exact global subtitle stream index from inspection; choose a full-dialogue track"},
+    "stream_index":{"type":"integer","minimum":0,"maximum":10000,"description":"Exact global subtitle stream index from inspection"},
+    "tagged_language":{"type":"string","pattern":"^[a-z]{2}$","description":"Use one uniquely tagged Matroska dialogue track. Otherwise choose an explicit index."},
     "candidates":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","properties":{"id":{"type":"string"},"path":{"type":"string"}},"required":["id","path"],"additionalProperties":false}},
     "limits":{"type":"object","properties":{"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":12},"max_read_bytes":{"type":"integer","minimum":65536,"maximum":134217728,"default":8388608}},"additionalProperties":false},
     "window_seconds":{"type":"integer","minimum":10,"maximum":60,"default":30},"max_offset_seconds":{"type":"number","minimum":1,"maximum":120,"default":30},"refresh_reference":{"type":"boolean","default":false}
-},"required":["source","stream_index","candidates"],"additionalProperties":false});
+},"required":["source","candidates"],"oneOf":[{"required":["stream_index"]},{"required":["tagged_language"]}],"additionalProperties":false});
     schema["properties"]["source"]["oneOf"].as_array_mut().unwrap().insert(0, json!({"type":"object","properties":{
         "kind":{"const":"torrent_file"},
         "reference":{"type":"object","properties":{"kind":{"enum":["magnet","http"]},"uri":{"type":"string"},"info_hash_v1":{"type":"string"},"source_id":{"type":"string"}},"required":["kind","uri"]},
@@ -724,6 +844,62 @@ mod tests {
         assert!(serde_json::from_value::<SubtitleComparisonRequest>(value).is_err());
     }
 
+    #[test]
+    fn exact_timing_duplicates_share_scoring_and_keep_individual_results() {
+        let windows: Vec<_> = [100.0, 600.0, 1100.0].into_iter()
+            .map(|start| Window { start, end: start + 30.0 }).collect();
+        let cues: Vec<_> = windows.iter().flat_map(|window| (0..30).map(|index| {
+            let start = window.start + index as f64 * 0.91 + (index * 13 % 11) as f64 * 0.012;
+            Cue { start, end: start + 0.5 + (index % 3) as f64 * 0.1 }
+        })).collect();
+        let reference = SubtitleReferenceSamples {
+            evidence_source:"test_fixture",
+            stream_index:1,
+            codec:"subrip".into(),
+            language:None,
+            title:None,
+            duration_seconds:1200.0,
+            windows,
+            cues:cues.clone(),
+        };
+        let candidates: Vec<ParsedCandidate> = (0..8).map(|index| {
+            let shift = if index == 7 { 7.3 } else { 0.0 };
+            (format!("chosen-{index}"), format!("mirror-{index}.srt").into(),
+             Ok(cues.iter().map(|cue| Cue { start:cue.start + shift, end:cue.end + shift }).collect()))
+        }).collect();
+        let signal = CancellationToken::new();
+        let mut measurements = Vec::new();
+        let mut baseline = None;
+        for combined in [false, true, true, false] {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            let started = Instant::now();
+            let mut calls = 0;
+            let mut timing = |cues: &[Cue]| {
+                calls += 1;
+                matching::compare(&reference, cues, 30.0, &signal, deadline)
+            };
+            let results: Vec<_> = if combined {
+                score_candidates(&candidates, &signal, deadline, &mut timing)
+            } else {
+                candidates.iter().map(|(id, path, cues)| {
+                    let mut result = timing(cues.as_ref().unwrap());
+                    result["id"] = json!(id);
+                    result["path"] = json!(path);
+                    result
+                }).collect()
+            };
+            measurements.push((combined,calls,started.elapsed().as_micros()));
+            assert_eq!(calls, if combined { 2 } else { 8 });
+            assert_eq!(results[0]["verdict"], "compatible_samples");
+            assert_eq!(results[7]["verdict"], "constant_offset");
+            if let Some(expected) = &baseline {
+                assert_eq!(&results, expected);
+            }
+            baseline = Some(results);
+        }
+        println!("duplicate_timing_scoring_calls_and_micros={measurements:?}");
+    }
+
     #[tokio::test]
     async fn reference_key_ignores_candidates_but_tracks_local_file_and_stream_changes() {
         let folder = tempfile::tempdir().unwrap();
@@ -733,9 +909,9 @@ mod tests {
         let original = cache_key(&value).await.unwrap();
         value.candidates[0].path = "different.srt".into();
         assert_eq!(cache_key(&value).await.unwrap(), original);
-        value.stream_index += 1;
+        value.stream_index = Some(3);
         assert_ne!(cache_key(&value).await.unwrap(), original);
-        value.stream_index -= 1;
+        value.stream_index = Some(2);
         std::fs::write(&media, b"changed file bytes").unwrap();
         assert_ne!(cache_key(&value).await.unwrap(), original);
     }

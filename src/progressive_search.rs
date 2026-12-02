@@ -62,6 +62,7 @@ struct Job {
     started: Instant,
     cancel: CancellationToken,
     state: Mutex<State>,
+    updated: tokio::sync::Notify,
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -161,6 +162,7 @@ impl Searches {
                 error: None,
                 final_result: None,
             }),
+            updated: tokio::sync::Notify::new(),
             task: Mutex::new(None),
         });
         jobs.insert(id.clone(), job.clone());
@@ -188,6 +190,8 @@ impl Searches {
                         }
                         state.outcomes.push(outcome);
                         state.revision += 1;
+                        drop(state);
+                        running.updated.notify_waiters();
                     },
                 )
                 .await;
@@ -214,10 +218,12 @@ impl Searches {
             }
             state.finished = Some(Instant::now());
             state.revision += 1;
+            drop(state);
+            running.updated.notify_waiters();
         });
         *job.task.lock().unwrap() = Some(task);
         drop(jobs);
-        self.snapshot(&id, &job)
+        self.snapshot(&id, &job, None)
     }
 
     pub(crate) fn status(&self, args: Value, cancel: bool) -> Value {
@@ -225,12 +231,26 @@ impl Searches {
             Ok(v) => v,
             Err(e) => return failure(e),
         };
-        let job = self.jobs.lock().unwrap().get(&input.job_id).cloned();
-        let Some(job) = job else {
-            return failure(
-                "Unknown search job; expired or server restarted. No search was repeated.",
-            );
+        let job = match self.live_job(&input.job_id) {
+            Ok(job) => job,
+            Err(error) => return failure(error),
         };
+        if cancel {
+            let mut state = job.state.lock().unwrap();
+            if state.finished.is_none() && !job.cancel.is_cancelled() {
+                job.cancel.cancel();
+                state.revision += 1;
+                drop(state);
+                job.updated.notify_waiters();
+            }
+        }
+        self.snapshot(&input.job_id, &job, None)
+    }
+
+    fn live_job(&self, id: &str) -> Result<Arc<Job>, &'static str> {
+        let job = self.jobs.lock().unwrap().get(id).cloned().ok_or(
+            "Unknown search job; expired or server restarted. No search was repeated.",
+        )?;
         if job
             .state
             .lock()
@@ -238,15 +258,64 @@ impl Searches {
             .finished
             .is_some_and(|at| at.elapsed() >= RETENTION)
         {
-            return failure("Search job expired; no search was repeated");
+            return Err("Search job expired; no search was repeated");
         }
-        if cancel && job.state.lock().unwrap().finished.is_none() {
-            job.cancel.cancel();
-        }
-        self.snapshot(&input.job_id, &job)
+        Ok(job)
     }
 
-    fn snapshot(&self, id: &str, job: &Job) -> Value {
+    pub(crate) async fn status_wait(&self, mut args: Value, cancel: CancellationToken) -> Value {
+        let Some(fields) = args.as_object_mut() else { return failure("Expected an object"); };
+        let wait_ms = match fields.remove("wait_ms") {
+            None => 0,
+            Some(value) => match value.as_u64() {
+                Some(ms @ 0..=20_000) => ms,
+                _ => return failure("wait_ms must be 0..20000"),
+            },
+        };
+        let after_revision = match fields.remove("after_revision") {
+            None => None,
+            Some(value) => match value.as_u64() {
+                Some(revision) => Some(revision),
+                None => return failure("after_revision must be a nonnegative revision from this job"),
+            },
+        };
+        let input: JobId = match serde_json::from_value(args) {
+            Ok(input) => input,
+            Err(error) => return failure(error),
+        };
+        let job = match self.live_job(&input.job_id) {
+            Ok(job) => job,
+            Err(error) => return failure(error),
+        };
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(wait_ms);
+        loop {
+            // Register before inspecting state so an event cannot be missed.
+            let updated = job.updated.notified();
+            {
+                let state = job.state.lock().unwrap();
+                if after_revision.is_some_and(|revision| revision > state.revision) {
+                    return failure("after_revision is newer than this search");
+                }
+                if wait_ms == 0 || state.finished.is_some()
+                    || after_revision.is_some_and(|revision| revision < state.revision)
+                {
+                    break;
+                }
+            }
+            tokio::select! {
+                _ = updated => {},
+                _ = tokio::time::sleep_until(deadline) => break,
+                _ = cancel.cancelled() => {
+                    let mut result = failure("Status wait cancelled; search keeps running");
+                    result["job_id"] = json!(input.job_id);
+                    return result;
+                },
+            }
+        }
+        self.snapshot(&input.job_id, &job, after_revision)
+    }
+
+    fn snapshot(&self, id: &str, job: &Job, after_revision: Option<u64>) -> Value {
         let state = job.state.lock().unwrap();
         let pending: Vec<_> = job
             .sources
@@ -271,17 +340,19 @@ impl Searches {
             .as_millis();
         let incomplete = !done || state.error.is_some() || job.cancel.is_cancelled();
         let revision = state.revision;
+        let unchanged = !done && after_revision == Some(revision);
         let error = state.error.clone();
         let final_result = state.final_result.clone();
-        let outcomes = if final_result.is_none() {
+        let outcomes = if !unchanged && final_result.is_none() {
             state.outcomes.clone()
         } else {
             vec![]
         };
         drop(state);
-        let result = match final_result {
-            Some(report) => report,
-            None => match analyzed_search(job, outcomes, incomplete) {
+        let result = match (unchanged, final_result) {
+            (true, _) => Value::Null,
+            (_, Some(report)) => report,
+            (_, None) => match analyzed_search(job, outcomes, incomplete) {
                 Ok(mut report) => {
                     if job.cache.is_some_and(|cache| cache.mode == CacheMode::Only) {
                         report["results"] = json!([]);
@@ -292,9 +363,14 @@ impl Searches {
                 Err(error) => return failure(error),
             },
         };
-        json!({"schema_version":1,"job_id":id,"state":status,"done":done,"revision":revision,
+        let mut response = json!({"schema_version":1,"job_id":id,"state":status,"done":done,"revision":revision,
             "elapsed_ms":elapsed,"selected_sources":job.sources,"pending_sources":pending,"error":error,"result":result,
-            "selection_owner":"agent","expires_after_completion_seconds":RETENTION.as_secs()})
+            "selection_owner":"agent","expires_after_completion_seconds":RETENTION.as_secs()});
+        if unchanged {
+            response.as_object_mut().unwrap().remove("result");
+            response["unchanged"] = json!(true);
+        }
+        response
     }
 
     pub(crate) async fn shutdown(&self) {
@@ -438,6 +514,52 @@ mod tests {
         assert_eq!(final_["result"], crate::mcp::compact_search(&expected, 1));
         searches.shutdown().await;
     }
+
+    #[tokio::test]
+    async fn revision_wait_returns_only_new_progress_and_always_delivers_final_evidence() {
+        let searches = Searches::default();
+        let fast = Arc::new(Semaphore::new(0));
+        let slow = Arc::new(Semaphore::new(0));
+        let started = searches.start(
+            args(), vec![source("fast", fast.clone()), source("slow", slow.clone())],
+            &CancellationToken::new(),
+        );
+        let id = &started["job_id"];
+        let for_update = json!({"job_id":id,"after_revision":started["revision"],"wait_ms":1_000});
+        let (first, second, ()) = tokio::join!(
+            searches.status_wait(for_update.clone(), CancellationToken::new()),
+            searches.status_wait(for_update, CancellationToken::new()),
+            async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                fast.add_permits(1);
+            },
+        );
+        assert!(!first["done"].as_bool().unwrap());
+        assert_eq!(first["pending_sources"], json!(["slow"]));
+        assert_eq!(first["revision"], second["revision"]);
+        assert_eq!(first["result"], second["result"]);
+        assert_eq!(first["result"]["results"].as_array().unwrap().len(), 1);
+        let unchanged = searches.status_wait(
+            json!({"job_id":id,"after_revision":first["revision"],"wait_ms":20}),
+            CancellationToken::new(),
+        ).await;
+        assert_eq!(unchanged["unchanged"], true);
+        assert_eq!(unchanged["revision"], first["revision"]);
+        assert!(unchanged.get("result").is_none());
+        println!("repeated_progress_json_bytes={} unchanged_json_bytes={}",
+            first.to_string().len(), unchanged.to_string().len());
+        slow.add_permits(1);
+        let done = searches.status_wait(
+            json!({"job_id":id,"wait_ms":1_000}), CancellationToken::new(),
+        ).await;
+        assert_eq!(done["done"], true);
+        let final_again = searches.status_wait(
+            json!({"job_id":id,"after_revision":done["revision"]}), CancellationToken::new(),
+        ).await;
+        assert_eq!(done["result"], final_again["result"]);
+        searches.shutdown().await;
+    }
+
     #[tokio::test]
     async fn cancel_preserves_completed_results_and_shutdown_drops_stalled_sources() {
         let searches = Searches::default();

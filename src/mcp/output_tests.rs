@@ -82,7 +82,7 @@ fn search_compaction_preserves_magnet_resolution_cache_and_conflicts() {
 fn full_native_view_and_input_controls_are_lossless() {
     let original =
         json!({"state":"completed","media":{"streams":[{"tags":{"BPS":"10"}}]},"empty":null});
-    let reply = native_view_result("inspect_stream", original.clone(), View::Full);
+    let reply = native_view_result("inspect_stream", original.clone(), View::Full).into_wire();
     assert_eq!(reply["structuredContent"], original);
     assert_eq!(
         serde_json::from_str::<Value>(reply["content"][0]["text"].as_str().unwrap()).unwrap(),
@@ -111,6 +111,57 @@ fn full_native_view_and_input_controls_are_lossless() {
             json!(["compact", "full"])
         );
     }
+}
+
+#[test]
+fn batch_retains_the_original_numeric_evidence_and_error_text() {
+    let evidence = json!({
+        "elapsed_ms": 125,
+        "candidate": {"score": 0.9999999999999885_f64, "reference_id": "exact"},
+        "matches": [9_007_199_254_740_993_u64]
+    });
+    let (failed, payload) = ToolReply::json(evidence.clone(), false, false).into_batch();
+    assert!(!failed);
+    assert_eq!(payload, evidence);
+    let (failed, message) = tool_error("Missing exact file id").into_batch();
+    assert!(failed);
+    assert_eq!(message, "Missing exact file id");
+}
+
+#[test]
+fn repeated_tool_discovery_reuses_identical_schema() {
+    let count = 64;
+    let expected = tools();
+    let start = std::time::Instant::now();
+    for _ in 0..count {
+        std::hint::black_box(build_tool_definitions());
+    }
+    let rebuilt_us = start.elapsed().as_micros();
+    let start = std::time::Instant::now();
+    for _ in 0..count {
+        assert!(std::ptr::eq(expected, std::hint::black_box(tools())));
+    }
+    let reused_us = start.elapsed().as_micros();
+    assert_eq!(expected, &build_tool_definitions());
+    println!("schema_discovery_count={count} rebuilt_us={rebuilt_us} reused_us={reused_us}");
+}
+
+#[test]
+fn batch_groups_only_identical_media_reads_and_preserves_aliases() {
+    let calls = read_batch_input(json!({"calls":[
+        {"id":"audio","tool":"subtitle_tracks","arguments":{"source":{"id":1}}},
+        {"id":"different","tool":"subtitle_tracks","arguments":{"source":{"id":2}}},
+        {"id":"subtitles","tool":"subtitle_tracks","arguments":{"source":{"id":1}}},
+        {"id":"initial","tool":"execution_status","arguments":{"job_id":"job"}},
+        {"id":"latest","tool":"execution_status","arguments":{"job_id":"job"}},
+        {"id":"fresh1","tool":"compare_subtitles","arguments":{"comparison":{"refresh_reference":true}}},
+        {"id":"fresh2","tool":"compare_subtitles","arguments":{"comparison":{"refresh_reference":true}}}
+    ]})).unwrap();
+    let groups = group_identical_reads(calls);
+    assert_eq!(groups.len(), 6);
+    assert_eq!(groups[0].outputs, vec![(0, "audio".into()), (2, "subtitles".into())]);
+    assert_eq!(groups[1].outputs, vec![(1, "different".into())]);
+    assert!(groups[2..].iter().all(|group| group.outputs.len() == 1));
 }
 
 /// Feed identical saved real responses into the presentation layer, without any

@@ -17,7 +17,7 @@ use torrent_search::{
     torrent::TorrentRuntime,
 };
 
-struct Source(SourceDescriptor);
+struct Source(SourceDescriptor, Duration);
 
 fn result(title: &str, id: u64, seeders: u64) -> SearchResult {
     let hash = format!("{id:040x}");
@@ -53,6 +53,9 @@ impl SearchSource for Source {
         _: &SearchLimits,
         _: CancellationToken,
     ) -> SourceOutcome {
+        if !self.1.is_zero() {
+            tokio::time::sleep(self.1).await;
+        }
         let results: Vec<_> = (0..30)
             .map(|i| {
                 result(
@@ -97,6 +100,10 @@ struct Client {
 
 impl Client {
     fn start() -> Self {
+        Self::start_with_source_delay(Duration::ZERO)
+    }
+
+    fn start_with_source_delay(delay: Duration) -> Self {
         let cache = tempfile::tempdir().unwrap();
         let config = McpConfig {
             sources: vec![Arc::new(Source(SourceDescriptor {
@@ -109,7 +116,7 @@ impl Client {
                 language: None,
                 alternate_of: None,
                 retired: None,
-            }))],
+            }, delay))],
             ffprobe: "missing-ffprobe".into(),
             runtime: TorrentRuntime {
                 rqbit: "missing-rqbit".into(),
@@ -223,6 +230,7 @@ async fn initializes_lists_tools_and_answers_protocol_errors() {
         names,
         [
             "find",
+            "read_batch",
             "search",
             "torrent_files",
             "inspect_torrent",
@@ -524,7 +532,7 @@ fn the_binary_speaks_mcp_on_stdio() {
                    "clientInfo": {"name": "t", "version": "1"}}}));
     assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
     let listed = exchange(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 41);
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 42);
     drop(input);
     let status = server.wait().unwrap();
     assert!(status.success(), "closing stdin stops the server cleanly");
@@ -571,6 +579,187 @@ async fn dashboard_serves_one_resource_and_validates_display_inputs() {
     ] {
         assert!(client.call(7, "torrentx_dashboard", args).await.0);
     }
+    client.close().await;
+}
+
+#[tokio::test]
+async fn read_batch_matches_sequential_evidence_and_rejects_mutations() {
+    let mut client = Client::start_with_source_delay(Duration::from_millis(100));
+    let args = json!({"search":{"query":"Shogun","sources":["fixture"]},
+        "analysis":{"target":{"title":"Shogun"},"filters":{"resolutions":[1080]}},
+        "cache":{"service":"torbox","mode":"off"},"max_results":3});
+    let mut wider = args.clone();
+    wider["analysis"].as_object_mut().unwrap().remove("filters");
+    let (rejected, _) = client.call(1, "read_batch", json!({"calls":[
+        {"id":"safe","tool":"search","arguments":args},
+        {"id":"mutation","tool":"download","arguments":{}}
+    ]})).await;
+    assert!(rejected);
+    let (duplicate, _) = client.call(2, "read_batch", json!({"calls":[
+        {"id":"same","tool":"search","arguments":args}, {"id":"same","tool":"search","arguments":args}
+    ]})).await;
+    assert!(duplicate);
+    let (rejected, reason) = client.call(3, "read_batch", json!({"calls":[
+        {"id":"stream","tool":"inspect_stream","arguments":{
+            "stream_id":"a".repeat(32),"allow_provider_download":true
+        }}
+    ]})).await;
+    assert!(rejected);
+    assert!(reason.as_str().unwrap().contains("standalone inspect_stream"));
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    let mut bytes = None;
+    for round in 0..5 {
+        let run = 10 + round * 10;
+        let mut sequential = None;
+        let mut batched = None;
+        for batch in [round % 2 != 0, round % 2 == 0] {
+            let start = std::time::Instant::now();
+            if batch {
+                let (failed, value) = client.call(run, "read_batch", json!({"calls":[
+                    {"id":"strict","tool":"search","arguments":args},
+                    {"id":"wider","tool":"search","arguments":wider},
+                    {"id":"invalid","tool":"torrent_files","arguments":{}}
+                ]})).await;
+                assert!(!failed);
+                after.push(start.elapsed().as_millis());
+                batched = Some(value);
+            } else {
+                let first = client.call(run+1, "search", args.clone()).await;
+                let second = client.call(run+2, "search", wider.clone()).await;
+                let invalid = client.call(run+3, "torrent_files", json!({})).await;
+                before.push(start.elapsed().as_millis());
+                sequential = Some([first, second, invalid]);
+            }
+        }
+        let batched = batched.unwrap();
+        let sequential = sequential.unwrap();
+        assert_eq!(batched["state"], "partial");
+        for (i, id) in ["strict", "wider", "invalid"].iter().enumerate() {
+            assert_eq!(batched["results"][i]["id"], *id);
+            assert_eq!(batched["results"][i]["is_error"], sequential[i].0);
+            let stable = |mut result: Value| {
+                if let Some(fields) = result.as_object_mut() {
+                    fields.remove("elapsed_ms");
+                }
+                result
+            };
+            assert_eq!(stable(batched["results"][i]["result"].clone()), stable(sequential[i].1.clone()));
+        }
+        bytes = Some((sequential.iter().map(|(_, result)| result.to_string().len()).sum::<usize>(),
+                      batched.to_string().len()));
+    }
+    before.sort_unstable();
+    after.sort_unstable();
+    println!("sequential_calls=3 batch_calls=1 sequential_median_ms={} batch_median_ms={} text_json_bytes={bytes:?}",
+             before[2], after[2]);
+    client.close().await;
+}
+
+#[tokio::test]
+async fn large_independent_batch_preserves_all_ten_evidence_records() {
+    let mut client = Client::start_with_source_delay(Duration::from_millis(80));
+    let calls: Vec<_> = (1..=10).map(|index| json!({
+        "id":format!("variant-{index}"),"tool":"search",
+        "arguments":{"search":{"query":format!("Shogun {index}"),"sources":["fixture"]},
+            "analysis":{"target":{"title":"Shogun"},"filters":{"resolutions":[1080]}},
+            "cache":{"service":"torbox","mode":"off"},"max_results":1}
+    })).collect();
+    let start = std::time::Instant::now();
+    let mut baseline = Vec::new();
+    for (index, call) in calls.iter().enumerate() {
+        let (failed, mut result) = client.call(index as u64 + 1, "search", call["arguments"].clone()).await;
+        assert!(!failed);
+        result.as_object_mut().unwrap().remove("elapsed_ms");
+        baseline.push(result);
+    }
+    let before_ms = start.elapsed().as_millis();
+    let start = std::time::Instant::now();
+    let (failed, batch) = client.call(11, "read_batch", json!({"calls":calls})).await;
+    let after_ms = start.elapsed().as_millis();
+    assert!(!failed);
+    assert_eq!(batch["state"], "completed");
+    for (index, item) in batch["results"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(item["id"], calls[index]["id"]);
+        let mut result = item["result"].clone();
+        result.as_object_mut().unwrap().remove("elapsed_ms");
+        assert_eq!(result, baseline[index]);
+    }
+    assert_eq!(batch["results"].as_array().unwrap().len(), baseline.len());
+    println!("large_batch_calls_before=10 large_batch_calls_after=1 large_batch_ms_before={before_ms} large_batch_ms_after={after_ms}");
+    client.close().await;
+}
+
+#[tokio::test]
+async fn progressive_status_can_wait_for_completion_without_repeated_requests() {
+    let mut client = Client::start_with_source_delay(Duration::from_millis(250));
+    let args = json!({"search":{"query":"Shogun","sources":["fixture"]},
+        "analysis":{"target":{"title":"Shogun"}},"cache":{"service":"torbox","mode":"off"}});
+    let (_, baseline) = client.call(1, "search_start", args.clone()).await;
+    let start = std::time::Instant::now();
+    let (mut polls, mut bytes) = (0, 0);
+    let baseline_done = loop {
+        let (_, status) = client.call(10 + polls, "search_status",
+                                      json!({"job_id":baseline["job_id"]})).await;
+        polls += 1;
+        bytes += status.to_string().len();
+        if status["done"] == true {
+            break status;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let baseline_ms = start.elapsed().as_millis();
+    let (_, first) = client.call(2, "search_start", args).await;
+    let id = &first["job_id"];
+    let (invalid, _) = client.call(3, "search_status", json!({"job_id":id,"wait_ms":20001})).await;
+    assert!(invalid);
+    let (_, early) = client.call(4, "search_status", json!({"job_id":id,"wait_ms":1})).await;
+    assert_eq!(early["done"], false);
+    let start = std::time::Instant::now();
+    let (_, final_result) = client.call(5, "search_status", json!({"job_id":id,"wait_ms":2000})).await;
+    let wait_ms = start.elapsed().as_millis();
+    assert_eq!(final_result["done"], true);
+    assert_eq!(baseline_done["result"], final_result["result"]);
+    assert!(polls > 1);
+    println!("poll_calls={polls} wait_calls=1 poll_ms={baseline_ms} wait_ms={wait_ms} poll_text_bytes={bytes} wait_text_bytes={}",
+             final_result.to_string().len());
+    let (_, repeated) = client.call(6, "search_status", json!({"job_id":id})).await;
+    assert_eq!(final_result, repeated);
+    client.close().await;
+}
+
+#[tokio::test]
+async fn search_start_can_replace_the_polling_round_trip() {
+    let mut client = Client::start_with_source_delay(Duration::from_millis(650));
+    let mut args = json!({"search":{"query":"Shogun","sources":["fixture"]},
+        "analysis":{"target":{"title":"Shogun"},"filters":{"resolutions":[1080]}},
+        "cache":{"service":"torbox","mode":"off"},"max_results":3});
+    let start = std::time::Instant::now();
+    let (_, mut prior) = client.call(1, "search_start", args.clone()).await;
+    let mut calls = 1;
+    let mut bytes = prior.to_string().len();
+    while prior["done"] == false && calls < 30 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        calls += 1;
+        (_, prior) = client.call(calls, "search_status", json!({"job_id":prior["job_id"]})).await;
+        bytes += prior.to_string().len();
+    }
+    let prior_ms = start.elapsed().as_millis();
+    assert_eq!(prior["done"], true);
+    args["wait_ms"] = json!(2000);
+    let start = std::time::Instant::now();
+    let (failed, final_result) = client.call(100, "search_start", args.clone()).await;
+    assert!(!failed);
+    assert_eq!(final_result["done"], true);
+    assert_eq!(prior["result"], final_result["result"]);
+    println!("start_poll_calls={calls} start_wait_calls=1 start_poll_ms={prior_ms} start_wait_ms={} start_poll_bytes={bytes} start_wait_bytes={}",
+             start.elapsed().as_millis(), final_result.to_string().len());
+    args["wait_ms"] = json!(1);
+    let (_, partial) = client.call(101, "search_start", args).await;
+    assert_eq!(partial["done"], false);
+    assert!(partial["job_id"].is_string());
+    let (_, resumed) = client.call(102, "search_status", json!({"job_id":partial["job_id"],"wait_ms":2000})).await;
+    assert_eq!(resumed["result"], final_result["result"]);
     client.close().await;
 }
 

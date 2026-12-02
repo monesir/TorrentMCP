@@ -45,6 +45,12 @@ HTTPS inputs use the existing `MediaInput`. CLI wraps these fields in
 `extraction` with `schema_version:1,operation:"subtitle_extract"`. Select the
 global subtitle index returned by `subtitle_tracks`, never the first track by
 default. Preserve its codec extension (SubRip `.srt`, ASS `.ass`, SSA `.ssa`).
+If the user explicitly asks to save an embedded language and the output format
+is known, pass `tagged_language:"ar"` (or the requested two-letter code) in place
+of `stream_index`. A unique eligible header tag can be extracted in the same
+call. Ambiguous, limited, unsupported or untagged results return track choices
+without writing a file. Use a specific index after reviewing those choices.
+Container tags give language evidence and leave dialogue coverage unverified.
 No FFmpeg installation is needed. The output is a new file in an existing
 directory; existing files are never overwritten. Defaults: 30 seconds, 32 MiB
 of range reads, at most 10,000 cues and 8 MiB of text. Failure, cancellation,
@@ -201,11 +207,22 @@ The native JSON CLI adds `schema_version:1`, `operation:"compare_subtitles"`.
 `torrent` catalog (`torrent_files` with `view:"full"`) plus the exact video
 `file_id`; it verifies that catalog before opening the P2P file.
 
-For Torrentio's opaque cloud `stream_id`, use `compare_stream_subtitles` with
-`stream_id`, `stream_index`, `candidates` and the same optional limits/options,
-omitting `comparison` and `source`. Resolving requires
+For an existing ready cloud file, use `compare_stream_subtitles` with
+`provider_file:{service,transfer_id,file_id}` from `provider_files`, the exact
+embedded `stream_index`, and local `candidates`. For Torrentio, use its opaque
+`stream_id` in place of `provider_file`. Torrentio resolution requires
 `allow_provider_download:true`; cache claims alone never authorize resolving.
-The time budget includes resolution. P2P Torrentio results use the catalog route.
+If the selected external candidates still need downloading, give the same
+`provider_file` to `prepare_subtitles` in place of `source`. It saves the
+selected subtitles and compares the readable ones against that exact cloud file.
+When the user specifies the reference language, `tagged_language:"en"`
+can replace `stream_index` in comparison or `prepare_subtitles`. It uses a unique
+eligible Matroska subtitle tag. For multiple matches or an unsupported
+track, use the returned choices to supply an exact stream index.
+The tool reads the selected candidates before requesting provider resolution.
+When none can be read, fix the reported candidate error before retrying. The
+same time budget covers candidate parsing, resolution and sampling. P2P
+Torrentio results use the catalog route.
 
 Speed defaults: 12 seconds, 8 MiB of charged source reads for the **whole call**,
 and three 30-second windows spread over the episode (shortened for short videos).

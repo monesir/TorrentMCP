@@ -102,6 +102,9 @@ pub enum AgentRequest {
         /// 1 picks a typical (median-sized) video; more spread over the episodes (default 1).
         #[serde(default)]
         sample_files: Option<usize>,
+        /// An explicit episode selector. Fails when filename evidence is ambiguous.
+        #[serde(default)]
+        episode_filter: Option<crate::torrent::coverage::EpisodeFileFilter>,
         #[serde(default = "default_parallel")]
         parallel: usize,
         #[serde(default)]
@@ -313,6 +316,7 @@ impl AgentRequest {
                 torrent,
                 file_ids,
                 sample_files,
+                episode_filter,
                 parallel,
                 limits,
                 inspection_limits,
@@ -331,8 +335,10 @@ impl AgentRequest {
                     }
                     _ => return invalid("Give exactly one of reference or torrent"),
                 }
-                if !file_ids.is_empty() && sample_files.is_some() {
-                    return invalid("Give file_ids or sample_files, not both");
+                if usize::from(!file_ids.is_empty()) + usize::from(sample_files.is_some())
+                    + usize::from(episode_filter.is_some()) > 1
+                {
+                    return invalid("Give at most one of file_ids, sample_files, or episode_filter");
                 }
                 if crate::torrent::has_duplicates(file_ids) {
                     return invalid("file_ids must not repeat a file");
@@ -870,6 +876,7 @@ async fn execute_request(
             resolve_http,
             file_ids,
             sample_files,
+            episode_filter,
             parallel,
             limits,
             inspection_limits,
@@ -885,7 +892,9 @@ async fn execute_request(
                 (None, Some(torrent)) => TorrentSource::Catalog(torrent),
                 (None, None) => unreachable!("validated"),
             };
-            let files = if file_ids.is_empty() {
+            let files = if let Some(filter) = episode_filter {
+                FileChoice::ExactEpisode(filter)
+            } else if file_ids.is_empty() {
                 FileChoice::Sample(sample_files.unwrap_or(1))
             } else {
                 FileChoice::Ids(file_ids)

@@ -41,6 +41,8 @@ pub enum TorrentSource {
 
 pub enum FileChoice {
     Ids(Vec<usize>),
+    /// Inspect a caller-specified episode only when it has one unambiguous file.
+    ExactEpisode(coverage::EpisodeFileFilter),
     /// Up to this many video files chosen by `sample_files`.
     Sample(usize),
 }
@@ -308,6 +310,12 @@ pub async fn perform(
                 let file_ids = match files {
                     FileChoice::Ids(ids) => ids,
                     FileChoice::Sample(count) => sample_files(&torrent, count),
+                    FileChoice::ExactEpisode(filter) => {
+                        match exact_episode_file(&torrent, filter) {
+                            Ok(id) => vec![id],
+                            Err(error) => return Ok((Arc::new(torrent), Err(error))),
+                        }
+                    }
                 };
                 if file_ids.is_empty() || file_ids.len() > MAX_FILES_PER_REQUEST {
                     return Err(TorrentFailure::new(
@@ -324,13 +332,17 @@ pub async fn perform(
                 for &id in &file_ids {
                     torrent.selected_file(id)?;
                 }
-                Ok((Arc::new(torrent), file_ids))
+                Ok((Arc::new(torrent), Ok(file_ids)))
             })
             .await
             .map_err(metadata_timeout(limits.timeout_seconds));
             match ready {
                 Err(error) => Some(error),
-                Ok((torrent, file_ids)) => {
+                Ok((torrent, Err(error))) => {
+                    report.torrent = Some((*torrent).clone());
+                    Some(error)
+                }
+                Ok((torrent, Ok(file_ids))) => {
                     report.torrent = Some((*torrent).clone());
                     let targets = file_ids
                         .iter()
@@ -366,6 +378,28 @@ pub async fn perform(
     };
     report.service = service.description();
     (report, failure)
+}
+
+fn exact_episode_file(
+    torrent: &TorrentCatalog,
+    filter: coverage::EpisodeFileFilter,
+) -> Result<usize, TorrentFailure> {
+    use coverage::EpisodeFileMatch::*;
+    let mut matched = None;
+    for file in torrent.files.iter().filter(|file| file.media_kind == "video" && file.size_bytes > 0) {
+        match filter.classify(&file.path) {
+            Exact if matched.is_none() => matched = Some(file.id),
+            Exact | Range | Uncertain => return Err(TorrentFailure::new(
+                "episode_selection_required",
+                "Filename evidence cannot isolate this episode to one file. Choose an explicit file ID.",
+            )),
+            Other => {}
+        }
+    }
+    matched.ok_or_else(|| TorrentFailure::new(
+        "episode_not_found",
+        "No video filename matches the requested episode.",
+    ))
 }
 
 /// Inspect files concurrently through one shared service, keeping the input order.
