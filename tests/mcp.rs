@@ -785,9 +785,14 @@ async fn progressive_search_routes_through_mcp_without_replacing_blocking_search
     assert_eq!(full["result"]["results"].as_array().unwrap().len(), 2);
     for (left, right) in value["result"]["results"].as_array().unwrap().iter()
         .zip(full["result"]["results"].as_array().unwrap()) {
-        for key in ["title", "reference", "eligibility", "size_bytes", "seeders"] {
+        for key in ["title", "eligibility", "size_bytes", "seeders"] {
             assert_eq!(left[key], right[key]);
         }
+        let mut expected_reference = right["reference"].clone();
+        let expected_hash = expected_reference.as_object_mut().unwrap().remove("info_hash_v1").unwrap();
+        let uri = expected_reference["uri"].as_str().unwrap();
+        assert_eq!(uri, format!("magnet:?xt=urn:btih:{}", expected_hash.as_str().unwrap()));
+        assert_eq!(left["reference"], expected_reference);
     }
     let (failed, _) = client.call(101,"search_status",json!({"job_id":"absent"})).await;
     assert!(failed);
