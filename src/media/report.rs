@@ -1,4 +1,7 @@
-use super::StreamSelection;
+use super::{
+    StreamSelection,
+    quality::{QualityAnomalyFlag, SubtitleFormat},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -45,6 +48,12 @@ pub struct MediaStream {
     pub pixel_format: Option<String>,
     pub component_bit_depth: MediaValue<u64>,
     pub frame_rate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_seconds: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_frame_rate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle_format: Option<SubtitleFormat>,
     pub color_primaries: Option<String>,
     pub color_transfer: Option<String>,
     pub color_space: Option<String>,
@@ -79,10 +88,17 @@ pub struct SelectionReport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InspectionCacheHit {
+    pub age_seconds: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaInspectionReport {
     pub schema_version: u32,
     pub evidence_source: String,
     pub inspection_scope: String,
+    #[serde(default = "direct_probe")]
+    pub probe_method: String,
     pub input_kind: String,
     pub format: MediaFormat,
     pub streams: Vec<MediaStream>,
@@ -92,7 +108,15 @@ pub struct MediaInspectionReport {
     pub read_requests: u64,
     pub read_budget_bytes: u64,
     pub elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_cache: Option<InspectionCacheHit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quality_anomaly_flags: Vec<QualityAnomalyFlag>,
     pub limitations: Vec<String>,
+}
+
+fn direct_probe() -> String {
+    "ffprobe_direct".into()
 }
 
 fn text(value: &Value, field: &str) -> Option<String> {
@@ -173,6 +197,23 @@ fn bit_depth(raw: &Value) -> MediaValue<u64> {
     MediaValue::new(depth, "derived_from_pixel_format")
 }
 
+fn duration_seconds(value: &Value) -> Option<f64> {
+    text(value, "duration")
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value >= 0.0)
+}
+
+fn stream_duration(raw: &Value, tags: &BTreeMap<String, String>) -> Option<f64> {
+    duration_seconds(raw).or_else(|| {
+        let mut parts = tag(tags, "DURATION")?.split(':');
+        let hours = parts.next()?.parse::<u32>().ok()?;
+        let minutes = parts.next()?.parse::<u8>().ok()?;
+        let seconds = parts.next()?.parse::<f64>().ok()?;
+        (parts.next().is_none() && minutes < 60 && (0.0..60.0).contains(&seconds))
+            .then_some(hours as f64 * 3600.0 + minutes as f64 * 60.0 + seconds)
+    })
+}
+
 fn stream(raw: &Value) -> Option<MediaStream> {
     let index = number(raw, "index")?;
     let tags = tags(raw);
@@ -216,6 +257,12 @@ fn stream(raw: &Value) -> Option<MediaStream> {
     } else {
         unknown_value()
     };
+    let codec = text(raw, "codec_name");
+    let subtitle_format =
+        (kind == "subtitle").then(|| SubtitleFormat::from_codec(codec.as_deref()));
+    let base_frame_rate = (kind == "video")
+        .then(|| text(raw, "r_frame_rate").filter(|value| value != "0/0"))
+        .flatten();
     Some(MediaStream {
         index,
         component_bit_depth: if kind == "video" {
@@ -223,8 +270,13 @@ fn stream(raw: &Value) -> Option<MediaStream> {
         } else {
             MediaValue::new(None, "unknown")
         },
+        duration_seconds: (kind == "video")
+            .then(|| stream_duration(raw, &tags))
+            .flatten(),
         kind,
-        codec: text(raw, "codec_name"),
+        codec,
+        base_frame_rate,
+        subtitle_format,
         profile: text(raw, "profile"),
         width: positive(raw, "width"),
         height: positive(raw, "height"),
@@ -252,7 +304,7 @@ fn stream(raw: &Value) -> Option<MediaStream> {
     })
 }
 
-fn selection(streams: &[MediaStream], requested: &StreamSelection) -> SelectionReport {
+pub(super) fn selection(streams: &[MediaStream], requested: &StreamSelection) -> SelectionReport {
     let videos: Vec<_> = streams
         .iter()
         .filter(|item| item.kind == "video" && item.dispositions.get("attached_pic") != Some(&true))
@@ -358,14 +410,13 @@ pub(super) fn build_report(
         return None;
     }
     let format = &raw["format"];
-    let duration_seconds = text(format, "duration")
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|value| value.is_finite() && *value >= 0.0);
+    let duration_seconds = duration_seconds(format);
     let selection = selection(&streams, requested);
     Some(MediaInspectionReport {
         schema_version: 1,
         evidence_source: "ffprobe_media_headers".into(),
         inspection_scope: "bounded_header_probe".into(),
+        probe_method: direct_probe(),
         input_kind: kind.into(),
         format: MediaFormat {
             name: text(format, "format_name"),
@@ -379,6 +430,8 @@ pub(super) fn build_report(
         read_requests: 0,
         read_budget_bytes: 0,
         elapsed_ms: 0,
+        inspection_cache: None,
+        quality_anomaly_flags: vec![],
         limitations: vec![
             "full_file_integrity_not_checked".into(),
             "visual_quality_not_measured".into(),

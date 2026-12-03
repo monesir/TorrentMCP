@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<style>
+:root{
+  --bg:#000;--surface:rgba(8,8,8,.74);--surface-2:rgba(18,18,18,.84);--border:#2d2d2d;--border-strong:#595959;
+  --text:#f5f5f5;--muted:#a3a3a3;--accent:#fff;
+  --ok:#f5f5f5;--ok-bg:#1b1b1b;
+  --warn:#d4d4d4;--warn-bg:#141414;
+  --bad:#9ca3af;--bad-bg:#101010;
+  --info:#e5e5e5;--info-bg:#171717;
+  --pill-bg:#141414;
+  font:15px/1.55 Thmanyah,Tahoma,sans-serif;color:var(--text);background:#000;color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{position:relative;isolation:isolate;margin:0;padding:16px;background:#000;color:var(--text)}
+body>:is(header,main){position:relative;z-index:1}
+.ascii-backdrop{
+  position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:0;direction:ltr;
+}
+.ascii-backdrop pre{
+  position:absolute;inset:0;margin:0;white-space:pre;
+  font:10px/14px Consolas,monospace;letter-spacing:2px;color:#303030;
+}
+.ascii-backdrop .ascii-ambient{
+  color:#bcbcbc;text-shadow:0 0 8px rgba(255,255,255,.7);
+  -webkit-mask-image:linear-gradient(115deg,transparent 43%,#000 49%,#000 51%,transparent 57%);
+  mask-image:linear-gradient(115deg,transparent 43%,#000 49%,#000 51%,transparent 57%);
+  -webkit-mask-size:240% 240%;
+  mask-size:240% 240%;
+  animation:ambient-wave 6.5s linear infinite;
+}
+.ascii-backdrop .ascii-glow{
+  color:#e5e5e5;text-shadow:0 0 8px #fff;
+  opacity:0;
+  -webkit-mask-image:radial-gradient(circle 125px at var(--mouse-x,0px) var(--mouse-y,0px),#000,transparent);
+  mask-image:radial-gradient(circle 125px at var(--mouse-x,0px) var(--mouse-y,0px),#000,transparent);
+}
+@keyframes ambient-wave{
+  0%{-webkit-mask-position:100% 100%;mask-position:100% 100%}
+  100%{-webkit-mask-position:0% 0%;mask-position:0% 0%}
+}
+:root:hover .ascii-backdrop[data-hover] .ascii-glow{opacity:1}
+header{border-bottom:1px solid #363636;padding:0 0 12px}
+.head-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+h1{margin:0;font-size:clamp(1rem,3.2vw,1.2rem);font-weight:700;line-height:1.35;overflow-wrap:anywhere}
+#status{margin:0;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:.82rem;color:var(--muted)}
+#status:empty,footer:empty{display:none}
+#body{padding-top:10px;display:flex;flex-direction:column;gap:8px}
+.card{
+  border:1px solid var(--border);border-radius:10px;background:var(--surface);
+  padding:10px 12px;overflow-wrap:anywhere;
+}
+.badges{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.pill{
+  display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;
+  font-size:.77rem;line-height:1.45;background:var(--pill-bg);color:var(--text);border:1px solid transparent;
+}
+.pill.ok{background:var(--ok-bg);color:var(--ok);border-color:#737373}
+.pill.warn{background:var(--warn-bg);color:var(--warn);border-color:#525252;border-style:dashed}
+.pill.bad{background:var(--bad-bg);color:var(--bad);border-color:#404040;border-style:dotted}
+.pill.info{background:var(--info-bg);color:var(--info);border-color:#525252}
+.pill.muted{color:var(--muted)}
+.error-box{border:1px dashed #666;background:rgba(255,255,255,.04);color:#d4d4d4;border-radius:8px;padding:8px 10px;font-size:.86rem}
+.stepper{display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:6px;margin-top:8px}
+.step{border:1px solid var(--border);border-radius:8px;padding:6px 8px;background:var(--surface-2);font-size:.78rem;color:var(--muted);display:flex;align-items:center;gap:6px}
+.step.done{border-color:#737373;color:#f5f5f5;background:rgba(255,255,255,.10)}
+.step.active{border-color:#fff;color:#fff;background:rgba(255,255,255,.14)}
+.step.fail{border-color:#525252;border-style:dashed;color:#a3a3a3;background:rgba(255,255,255,.03)}
+.meter-wrap{
+  margin-top:10px;padding:9px 11px;border:1px solid #2e2e2e;border-radius:8px;
+  background:#050505;display:flex;flex-direction:column;gap:7px;
+}
+.meter-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.meter-size{font-size:.82rem;color:var(--muted)}
+.ascii-group{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;min-width:0}
+.ascii-pct{color:var(--text);font-family:Consolas,monospace;font-size:.86rem;font-weight:700}
+.meter-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:.82rem;color:var(--muted)}
+.ascii-bar{
+  direction:ltr;display:flex;align-items:center;gap:8px;
+  font:13px/1.2 Consolas,monospace;white-space:nowrap;overflow:hidden;
+}
+.ascii-track{letter-spacing:.5px;overflow:hidden;text-overflow:clip}
+.ascii-fill{color:#f5f5f5;text-shadow:0 0 8px rgba(255,255,255,.45)}
+.ascii-head{color:#fff;text-shadow:0 0 8px #fff;animation:pulse .9s ease-in-out infinite}
+.ascii-rest{color:#3a3a3a}
+.ascii-bar.ok .ascii-fill{color:#fff;text-shadow:0 0 10px rgba(255,255,255,.6)}
+.ascii-bar.fail .ascii-fill{color:#737373;text-shadow:none}
+.ascii-bracket{color:#6b7280}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+.kv{border:1px solid var(--border);border-radius:8px;padding:7px 9px;background:var(--surface-2)}
+.kv small{display:block;font-size:.74rem;color:var(--muted);margin-bottom:2px}
+.kv bdi,.kv span{font-size:.85rem;font-weight:600}
+.muted{color:var(--muted)}
+.detail-body{margin-top:9px;padding-top:9px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px;font-size:.88rem}
+.detail-body p{margin:0}
+.stream-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 8px;border-radius:6px;background:var(--surface-2);font-size:.84rem}
+.evidence-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px;margin-top:4px}
+.evidence-box{border:1px solid var(--border);border-inline-start:3px solid var(--border-strong);border-radius:7px;padding:7px 9px;background:var(--surface-2)}
+.evidence-box.ok{border-inline-start-color:var(--ok)}
+.evidence-box.warn{border-inline-start-color:var(--warn)}
+.evidence-box.bad{border-inline-start-color:var(--bad)}
+.evidence-box small{display:block;color:var(--muted);margin-bottom:4px;font-size:.76rem}
+.evidence-box p{margin:2px 0;font-size:.84rem}
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:.78rem;color:var(--muted);padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:#525252}
+.dot.ok{background:#f5f5f5;box-shadow:0 0 5px #fff8}.dot.warn{background:#8c8c8c}.dot.bad{background:transparent;border:1px solid #737373}
+.grid{display:flex;flex-wrap:wrap;gap:7px;padding:4px 0}
+.ep{
+  position:relative;display:inline-grid;place-items:center;min-width:38px;min-height:36px;
+  padding:4px 8px;border:1px solid var(--border-strong);border-radius:7px;
+  background:var(--surface);font-weight:600;font-size:.86rem;
+}
+.ep.missing{background:transparent;border-style:dashed;border-color:#525252;color:#737373;text-decoration:line-through}
+.ep.unresolved{background:transparent;border-style:dotted;border-color:#737373;color:#a3a3a3}
+.ep .dot{position:absolute;top:4px;inset-inline-start:4px;width:6px;height:6px}
+.error-box{border:1px dashed #666;background:rgba(255,255,255,.04);color:#d4d4d4;border-radius:8px;padding:8px 10px;font-size:.86rem}
+.stepper{display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:6px;margin-top:8px}
+.step{border:1px solid var(--border);border-radius:8px;padding:6px 8px;background:var(--surface-2);font-size:.78rem;color:var(--muted);display:flex;align-items:center;gap:6px}
+.step.done{border-color:#737373;color:#f5f5f5;background:rgba(255,255,255,.10)}
+.step.active{border-color:#fff;color:#fff;background:rgba(255,255,255,.14)}
+.step.fail{border-color:#525252;border-style:dashed;color:#a3a3a3;background:rgba(255,255,255,.03)}
+.meter-wrap{
+  margin-top:10px;padding:9px 11px;border:1px solid #2e2e2e;border-radius:8px;
+  background:#050505;display:flex;flex-direction:column;gap:7px;
+}
+.meter-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.meter-size{font-size:.82rem;color:var(--muted)}
+.ascii-group{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;min-width:0}
+.ascii-pct{color:var(--text);font-family:Consolas,monospace;font-size:.86rem;font-weight:700}
+.meter-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:.82rem;color:var(--muted)}
+.ascii-bar{
+  direction:ltr;display:flex;align-items:center;gap:8px;
+  font:13px/1.2 Consolas,monospace;white-space:nowrap;overflow:hidden;
+}
+.ascii-track{letter-spacing:.5px;overflow:hidden;text-overflow:clip}
+.ascii-fill{color:#f5f5f5;text-shadow:0 0 8px rgba(255,255,255,.45)}
+.ascii-head{color:#fff;text-shadow:0 0 8px #fff;animation:pulse .9s ease-in-out infinite}
+.ascii-rest{color:#3a3a3a}
+.ascii-bar.ok .ascii-fill{color:#fff;text-shadow:0 0 10px rgba(255,255,255,.6)}
+.ascii-bar.fail .ascii-fill{color:#737373;text-shadow:none}
+.ascii-bracket{color:#6b7280}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+.kv-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px;margin-top:8px}
+.kv{border:1px solid var(--border);border-radius:8px;padding:7px 9px;background:var(--surface-2)}
+.kv small{display:block;font-size:.74rem;color:var(--muted);margin-bottom:2px}
+.kv bdi,.kv span{font-size:.85rem;font-weight:600}
+.file-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px}
+.file-path{direction:ltr;text-align:left;unicode-bidi:isolate;word-break:break-all;flex:1;min-width:0}
+.icon-btn{
+  flex:none;display:inline-grid;place-items:center;width:30px;height:30px;padding:0;
+  border:1px solid var(--border-strong);border-radius:7px;background:var(--surface);
+  color:var(--text);cursor:pointer;
+}
+.icon-btn:hover{border-color:#fff;background:rgba(255,255,255,.12)}
+.icon-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.icon-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.muted{color:var(--muted)}
+bdi{overflow-wrap:anywhere}
+@media(prefers-reduced-motion:reduce){.ascii-backdrop .ascii-ambient,.ascii-head{animation:none}}
+</style>
+<div id="ascii" class="ascii-backdrop" aria-hidden="true">
+  <pre id="ascii-grid"></pre>
+  <pre id="ascii-ambient" class="ascii-ambient"></pre>
+  <pre id="ascii-glow" class="ascii-glow"></pre>
+</div>
+<header id="hdr">
+  <div class="head-row">
+    <h1 id="title">حالة التنزيل</h1>
+    <div id="status" role="status" aria-live="polite"></div>
+  </div>
+</header>
+<main id="body"></main>
+<script>
+"use strict";
+const fonts = []; // local Thmanyah
+for (const {weight, bytes} of fonts) {
+  const font = new FontFace("Thmanyah", Uint8Array.from(atob(bytes), c => c.charCodeAt(0)), {weight:String(weight)});
+  font.load().then(face => document.fonts.add(face)).catch(() => {});
+}
+const $ = id => document.getElementById(id);
+const wallpaper = $("ascii");
+const glyphs = "0123456789abcdef#@*+=:;.-[]{}<>/%";
+let gridSize;
+new ResizeObserver(([entry]) => {
+  const {width, height} = entry.contentRect;
+  const columns = Math.max(1, Math.ceil(width / 6));
+  const rows = Math.max(1, Math.ceil(height / 14));
+  const size = columns + "x" + rows;
+  if (size === gridSize) return;
+  gridSize = size;
+  const tile = Array.from({length:rows}, (_, row) =>
+    Array.from({length:columns}, (_, col) => {
+      const code = Math.imul(row + 1, 0x5bd1e995) ^ Math.imul(col + 11, 0x27d4eb2d);
+      return glyphs[((code ^ code >>> 15) >>> 0) % glyphs.length];
+    }).join("")
+  ).join("\n");
+  $("ascii-grid").textContent = $("ascii-ambient").textContent = $("ascii-glow").textContent = tile;
+}).observe(wallpaper);
+document.addEventListener("pointermove", event => {
+  if (event.pointerType === "touch") return;
+  const {left, top} = wallpaper.getBoundingClientRect();
+  wallpaper.style.setProperty("--mouse-x", event.clientX - left + "px");
+  wallpaper.style.setProperty("--mouse-y", event.clientY - top + "px");
+  wallpaper.setAttribute("data-hover", "");
+}, {passive:true});
+const clearSpotlight = () => wallpaper.removeAttribute("data-hover");
+document.addEventListener("pointerout", event => {
+  if (!event.relatedTarget) clearSpotlight();
+});
+document.addEventListener("pointercancel", clearSpotlight);
+window.addEventListener("blur", clearSpotlight);
+
+function element(tag, value, parent, className) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (typeof value === "string" || typeof value === "number") el.textContent = String(value);
+  if (parent) parent.append(el);
+  return el;
+}
+function bidi(parent, value) { return element("bdi", value, parent); }
+function pill(parent, value, tone) {
+  if (value === undefined || value === null || value === "") return null;
+  const el = element("span", "", parent, "pill" + (tone ? " " + tone : ""));
+  bidi(el, value);
+  return el;
+}
+const labels = {
+  executing:"جارٍ الإرسال", submitted:"أُرسل إلى المحمّل", waiting_provider:"بانتظار المزوّد",
+  provider_ready:"الملف جاهز لدى المزوّد", ready:"جاهز", needs_selection:"بانتظار اختيار الملف",
+  cache_miss:"غير مخزّن لدى المزوّد", scheduled:"جُدولت المتابعة", already_scheduled:"المتابعة مجدولة",
+  waiting_download:"بانتظار اكتمال التنزيل", running:"جارٍ التنزيل", downloading:"جارٍ التنزيل", queued:"في الانتظار",
+  remote_unreachable:"تعذّر الاتصال بجهاز التنزيل", submission_unknown:"بانتظار تأكيد الجهاز",
+  pending:"قيد الانتظار", started:"بدأ التنزيل", download_completed:"اكتمل التنزيل",
+  synchronizing:"جارٍ ضبط الترجمة", muxing:"جارٍ الدمج", needs_verification:"بانتظار التحقق من الترجمة",
+  completed:"مكتمل", failed:"تعذّر الإكمال", expired:"انتهت المهلة", cancelled:"ملغى"
+};
+const active = new Set(["executing","submitted","waiting_provider","scheduled","waiting_download",
+  "running","downloading","remote_unreachable","submission_unknown","queued","pending","started","download_completed","synchronizing","muxing"]);
+const stateLabel = code => Object.hasOwn(labels, code) ? labels[code] : "الحالة غير معروفة";
+const size = n => (n / 1073741824).toFixed(2) + " GiB";
+const measured = n => typeof n === "number" && Number.isFinite(n) && n >= 0;
+const speed = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MiB/s" : (n / 1024).toFixed(1) + " KiB/s";
+const eta = n => {
+  const seconds = Math.round(n);
+  const m = Math.floor(seconds / 60), s = String(seconds % 60).padStart(2, "0");
+  return m + ":" + s;
+};
+
+function renderMeter(card, report, complete, failed) {
+  const {progress, bytes_downloaded:bytes, total_bytes:total} = report;
+  const hasBytes = measured(bytes) && measured(total) && total > 0;
+  const pct = complete ? 100 : measured(progress) ? Math.min(100, Math.round(progress)) :
+    hasBytes ? Math.min(100, Math.round(bytes / total * 100)) : null;
+  if (pct === null) return;
+  const wrap = element("div", "", card, "meter-wrap");
+  const row = element("div", "", wrap, "meter-row");
+  if (hasBytes) bidi(row, size(bytes) + " / " + size(total)).className = "meter-size";
+  const group = element("div", "", row, "ascii-group");
+  element("strong", pct + "%", group, "ascii-pct").dir = "ltr";
+  const bar = element("div", "", group, "ascii-bar" + (complete ? " ok" : failed ? " fail" : ""));
+  bar.setAttribute("aria-hidden", "true");
+  const track = element("span", "", bar, "ascii-track");
+  const filled = Math.round(pct / 100 * 26);
+  const head = !complete && !failed ? Math.min(2, 26 - filled) : 0;
+  element("span", "[", track, "ascii-bracket");
+  element("span", "█".repeat(filled), track, "ascii-fill");
+  if (head) element("span", "▓▒".slice(0, head), track, "ascii-head");
+  element("span", "░".repeat(26 - filled - head), track, "ascii-rest");
+  element("span", "]", track, "ascii-bracket");
+  const speedValue = report.speed_bps ?? report.download_speed_bps;
+  const left = report.eta_seconds ?? report.remaining_seconds;
+  if (!complete && !failed && (measured(speedValue) || measured(left))) {
+    const meta = element("div", "", wrap, "meter-head");
+    if (measured(speedValue)) bidi(meta, "السرعة " + speed(speedValue));
+    if (measured(left)) bidi(meta, "الوقت المتبقي " + eta(left));
+  }
+}
+
+function render(panel, report = panel.report) {
+  $("title").textContent = panel.title || "حالة التنزيل";
+  $("status").replaceChildren();
+  const main = $("body");
+  main.replaceChildren();
+  if (!report) {
+    element("p", "بانتظار حالة التنزيل…", main, "muted");
+    return;
+  }
+  const code = report.state;
+  const complete = report.completion_confirmed === true || code === "download_completed" ||
+    code === "completed" && report.completion_confirmed !== false;
+  const failed = ["failed","expired","cancelled"].includes(code);
+  const card = element("div", "", main, "card");
+  const badges = element("div", "", card, "badges");
+  pill(badges, stateLabel(code), failed ? "bad" : complete ? "ok" : "info");
+  pill(badges, report.provider || report.service || report.client, "info");
+  if (complete) pill(badges, "اكتمال التنزيل مؤكد", "ok");
+  if (report.integrity_verified === true) pill(badges, "سلامة الملف مؤكدة", "ok");
+
+  const transferring = ["waiting_download","running","started"].includes(code);
+  const postprocessing = ["synchronizing","muxing","needs_verification"].includes(code);
+  const stages = [
+    ["الإرسال", failed && !complete ? "fail" : transferring || complete || code === "submitted" ? "done" : active.has(code) ? "active" : ""],
+    ["التنزيل", complete ? "done" : transferring ? "active" : ""],
+    ...(postprocessing || report.postprocessing_requested === true ? [
+      ["المعالجة", failed ? "fail" : code === "completed" ? "done" : postprocessing ? "active" : ""]
+    ] : [])
+  ];
+  const stepper = element("div", "", card, "stepper");
+  for (const [label, status] of stages) {
+    const step = element("div", label + " " + ({done:"✓",fail:"✗",active:"●"}[status] || "○"), stepper, "step " + status);
+    step.setAttribute("aria-current", status === "active" ? "step" : "false");
+  }
+  renderMeter(card, report, complete, failed);
+  const file = report.target_path || report.file_name;
+  if (typeof file === "string") {
+    const box = element("div", "", card, "kv");
+    element("small", "الملف", box);
+    const path = bidi(box, file);
+    path.dir = "ltr";
+  }
+  if (typeof report.error?.message === "string") {
+    bidi(element("div", "", main, "error-box"), report.error.message);
+  }
+}
+
+let id = 0, generation = 0, pollTimer, closed = false;
+const pending = new Map();
+const send = message => window.parent.postMessage({jsonrpc:"2.0", ...message}, "*");
+function request(method, params) {
+  const requestId = ++id;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pending.delete(requestId);
+      reject(new Error("bridge_timeout"));
+    }, 12000);
+    pending.set(requestId, {resolve, reject, timer});
+    send({id:requestId, method, params});
+  });
+}
+function shouldPoll(report) {
+  return !report || active.has(report.state) && report.monitoring !== "submission_only";
+}
+async function poll(panel, version) {
+  try {
+    const reply = await request("tools/call", {name:"execution_status", arguments:{job_id:panel.job_id}});
+    if (closed || version !== generation) return;
+    const data = reply?.structuredContent;
+    if (!data || typeof data.state !== "string") throw new Error("status_unavailable");
+    render(panel, data);
+    if (shouldPoll(data)) pollTimer = setTimeout(() => poll(panel, version), 5000);
+  } catch {
+    if (!closed && version === generation) {
+      pill($("status"), "تعذّر تحديث حالة التنزيل", "warn");
+      if (panel.report?.remote_host) pollTimer = setTimeout(() => poll(panel, version), 5000);
+    }
+  }
+}
+window.addEventListener("message", event => {
+  const m = event.data;
+  if (event.source !== window.parent || !m || m.jsonrpc !== "2.0") return;
+  if (m.method === "ui/resource-teardown" && m.id != null) {
+    closed = true;
+    clearTimeout(pollTimer);
+    for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error("teardown")); }
+    pending.clear();
+    send({id:m.id,result:{}});
+  } else if (!closed && m.method === "ui/notifications/tool-result") {
+    const panel = m.params?.structuredContent;
+    if (panel?.view !== "download") return;
+    const version = ++generation;
+    clearTimeout(pollTimer);
+    render(panel);
+    if (/^[a-f0-9]{32}$/.test(panel.job_id || "") && shouldPoll(panel.report)) void poll(panel, version);
+  } else if (!m.method && pending.has(m.id)) {
+    const callback = pending.get(m.id);
+    pending.delete(m.id);
+    clearTimeout(callback.timer);
+    if (m.error) callback.reject(m.error);
+    else callback.resolve(m.result);
+  }
+});
+render({});
+request("ui/initialize", {
+  protocolVersion:"2026-01-26", appInfo:{name:"TorrentX",version:"1.0.0"}, appCapabilities:{}
+}).then(() => {
+  if (closed) return;
+  send({method:"ui/notifications/initialized", params:{}});
+  const observer = new ResizeObserver(() => {
+    if (closed) { observer.disconnect(); return; }
+    send({method:"ui/notifications/size-changed",params:{width:document.body.scrollWidth,height:document.body.scrollHeight}});
+  });
+  observer.observe(document.body);
+}).catch(() => {
+  if (!closed) pill($("status"), "تعذّر اتصال البطاقة بالمضيف", "warn");
+});
+</script>
+</html>

@@ -1,0 +1,33 @@
+{
+  "measurement": "One compact JSON text body from identical saved input; not provider billing",
+  "tiktoken_version": "0.12.0",
+  "encodings": [
+    "o200k_base",
+    "cl100k_base"
+  ],
+  "cases": [
+    {
+      "tool": "search",
+      "before": {
+        "utf8_bytes": 60489,
+        "sha256": "a0c72e50f616c73ae31232006ce313ed74d7b67df038a93dcfb4bb9df8834d56",
+        "tokens": {
+          "o200k_base": 21702,
+          "cl100k_base": 21494
+        }
+      },
+      "after": {
+        "utf8_bytes": 53239,
+        "sha256": "7fa78d4a8700589f5fae00bc04750f2f52799892fe3a1216915391b983634355",
+        "tokens": {
+          "o200k_base": 18039,
+          "cl100k_base": 17842
+        }
+      },
+      "reduction_percent": {
+        "o200k_base": 16.88,
+        "cl100k_base": 16.99
+      }
+    }
+  ]
+}

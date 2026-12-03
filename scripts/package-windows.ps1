@@ -59,6 +59,14 @@ foreach ($notice in @('LICENSE', 'README.txt')) {
 }
 $probeVersion = & $FFprobePath -version
 if ($LASTEXITCODE -ne 0) { throw 'ffprobe runtime validation failed.' }
+$probeProtocols = & $FFprobePath -v error -protocols
+if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect ffprobe protocol support.' }
+$inputProtocols = (($probeProtocols -join "`n") -split '(?m)^Output:\s*$', 2)[0]
+foreach ($protocol in @('file', 'http', 'tcp', 'pipe')) {
+    if ($inputProtocols -notmatch "(?m)^\s*$protocol\s*$") {
+        throw "ffprobe is missing input protocol '$protocol'. Rebuild it with scripts/build-ffprobe.sh."
+    }
+}
 Push-Location -LiteralPath $workspaceRoot
 try {
     $env:TORRENT_SEARCH_TEST_PYTHON = $pythonExecutable
@@ -118,16 +126,26 @@ try {
     $torrentRuntime = New-Item -ItemType Directory -Path (Join-Path $bundlePath 'runtime\torrent')
     Copy-Item -LiteralPath $RqbitPath -Destination (Join-Path $torrentRuntime.FullName 'rqbit.exe')
     Copy-Item -LiteralPath $rqbitLicense -Destination (Join-Path $torrentRuntime.FullName 'LICENSE')
+    $searchRuntime = & (Join-Path $PSScriptRoot 'stage-search-warp.ps1') -Destination (Join-Path $bundlePath 'runtime\search') -CacheDirectory (Join-Path $cacheRoot 'wireproxy-v1.1.3')
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'README.md') -Destination $bundlePath
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'README.en.md') -Destination $bundlePath
+    foreach ($file in @('plugin.json','mcp_config.json','serve-torrentx.cjs')) {
+        Copy-Item -LiteralPath (Join-Path $workspaceRoot "scripts\antigravity\$file") -Destination $bundlePath
+    }
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'examples') -Destination $bundlePath -Recurse
     # torrentx setup copies skills	orrentx into each agent's skill folder.
-    Copy-Item -LiteralPath (Join-Path $workspaceRoot 'skills') -Destination $bundlePath -Recurse
+    # Include code and documentation only. Local settings and interpreter
+    # caches must stay out of both copies of the portable skill.
+    $skillPath = New-Item -ItemType Directory -Path (Join-Path $bundlePath 'skills/torrentx') -Force
+    $skillFiles = Get-ChildItem -LiteralPath (Join-Path $workspaceRoot 'skills/torrentx') -File |
+        Where-Object { $_.Extension -in @('.md', '.py', '.ps1') }
+    foreach ($file in $skillFiles) { Copy-Item -LiteralPath $file.FullName -Destination $skillPath.FullName }
     $bundleDocs = New-Item -ItemType Directory -Path (Join-Path $bundlePath 'docs')
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\agent-contract.md') -Destination $bundleDocs.FullName
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\media-inspection.md') -Destination $bundleDocs.FullName
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\markdown-reports.md') -Destination $bundleDocs.FullName
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\native-sources.md') -Destination $bundleDocs.FullName
+    Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\verification.md') -Destination $bundleDocs.FullName
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\torrent-workflow.md') -Destination $bundleDocs.FullName
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\media-comparison.md') -Destination $bundleDocs.FullName
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'docs\daemon.md') -Destination $bundleDocs.FullName
@@ -146,10 +164,8 @@ try {
     }
     $provenance | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $bundleDocs.FullName 'source-provenance.json') -Encoding utf8
     Copy-Item -LiteralPath (Join-Path $bundlePath 'resources') -Destination $bundleSource.FullName -Recurse
-    foreach ($directory in @('docs','examples','licenses','skills')) { Copy-Item -LiteralPath (Join-Path $workspaceRoot $directory) -Destination $bundleSource.FullName -Recurse }
-    $sourceVerification = New-Item -ItemType Directory -Path (Join-Path $bundleSource.FullName 'verification\limetorrents-benchmark\fixtures')
-    Copy-Item -LiteralPath (Join-Path $workspaceRoot 'verification\limetorrents-benchmark\fixtures\nirvana-in-fire-1.html') -Destination $sourceVerification.FullName
-    foreach ($file in @('nirvana-in-fire-search.json','spiderman-brand-new-day-agent-response.json','media-0.3.0-portable-smoke.json')) { Copy-Item -LiteralPath (Join-Path $workspaceRoot "verification\$file") -Destination (Join-Path $bundleSource.FullName 'verification') }
+    foreach ($directory in @('docs','examples','licenses')) { Copy-Item -LiteralPath (Join-Path $workspaceRoot $directory) -Destination $bundleSource.FullName -Recurse }
+    Copy-Item -LiteralPath (Join-Path $bundlePath 'skills') -Destination $bundleSource.FullName -Recurse
     Copy-Item -LiteralPath (Join-Path $workspaceRoot 'licenses') -Destination $bundlePath -Recurse
 
     $cargoMetadataText = cargo metadata --locked --format-version 1
@@ -179,6 +195,8 @@ try {
         rqbit_version = '9.0.1'
         rqbit_origin = 'https://github.com/ikatson/rqbit/releases/tag/v9.0.1'
         rqbit_sha256 = $rqbitSha256
+        wireproxy = $searchRuntime.wireproxy
+        wgcf = $searchRuntime.wgcf
         ffprobe_origin = (Get-Content -LiteralPath (Join-Path $probeRoot 'README.txt') -TotalCount 9) -join "`n"
         media_runtime_files = @(Get-ChildItem -LiteralPath $mediaRuntime.FullName -File | ForEach-Object {
             [ordered]@{ name = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }

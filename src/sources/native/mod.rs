@@ -16,7 +16,10 @@ mod regional;
 mod spanish;
 mod tracker_scrape;
 
-use super::{SearchSource, SourceOutcome};
+use super::{
+    SearchSource, SourceOutcome,
+    search_warp::{SearchScope, SearchWarp, is_challenge},
+};
 use crate::{
     SearchError, SearchLimits, SearchRequest, SearchResult, SourceDescriptor, SourceObservation,
     SourceReport, SourceStatus, TorrentReference, reference::parse_reference,
@@ -131,6 +134,7 @@ pub fn configure(
     backend: SourceBackend,
     lime_override: Option<SourceBackend>,
 ) -> Result<Vec<Arc<dyn SearchSource>>, SearchError> {
+    let warp = SearchWarp::bundled();
     sources
         .into_iter()
         .map(|source| {
@@ -145,13 +149,13 @@ pub fn configure(
             }
             if descriptor.id == "limetorrents" {
                 return Ok(
-                    Arc::new(super::limetorrents::LimeTorrentsSource::new(descriptor)?)
+                    Arc::new(super::limetorrents::LimeTorrentsSource::new(descriptor)?.with_search_warp(warp.clone()))
                         as Arc<dyn SearchSource>,
                 );
             }
             if NATIVE_IDS.contains(&descriptor.id.as_str()) {
                 return Ok(
-                    Arc::new(NativeSource::new(descriptor, assets)?) as Arc<dyn SearchSource>
+                    Arc::new(NativeSource::new(descriptor, assets)?.with_search_warp(warp.clone())) as Arc<dyn SearchSource>
                 );
             }
             if selected == SourceBackend::Rust {
@@ -168,6 +172,13 @@ pub struct NativeSource {
     descriptor: SourceDescriptor,
     client: reqwest::Client,
     assets: PathBuf,
+    search_warp: Option<Arc<SearchWarp>>,
+}
+
+pub(super) fn browser_user_agent() -> String {
+    let base = chrono::NaiveDate::from_ymd_opt(2024, 4, 16).unwrap();
+    let version = 125 + (chrono::Utc::now().date_naive() - base).num_days() / 30;
+    format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:{version}.0) Gecko/20100101 Firefox/{version}.0")
 }
 
 impl NativeSource {
@@ -177,10 +188,8 @@ impl NativeSource {
         {
             descriptor.site_url = config.url.trim_end_matches('/').to_owned();
         }
-        let base = chrono::NaiveDate::from_ymd_opt(2024, 4, 16).unwrap();
-        let version = 125 + (chrono::Utc::now().date_naive() - base).num_days() / 30;
         let mut builder = reqwest::Client::builder()
-            .user_agent(format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:{version}.0) Gecko/20100101 Firefox/{version}.0"))
+            .user_agent(browser_user_agent())
             .connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(12))
             .dns_resolver(crate::dns::resolver())
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
@@ -249,7 +258,19 @@ impl NativeSource {
             descriptor,
             client,
             assets: assets.into(),
+            search_warp: None,
         })
+    }
+
+    fn with_search_warp(mut self, warp: Option<Arc<SearchWarp>>) -> Self {
+        // These adapters carry local API keys, tracker credentials or an
+        // explicitly configured proxy.
+        if !matches!(self.descriptor.id.as_str(),
+            "jackett" | "torrentclaw" | "rutor" | "yggtracker" | "zooqle" | "onlinefix")
+        {
+            self.search_warp = warp;
+        }
+        self
     }
 
     async fn fetch(&self, url: &str, post: Option<&str>) -> Result<String, SearchError> {
@@ -308,7 +329,7 @@ impl NativeSource {
         } else {
             request
         };
-        let mut response = request.send().await.map_err(http_error)?;
+        let mut response = SearchScope::send(&self.client, request).await.map_err(http_error)?;
         if response.status().is_redirection()
             && let Some(magnet) = response
                 .headers()
@@ -320,11 +341,7 @@ impl NativeSource {
         }
         // Cloudflare's "Just a moment..." page needs a browser to run its
         // script; say so rather than a bare 403.
-        if response
-            .headers()
-            .get("cf-mitigated")
-            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"challenge"))
-        {
+        if is_challenge(&response) {
             return Err(runtime(format!(
                 "HTTP {}: Cloudflare bot challenge; the site admits only a real browser",
                 response.status().as_u16()
@@ -441,6 +458,22 @@ impl NativeSource {
 
 #[async_trait]
 impl SearchSource for NativeSource {
+    fn supports_pages(&self) -> bool {
+        matches!(self.descriptor.id.as_str(), "nyaasi" | "sukebeisi")
+    }
+    async fn search_page(
+        &self,
+        request: &SearchRequest,
+        page: u32,
+    ) -> Result<crate::sources::SearchPage, SearchError> {
+        if !self.supports_pages() {
+            return Err(runtime("This native source does not support continued pages"));
+        }
+        let scope = SearchScope::for_source(self.search_warp.clone(), &self.descriptor.site_url);
+        let mut result = scope.run(self.nyaa_page(request, page)).await?;
+        result.search_route = scope.used_warp().then(|| "warp".into());
+        Ok(result)
+    }
     fn descriptor(&self) -> &SourceDescriptor {
         &self.descriptor
     }
@@ -452,6 +485,7 @@ impl SearchSource for NativeSource {
     ) -> SourceOutcome {
         let started = Instant::now();
         let mut results = Vec::new();
+        let scope = SearchScope::for_source(self.search_warp.clone(), &self.descriptor.site_url);
         let timeout = if self.descriptor.id == "fitgirl_repacks" {
             limits.source_timeout.min(Duration::from_secs(40))
         } else {
@@ -460,7 +494,7 @@ impl SearchSource for NativeSource {
         let (status, limited, error) = tokio::select! {
             biased;
             _=cancellation.cancelled() => (SourceStatus::Cancelled,false,Some("Search cancelled".into())),
-            value=tokio::time::timeout(timeout,self.collect(request,limits.results_per_source,&mut results)) => match value {
+            value=tokio::time::timeout(timeout,scope.run(self.collect(request,limits.results_per_source,&mut results))) => match value {
                 Ok(Ok(limited))=>(SourceStatus::Completed,limited,None),
                 Ok(Err(e))=>(SourceStatus::Failed,false,Some(e.to_string())),
                 Err(_)=>(SourceStatus::TimedOut,false,Some("Source deadline exceeded".into())),
@@ -476,6 +510,7 @@ impl SearchSource for NativeSource {
                 error,
                 queried_category: None,
                 failure_kind: None,
+                search_route: scope.used_warp().then(|| "warp".to_owned()),
             },
             results,
         }
@@ -682,6 +717,7 @@ impl SearchSource for UnavailableNative {
                 ),
                 queried_category: None,
                 failure_kind: None,
+                search_route: None,
             },
         }
     }

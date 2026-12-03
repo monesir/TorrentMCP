@@ -6,6 +6,8 @@ Read this before searching for a film (not anime; see [anime.md](anime.md)).
 
 TMDB and IMDb cover almost every film. Note your sources: these are web facts, not torrentx verification.
 
+Reuse a title/year already established by the user or this session; research only missing or ambiguous identity/release facts. A search-only request needs no file inspection or provider calls.
+
 - **Title and year:** the original title and the English one, and the release year. The year separates remakes and same-named films; put it in `analysis.target.year`.
 - **Release status:** still only in cinemas, out on digital platforms, or out on disc. A film only in cinemas exists only as camera recordings (CAM, TS, TC), which the default constraints reject; tell the user instead of offering them.
 - **Editions:** theatrical, director's cut, extended, unrated, IMAX. Releases name the edition; make sure the one you offer is the one the user wants.
@@ -40,6 +42,8 @@ The largest is not the best. A remux is the disc's quality at the disc's size; a
 ## 4. Sources
 
 General sites carry most films. `yts` has only small encodes. Specialised sites by language (Spanish, French, Russian, Brazilian) carry dubbed releases in that language: include them only when the user wants that language.
+
+Respect any user source allowlist and use an explicit relevant shortlist, for example `['thepiratebay', 'torrentdownload']` when available and enabled. Expand only when a material gap remains. Do not query every general or language-specific source for a request already answered by matching candidates; `yts` is not a source of Blu-ray Remux. Keep mandatory conditions in `analysis.filters` before `max_results`, and leave inspection out of search-only requests.
 
 ## 5. From the research to the request
 

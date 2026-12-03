@@ -9,8 +9,12 @@ __pycache__/
 /resources/qbit/engines/*.log
 /resources/qbit/engines/rutor.ico
 
+# Generated verification evidence. Reusable inputs are under tests/fixtures.
+/verification/
 
-# Scratch directories from verification runs (caches, plugin homes, work dirs)
-/verification/**/work/
-/verification/**/home/
-/verification/**/cache/
+bot_config.json
+debrid.json
+torrentio.json
+subtitles.json
+tracked_series.json
+node_modules/

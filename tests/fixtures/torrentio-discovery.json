@@ -1,0 +1,224 @@
+[
+  {
+    "input": {
+      "name": "Nyaa",
+      "title": "\u062d\u0644\u0642\u0629 01\n\ud83d\udcbe 20 GB \ud83d\udc64 104",
+      "infoHash": "ABCDEF0123456789ABCDEF0123456789ABCDEF0123",
+      "fileIdx": "001",
+      "behaviorHints": {
+        "videoHash": "ABCDEF0123456789",
+        "filename": "\u0639\u0645\u0644.mkv",
+        "bingeGroup": "fixture / BD"
+      },
+      "subtitles": [
+        {
+          "infoHash": "ABCDEF0123456789ABCDEF0123456789ABCDEF0123",
+          "fileIndex": "0003",
+          "title": "\u0639\u0631\u0628\u064a.ASS",
+          "lang": "ARA"
+        },
+        {
+          "url": "http://[::1]:11470/ABCDEF0123456789ABCDEF0123456789ABCDEF0123/10/English%20Signs.srt",
+          "lang": "en"
+        },
+        {
+          "url": "http://127.0.0.1:11470/ABCDEF0123456789ABCDEF0123456789ABCDEF0123/11/German.vtt",
+          "lang": "DE"
+        },
+        {
+          "url": "http://localhost:11470/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/2/other.ssa"
+        },
+        {
+          "url": "http://invalid.example:11470/ABCDEF0123456789ABCDEF0123456789ABCDEF0123/2/network.srt"
+        },
+        {
+          "url": "http://localhost:11470/ABCDEF0123456789ABCDEF0123456789ABCDEF0123/2/caption.srt?query=1"
+        },
+        {
+          "infoHash": "ABCDEF0123456789ABCDEF0123456789ABCDEF0123",
+          "fileIndex": 1000001,
+          "title": "out-of-range.srt",
+          "lang": "ar"
+        },
+        {
+          "infoHash": "ABCDEF0123456789ABCDEF0123456789ABCDEF0123",
+          "fileIndex": 12,
+          "title": "bad\tpath.srt",
+          "lang": "en"
+        },
+        {
+          "infoHash": "ABCDEF0123456789ABCDEF0123456789ABCDEF0123",
+          "fileIndex": 13,
+          "title": "language-unconfirmed.srt",
+          "lang": "english"
+        }
+      ]
+    },
+    "expected": null
+  },
+  {
+    "input": {
+      "name": "[TB+] Torrentio 4k",
+      "title": "Film 2160p BluRay REMUX\n\ud83d\udcbe 40 GB",
+      "url": "https://torrentio.strem.fun/resolve/torbox/fixture-secret/ABCDEF0123456789ABCDEF0123456789ABCDEF0123/null/0/file.mkv",
+      "behaviorHints": {
+        "videoSize": 44000000000,
+        "filename": "Film.mkv"
+      }
+    },
+    "expected": null
+  },
+  {
+    "input": {
+      "name": "[RD download] Torrentio",
+      "title": "Movie\n\ud83d\udcbe 1.2 TB",
+      "url": "https://torrentio.strem.fun/resolve/realdebrid/fixture-secret/ABCDEF0123456789ABCDEF0123456789ABCDEF0123/null/undefined/file.mkv"
+    },
+    "expected": null
+  },
+  {
+    "input": {
+      "title": "\ud83d\udcbe 0.00 kB",
+      "infoHash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "expected": {
+      "stream": {
+        "name": "",
+        "title": "\ud83d\udcbe 0.00 kB",
+        "evidence_source": "torrentio_claims",
+        "cache_status": "unknown",
+        "filename": null,
+        "size_scope": "stream_file_claim",
+        "size_bytes_range": {
+          "min": 0,
+          "max": 6
+        },
+        "size_evidence": "torrentio_display_rounded_binary",
+        "transport": "p2p",
+        "service": null,
+        "resolution_may_enqueue": false,
+        "info_hash_v1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "file_index": null,
+        "reference": {
+          "kind": "magnet",
+          "uri": "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "info_hash_v1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "sidecar_subtitles": [],
+        "sidecar_subtitles_status": "not_reported",
+        "video_identity": {
+          "evidence_source": "torrentio_claims"
+        }
+      },
+      "url": null
+    }
+  },
+  {
+    "input": {
+      "title": "\ud83d\udcbe 12.50 B",
+      "infoHash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "fileIdx": 1000000
+    },
+    "expected": {
+      "stream": {
+        "name": "",
+        "title": "\ud83d\udcbe 12.50 B",
+        "evidence_source": "torrentio_claims",
+        "cache_status": "unknown",
+        "filename": null,
+        "size_scope": "stream_file_claim",
+        "size_bytes_range": {
+          "min": 12,
+          "max": 13
+        },
+        "size_evidence": "torrentio_display_rounded_binary",
+        "transport": "p2p",
+        "service": null,
+        "resolution_may_enqueue": false,
+        "info_hash_v1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "file_index": 1000000,
+        "reference": {
+          "kind": "magnet",
+          "uri": "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "info_hash_v1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "sidecar_subtitles": [],
+        "sidecar_subtitles_status": "not_reported",
+        "video_identity": {
+          "evidence_source": "torrentio_claims"
+        }
+      },
+      "url": null
+    }
+  },
+  {
+    "input": {
+      "title": "\ud83d\udcbe 999999999999999 TB",
+      "infoHash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "fileIdx": "null"
+    },
+    "expected": {
+      "stream": {
+        "name": "",
+        "title": "\ud83d\udcbe 999999999999999 TB",
+        "evidence_source": "torrentio_claims",
+        "cache_status": "unknown",
+        "filename": null,
+        "size_scope": "stream_file_claim",
+        "transport": "p2p",
+        "service": null,
+        "resolution_may_enqueue": false,
+        "info_hash_v1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "file_index": null,
+        "reference": {
+          "kind": "magnet",
+          "uri": "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "info_hash_v1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "sidecar_subtitles": [],
+        "sidecar_subtitles_status": "not_reported",
+        "video_identity": {
+          "evidence_source": "torrentio_claims"
+        }
+      },
+      "url": null
+    }
+  },
+  {
+    "input": {
+      "infoHash": "ABCDEF0123456789ABCDEF0123456789ABCDEF0123",
+      "fileIdx": true
+    },
+    "expected": null
+  },
+  {
+    "input": {
+      "infoHash": "ABCDEF0123456789ABCDEF0123456789ABCDEF0123",
+      "fileIdx": 1000001
+    },
+    "expected": null
+  },
+  {
+    "input": {
+      "infoHash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "url": "https://evil.example/resolve"
+    },
+    "expected": null
+  },
+  {
+    "input": {
+      "url": "https://torrentio.strem.fun/resolve/unknown/fixture-secret/ABCDEF0123456789ABCDEF0123456789ABCDEF0123/null/1/unknown.mkv"
+    },
+    "expected": null
+  },
+  {
+    "input": {},
+    "expected": null
+  },
+  {
+    "input": [
+      "not a result"
+    ],
+    "expected": null
+  }
+]

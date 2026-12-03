@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
     SearchEngine, SearchLimits, SearchSource,
-    media::{MediaInspectionLimits, MediaInspectionRequest, StreamSelection, inspect_media},
+    media::{
+        MediaInspectionLimits, MediaInspectionRequest, StreamSelection, inspect_media,
+        inspection_cache::InspectionCache,
+    },
 };
 use futures_util::{StreamExt, stream};
 use std::{path::Path, sync::Arc, time::Instant};
@@ -38,6 +41,8 @@ pub enum TorrentSource {
 
 pub enum FileChoice {
     Ids(Vec<usize>),
+    /// Inspect a caller-specified episode only when it has one unambiguous file.
+    ExactEpisode(coverage::EpisodeFileFilter),
     /// Up to this many video files chosen by `sample_files`.
     Sample(usize),
 }
@@ -52,9 +57,8 @@ impl TorrentOperation {
     }
 }
 
-/// The episodes or the film: video files at least a fifth of the largest
-/// one's size, which skips samples and extras. Audio-only torrents (music,
-/// audiobooks) yield their audio files.
+/// Choose typical videos after excluding explicitly labeled extras.
+/// Audio-only torrents yield their audio files.
 pub(crate) fn main_videos(torrent: &TorrentCatalog) -> Vec<&TorrentFile> {
     let of_kind = |kind: &str| -> Vec<&TorrentFile> {
         torrent
@@ -64,6 +68,7 @@ pub(crate) fn main_videos(torrent: &TorrentCatalog) -> Vec<&TorrentFile> {
             .collect()
     };
     let mut videos = of_kind("video");
+    videos.retain(|file| !obvious_extra(&file.path));
     if videos.is_empty() {
         videos = of_kind("audio");
     }
@@ -72,22 +77,37 @@ pub(crate) fn main_videos(torrent: &TorrentCatalog) -> Vec<&TorrentFile> {
     videos
 }
 
+fn obvious_extra(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let Some(name) = parts.next() else { return false };
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let stem = stem.to_ascii_lowercase();
+    parts.any(|part| matches!(part.to_ascii_lowercase().as_str(),
+        "sample" | "samples" | "extras" | "trailers" | "featurettes"))
+        || stem.split(|c: char| !c.is_ascii_alphanumeric()).any(|token| {
+            let token = token.trim_end_matches(|c: char| c.is_ascii_digit());
+            matches!(token, "ncop" | "nced")
+        })
+        || matches!(stem.as_str(), "sample" | "trailer")
+}
+
 /// Choose video files to inspect without the caller reading the catalog.
 ///
-/// Main videos are those at least a fifth of the largest video's size, which
-/// skips samples and extras (audio files when there is no video). One file:
+/// Main videos exclude labeled extras and are at least a fifth of the largest
+/// remaining file's size (audio files when there is no video). One file:
 /// the median-sized main video. Several: spread evenly over the main videos
 /// in path order (first, middle, last episode).
 pub fn sample_files(torrent: &TorrentCatalog, count: usize) -> Vec<usize> {
     let mut videos = main_videos(torrent);
-    if videos.is_empty() {
+    if videos.is_empty() || count == 0 {
         return vec![];
     }
     if count <= 1 {
         // The median size is a typical episode, not a movie bundled with the
         // series; with a lone main video it is that video.
-        videos.sort_by_key(|f| (f.size_bytes, f.id));
-        return vec![videos[(videos.len() - 1) / 2].id];
+        let middle = (videos.len() - 1) / 2;
+        let (_, median, _) = videos.select_nth_unstable_by_key(middle, |f| (f.size_bytes, f.id));
+        return vec![median.id];
     }
     videos.sort_by(|a, b| a.path.cmp(&b.path));
     let count = count.min(videos.len());
@@ -291,6 +311,12 @@ pub async fn perform(
                 let file_ids = match files {
                     FileChoice::Ids(ids) => ids,
                     FileChoice::Sample(count) => sample_files(&torrent, count),
+                    FileChoice::ExactEpisode(filter) => {
+                        match exact_episode_file(&torrent, filter) {
+                            Ok(id) => vec![id],
+                            Err(error) => return Ok((Arc::new(torrent), Err(error))),
+                        }
+                    }
                 };
                 if file_ids.is_empty() || file_ids.len() > MAX_FILES_PER_REQUEST {
                     return Err(TorrentFailure::new(
@@ -307,13 +333,17 @@ pub async fn perform(
                 for &id in &file_ids {
                     torrent.selected_file(id)?;
                 }
-                Ok((Arc::new(torrent), file_ids))
+                Ok((Arc::new(torrent), Ok(file_ids)))
             })
             .await
             .map_err(metadata_timeout(limits.timeout_seconds));
             match ready {
                 Err(error) => Some(error),
-                Ok((torrent, file_ids)) => {
+                Ok((torrent, Err(error))) => {
+                    report.torrent = Some((*torrent).clone());
+                    Some(error)
+                }
+                Ok((torrent, Ok(file_ids))) => {
                     report.torrent = Some((*torrent).clone());
                     let targets = file_ids
                         .iter()
@@ -349,6 +379,28 @@ pub async fn perform(
     };
     report.service = service.description();
     (report, failure)
+}
+
+fn exact_episode_file(
+    torrent: &TorrentCatalog,
+    filter: coverage::EpisodeFileFilter,
+) -> Result<usize, TorrentFailure> {
+    use coverage::EpisodeFileMatch::*;
+    let mut matched = None;
+    for file in torrent.files.iter().filter(|file| file.media_kind == "video" && file.size_bytes > 0) {
+        match filter.classify(&file.path) {
+            Exact if matched.is_none() => matched = Some(file.id),
+            Exact | Range | Uncertain => return Err(TorrentFailure::new(
+                "episode_selection_required",
+                "Filename evidence cannot isolate this episode to one file. Choose an explicit file ID.",
+            )),
+            Other => {}
+        }
+    }
+    matched.ok_or_else(|| TorrentFailure::new(
+        "episode_not_found",
+        "No video filename matches the requested episode.",
+    ))
 }
 
 /// Inspect files concurrently through one shared service, keeping the input order.
@@ -476,6 +528,16 @@ async fn inspect_target(
         }
     };
     inspection.file = Some(file.clone());
+    let cache = InspectionCache::torrent(&torrent.info_hash_v1, &file, ffprobe);
+    if !cancellation.is_cancelled()
+        && let Some(cache) = &cache
+        && let Some(report) = cache.lookup(inspection_limits, selection).await
+        && !cancellation.is_cancelled()
+    {
+        inspection.media = Some(report);
+        inspection.elapsed_ms = started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
+        return inspection;
+    }
     let mut opened = false;
     // Opening the file and reading it each get their full time: a bound of
     // the torrent limit alone cut off probes allowed to run longer than it.
@@ -507,7 +569,22 @@ async fn inspect_target(
     }
     match result {
         Err(error) => inspection.failure = Some(error.into()),
-        Ok(outcome) => {
+        Ok(mut outcome) => {
+            if outcome.failure_code.is_none()
+                && let Some(media) = &mut outcome.report
+                && let Some(name) = Path::new(&file.path).file_name().and_then(|name| name.to_str())
+            {
+                media.check_filename(name);
+            }
+            if let Some(cache) = &cache
+                && outcome.report.as_ref().is_some_and(|media| {
+                    media.input_kind == "download_service"
+                        && media.format.file_size_bytes == file.size_bytes
+                })
+                && !cancellation.is_cancelled()
+            {
+                cache.save(&outcome).await;
+            }
             inspection.media = outcome.report;
             if let Some(code) = outcome.failure_code {
                 let explained = (code == "probe_timeout").then(|| {
@@ -573,7 +650,7 @@ fn static_code(code: &str) -> &'static str {
     }
 }
 
-fn catalog(
+pub(crate) fn catalog(
     source_reference: TorrentReference,
     resolved_reference: TorrentReference,
     metadata: TorrentMetadata,

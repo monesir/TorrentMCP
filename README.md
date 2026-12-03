@@ -1,5 +1,7 @@
 # محرك بحث تورنت محلي
 
+يدعم البحث [فلاتر مركبة](skills/torrentx/filters.md) لإرجاع المطابق فقط: مثل Blu-ray Remux أكبر من 20 GB، مع الدقة والترميز واللغات؛ ويدعم Torrentio كذلك الكاش فقط والمزوّد ونوع الاتصال. تُطبّق قبل حد النتائج، ولا تُحسب البيانات المجهولة مطابقة.
+
 [English](README.en.md)
 
 خدمة بحث وتحليل محلية للإيجنت: محرك Rust، وموصل لإضافات qBittorrent، وواجهة CLI بعقد JSON. الحزمة المحمولة لـWindows تضم Python وتعمل دون تثبيت qBittorrent أو Python.
@@ -12,7 +14,13 @@
 npx torrentx-mcp setup
 ```
 
+لإعداد مزوّد الديبرد ومفتاحه والمشغّل والمحمّل المفضّلين، شغّل `torrentx setup --media`. [إعدادات الوسائط](docs/mcp.md#إعدادات-الديبرد-والمشغلات)
+
 ويعمل `bunx torrentx-mcp setup` بالطريقة نفسها. ودونهما نزّل الحزمة من [الإصدارات](https://github.com/monesir/TorrentMCP/releases).
+
+يعرض المثبّت خيار **تفعيل WARP للبحث**. بعد الموافقة على شروط Cloudflare، يسجّل جهازًا مجانيًا ويحفظ ملفه محليًا بعد التحقق من الاتصال. لتفعيله لاحقًا استخدم `torrentx setup --enable-warp`. [إعداد WARP](docs/native-sources.md#warp-لطلبات-البحث-العامة)
+
+من نسخة المصدر، يشغّل `npm run setup -- --yes` و`powershell -File install.ps1 -Yes` نفس مشغّل حزمة npm. أمر `node bin/setup.js --yes` يظل متاحًا للتوافق. إصدار التنزيل وبصمته محددان في `npm/release.json`. لتسجيل حزمة تطوير مبنية محليًا اختر `powershell -File install.ps1 -BundlePath 'D:\TorrentX\portable' -Yes`. الحزم الحالية لـWindows x64 فقط.
 
 ## الاستخدام من الحزمة المحمولة
 
@@ -35,7 +43,7 @@ npx torrentx-mcp setup
 
 ## الموجود الآن
 
-1. سجل محلي مثبت البصمات وتنفيذات Rust لـ86 إضافة من لقطة qBittorrent: 8 أساسية و78 من المجتمع العام، مع الاحتفاظ بإضافات Python الأصلية واختيار تشغيلها. المصادر الخاصة الـ28 مستبعدة. العدد يمثل الإضافات ونسخها المختلفة، لا عدد المواقع الفريدة. [المصادر والإعدادات](docs/native-sources.md) و[حالة التحقق](verification/native-ports/STATE.md).
+1. سجل محلي مثبت البصمات وتنفيذات Rust لـ86 إضافة من لقطة qBittorrent: 8 أساسية و78 من المجتمع العام، مع الاحتفاظ بإضافات Python الأصلية واختيار تشغيلها. المصادر الخاصة الـ28 مستبعدة. العدد يمثل الإضافات ونسخها المختلفة، لا عدد المواقع الفريدة. [المصادر والإعدادات](docs/native-sources.md) و[أدلة التحقق المؤرشفة](docs/verification.md).
 2. بحث متواز بمهلة وإلغاء وحد نتائج لكل مصدر. `Ctrl+C` يلغي البحث والمصادر المنتظرة.
 3. تقارير مستقلة للإكمال والفشل والمهلة والإلغاء والتصنيف غير المدعوم؛ تحفظ النتائج التي وصلت قبل فشل المصدر.
 4. تحويل نتائج الإضافات إلى JSON داخلي مباشرة، مع حفظ UTF-8 وعلامة `|` في العنوان.
@@ -86,7 +94,7 @@ cargo run -- --assets resources --python python --json search "ubuntu" --limit 1
 cargo run -- --assets resources --python python sources
 ```
 
-يمكن ضبط `TORRENT_SEARCH_TEST_PYTHON` و`TORRENT_SEARCH_TEST_FFPROBE` إلى مسارين صريحين للاختبارات. اختبارات العمليات والقراءة تستخدم عينات مضبوطة للأعطال والمهل والتوافق؛ دليل ملفات الوسائط الفعلية محفوظ في verification ولا يعد اختبارا لجودة الصورة الإدراكية.
+يمكن ضبط `TORRENT_SEARCH_TEST_PYTHON` و`TORRENT_SEARCH_TEST_FFPROBE` إلى مسارين صريحين للاختبارات. اختبارات العمليات والقراءة تستخدم عينات مضبوطة للأعطال والمهل والتوافق؛ أدلة ملفات الوسائط الفعلية موضحة في [دليل التحقق](docs/verification.md) ولا يعد اختبارا لجودة الصورة الإدراكية.
 
 ## إضافة مصدر
 
@@ -110,3 +118,16 @@ cargo run -- --assets resources --python python sources
 ## الترخيص
 
 MIT: راجع [LICENSE](LICENSE). المكونات المرفقة تحتفظ برخصها.
+
+
+## منفّذ العمليات الاختياري للإيجنت
+
+الإيجنت يبحث ويفحص ويختار ويكتب الرد باستخدام الأدوات والمهارات الأصلية. `skills/torrentx/ai_assistant.py` أصبح منفّذ JSON لعمليات مستقلة: `download` و`play` و`subtitle_search` و`subtitle_download` و`subtitle_sync` و`status`. كل استدعاء ينفّذ العملية المحددة فقط؛ لا يحلل الكلام الطبيعي ولا يختار الإصدار نيابة عن الإيجنت.
+
+```powershell
+python .\skills\torrentx\ai_assistant.py download --request .\download-request.json
+```
+
+التفاصيل والأمثلة والحدود في [عقد التنفيذ](skills/torrentx/execution.md). يعرض MCP عمليات التنفيذ مستقلة، إضافة إلى أدوات البحث والفحص الأصلية. `submitted` إقرار من محمّل التنزيل وليس إثبات اكتماله. الواجهة الاختيارية (`--gui`) والبوتات تقبل العقد نفسه.
+
+فُصل ربط Torrentio الموجود سابقا داخل المساعد إلى `torrentio_streams` لجلب النسخ و`inspect_stream` لفحص نسخة يختارها الإيجنت عبر نطاقات HTTPS محدودة. إعداد Real-Debrid القديم باق، ويمكن استخدام TorBox وبقية مزوّدي Torrentio من الإعدادات المحلية. راجع [الإعداد وحدود الكاش](skills/torrentx/torrentio.md). لا يلزم Stremio؛ بدون حساب ديبرد يبقى الفحص عبر P2P. لم تُختبر سرعة حساب مدفوع لعدم توفر حساب.

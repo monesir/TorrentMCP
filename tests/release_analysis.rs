@@ -17,6 +17,103 @@ fn request() -> AnalysisRequest {
     }
 }
 
+#[test]
+fn ordinal_anime_seasons_do_not_turn_episode_numbers_into_seasons() {
+    let title = "[Erai-raws] Sousou no Frieren 2nd Season - 01 [1080p CR WEBRip HEVC AAC]";
+    let mut req = target("Sousou no Frieren");
+    req.target.season = Some(2);
+    req.target.episodes = Some(EpisodeRange { start: 1, end: 1 });
+    let parsed = analyze_release(&release(title), &req);
+    assert_eq!(
+        parsed
+            .season
+            .claims
+            .iter()
+            .map(|claim| claim.value)
+            .collect::<Vec<_>>(),
+        vec![2]
+    );
+    assert_eq!(
+        parsed.episodes.claims[0].value,
+        vec![EpisodeRange { start: 1, end: 1 }]
+    );
+    assert_eq!(parsed.coverage.claims[0].value, CoverageKind::SingleEpisode);
+    let matched = analyze_report(report(vec![release(title)]), req.clone()).unwrap();
+    assert_eq!(matched.summary.eligible, 1);
+    req.target.season = Some(1);
+    let wrong_season = analyze_report(report(vec![release(title)]), req).unwrap();
+    assert_eq!(wrong_season.summary.excluded, 1);
+}
+
+#[test]
+fn ordinal_packs_and_explicit_episode_labels_keep_their_evidence() {
+    for (label, season, episode) in [
+        ("1st Season - 03v2", 1, Some(3)),
+        ("3rd Season - 04", 3, Some(4)),
+        ("4th Season", 4, None),
+        ("2nd Season EP 07", 2, Some(7)),
+    ] {
+        let parsed = analyze_release(
+            &release(&format!("Frieren {label} [1080p]")),
+            &target("Frieren"),
+        );
+        assert_eq!(
+            parsed
+                .season
+                .claims
+                .iter()
+                .map(|claim| claim.value)
+                .collect::<Vec<_>>(),
+            vec![season],
+            "{label}"
+        );
+        if let Some(episode) = episode {
+            assert_eq!(
+                parsed.episodes.claims[0].value,
+                vec![EpisodeRange {
+                    start: episode,
+                    end: episode
+                }]
+            );
+            assert_eq!(parsed.coverage.claims[0].value, CoverageKind::SingleEpisode);
+        } else {
+            assert!(parsed.episodes.claims.is_empty());
+            assert_eq!(parsed.coverage.claims[0].value, CoverageKind::SeasonPack);
+        }
+    }
+}
+
+#[test]
+fn ordinal_season_episode_ranges_stay_batches() {
+    let batch = analyze_release(
+        &release("Frieren 2nd Season - 01-12 [1080p]"),
+        &target("Frieren"),
+    );
+    assert_eq!(
+        batch
+            .season
+            .claims
+            .iter()
+            .map(|claim| claim.value)
+            .collect::<Vec<_>>(),
+        vec![2]
+    );
+    assert_eq!(
+        batch.episodes.claims[0].value,
+        vec![EpisodeRange { start: 1, end: 12 }]
+    );
+    assert_eq!(batch.coverage.claims[0].value, CoverageKind::EpisodeBatch);
+    let mut req = target("Frieren");
+    req.target.season = Some(1);
+    req.target.episodes = Some(EpisodeRange { start: 1, end: 1 });
+    let wrong = analyze_report(
+        report(vec![release("Frieren 2nd Season - 01-12 [1080p]")]),
+        req,
+    )
+    .unwrap();
+    assert_eq!(wrong.summary.excluded, 1);
+}
+
 fn release(title: &str) -> SearchResult {
     SearchResult {
         title: title.into(),
@@ -194,7 +291,7 @@ fn preferences_rank_without_excluding_and_unknown_size_is_uncertain() {
 #[test]
 fn real_nirvana_report_separates_original_and_sequel_and_keeps_all_references() {
     let report: SearchReport = serde_json::from_str(
-        include_str!("../verification/nirvana-in-fire-search.json").trim_start_matches('\u{feff}'),
+        include_str!("fixtures/nirvana-in-fire-search.json").trim_start_matches('\u{feff}'),
     )
     .unwrap();
     assert_eq!(report.results.len(), 31);
@@ -459,5 +556,205 @@ fn agent_chooses_source_formats_to_require_or_prefer() {
         ),
         (1, 1, 1),
         "remux only: a named other format is excluded, an unnamed one uncertain"
+    );
+}
+
+fn sized_release(title: &str, size: Option<u64>) -> SearchResult {
+    let mut result = release(title);
+    result.observations[0].size_bytes = size;
+    result
+}
+
+#[test]
+fn strict_filters_combine_bluray_remux_and_exclusive_size_before_returning() {
+    let mut req = target("Film");
+    req.filters = Some(serde_json::from_value(serde_json::json!({"formats":["remux"],"release_sources":["bluray"],"resolutions":[2160],"size":{"gt":"20 GB"}})).unwrap());
+    let analyzed = analyze_report(
+        report(vec![
+            sized_release("Film 2160p BluRay REMUX", Some(20_000_000_001)),
+            sized_release("Film 2160p BluRay REMUX Boundary", Some(20_000_000_000)),
+            sized_release("Film 2160p BluRay x265", Some(90_000_000_000)),
+            sized_release("Film 2160p WEB-DL REMUX", Some(30_000_000_000)),
+            sized_release("Film 2160p REMUX", Some(30_000_000_000)),
+            sized_release("Film 2160p BluRay REMUX UnknownSize", None),
+        ]),
+        req,
+    )
+    .unwrap();
+    assert_eq!(analyzed.results.len(), 1);
+    assert_eq!(analyzed.results[0].result.title, "Film 2160p BluRay REMUX");
+    assert_eq!(
+        analyzed.results[0].analysis.source_format.claims[0].value,
+        "remux"
+    );
+    assert_eq!(
+        analyzed.results[0].analysis.release_source.claims[0].value,
+        "bluray"
+    );
+    let counts = analyzed.filter_summary.unwrap();
+    assert_eq!(
+        (
+            counts.input,
+            counts.matched,
+            counts.excluded,
+            counts.uncertain,
+            counts.returned
+        ),
+        (6, 1, 3, 2, 1)
+    );
+}
+
+#[test]
+fn bluray_source_filter_includes_encodes_and_remux_but_not_bare_remux_or_web() {
+    let mut req = target("Film");
+    req.filters = Some(
+        serde_json::from_value(
+            serde_json::json!({"release_sources":["bluray"],"size":{"gte":"20 GiB","lt":"30 GiB"}}),
+        )
+        .unwrap(),
+    );
+    let analyzed = analyze_report(
+        report(vec![
+            sized_release("Film 1080p BDRip", Some(20 * 1024u64.pow(3))),
+            sized_release("Film 2160p BDRemux", Some(21 * 1024u64.pow(3))),
+            sized_release("Film 2160p BluRay Remux", Some(30 * 1024u64.pow(3))),
+            sized_release("Film 2160p WEB-DL", Some(25 * 1024u64.pow(3))),
+            sized_release("Film 2160p REMUX", Some(25 * 1024u64.pow(3))),
+        ]),
+        req,
+    )
+    .unwrap();
+    assert_eq!(analyzed.results.len(), 2);
+    assert!(
+        analyzed
+            .results
+            .iter()
+            .any(|r| r.result.title.contains("BDRip"))
+    );
+    assert!(
+        analyzed
+            .results
+            .iter()
+            .any(|r| r.result.title.contains("BDRemux"))
+    );
+}
+
+#[test]
+fn strict_filters_preserve_legacy_review_mode_and_combine_with_constraints() {
+    let mut req = target("Film");
+    req.constraints.formats = vec!["remux".into()];
+    let items = vec![
+        release("Film 2160p BluRay REMUX"),
+        release("Film 1080p BluRay REMUX"),
+        release("Film 2160p WEB-DL"),
+        release("Film 2160p"),
+    ];
+    let review = analyze_report(report(items.clone()), req.clone()).unwrap();
+    assert_eq!(review.results.len(), 4);
+    assert!(review.filter_summary.is_none());
+    req.filters = Some(serde_json::from_value(serde_json::json!({"resolutions":[2160]})).unwrap());
+    let strict = analyze_report(report(items), req).unwrap();
+    assert_eq!(strict.results.len(), 1);
+    assert_eq!(strict.results[0].result.title, "Film 2160p BluRay REMUX");
+}
+
+#[test]
+fn human_size_units_boundaries_and_precision_are_explicit() {
+    use torrent_search::analysis::filters::ByteSize;
+    for (text, bytes) in [
+        ("20 GB", 20_000_000_000),
+        ("20 GiB", 21_474_836_480),
+        ("1.5 MiB", 1_572_864),
+        ("1kb", 1000),
+        ("9007199254740993 B", 9_007_199_254_740_993),
+        ("18446744073709551615 B", u64::MAX),
+    ] {
+        assert_eq!(ByteSize::Human(text.into()).bytes().unwrap(), bytes);
+    }
+    for text in [
+        "20",
+        "-1 GB",
+        "NaN GB",
+        "20 bananas",
+        "1.2345678 GB",
+        "18446744073709551616 B",
+    ] {
+        assert!(ByteSize::Human(text.into()).bytes().is_err(), "{text}");
+    }
+    for filters in [
+        serde_json::json!({"size":{}}),
+        serde_json::json!({"size":{"gt":"20 GB","lte":"20 GB"}}),
+        serde_json::json!({"size":{"lt":0}}),
+        serde_json::json!({"size":{"gt":u64::MAX}}),
+        serde_json::json!({"min_size_bytes":30_000_000_000u64,"size":{"lte":"20 GB"}}),
+        serde_json::json!({"release_sources":["remux"]}),
+    ] {
+        let mut req = target("Film");
+        req.filters = Some(serde_json::from_value(filters).unwrap());
+        assert!(req.validate().is_err());
+    }
+}
+
+#[test]
+fn compares_integer_sizes_against_exact_fractional_bounds() {
+    use torrent_search::analysis::ReleaseConstraints;
+    let bounds = |range| {
+        serde_json::from_value::<ReleaseConstraints>(serde_json::json!({"size":range}))
+            .unwrap()
+            .size_bounds()
+    };
+    assert_eq!(bounds(serde_json::json!({"gte":"1.5 B"})).unwrap(), (Some(2), None));
+    assert_eq!(bounds(serde_json::json!({"lt":"1.5 B"})).unwrap(), (None, Some(1)));
+    assert_eq!(bounds(serde_json::json!({"lt":"0.5 B"})).unwrap(), (None, Some(0)));
+    assert!(bounds(serde_json::json!({"gte":"0.5 B","lt":"1 B"})).is_err());
+}
+
+#[test]
+fn conflicting_source_and_size_claims_never_pass_a_strict_filter() {
+    let mut req = target("Film");
+    req.filters = Some(
+        serde_json::from_value(
+            serde_json::json!({"release_sources":["bluray"],"size":{"gt":"20 GB"}}),
+        )
+        .unwrap(),
+    );
+    let mut item = sized_release("Film 2160p BluRay REMUX", Some(30_000_000_000));
+    let mut other = item.observations[0].clone();
+    other.title = "Film 2160p WEB-DL REMUX".into();
+    other.raw_title = None;
+    other.source_id = "other".into();
+    other.size_bytes = Some(19_000_000_000);
+    item.observations.push(other);
+    let result = analyze_report(report(vec![item]), req).unwrap();
+    assert!(result.results.is_empty());
+    assert_eq!(result.filter_summary.unwrap().uncertain, 1);
+}
+
+#[test]
+fn audio_and_subtitle_filters_keep_missing_tracks_unknown_instead_of_guessing() {
+    let mut req = target("Film");
+    req.filters = Some(
+        serde_json::from_value(
+            serde_json::json!({"audio_languages":["ja"],"subtitle_languages":["en"]}),
+        )
+        .unwrap(),
+    );
+    let analyzed = analyze_report(
+        report(vec![
+            release("Film 1080p Japanese Audio English Subs"),
+            release("Film 1080p Japanese Audio Arabic Subs"),
+            release("Film 1080p English Audio English Subs"),
+            release("Film 1080p Japanese Audio"),
+        ]),
+        req,
+    )
+    .unwrap();
+    assert_eq!(analyzed.results.len(), 1);
+    assert_eq!(analyzed.filter_summary.unwrap().uncertain, 2);
+    assert!(
+        analyzed.results[0]
+            .result
+            .title
+            .ends_with("Japanese Audio English Subs")
     );
 }

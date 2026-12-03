@@ -24,7 +24,7 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'verification' / 'limetorrents-benchmark'
-FIXTURES = OUTPUT / 'fixtures'
+FIXTURES = ROOT / 'tests' / 'fixtures' / 'limetorrents'
 K = C.WinDLL('kernel32', use_last_error=True)
 SIZE = C.c_size_t
 
@@ -227,6 +227,7 @@ def main():
     parser.add_argument('--trials', type=int, default=5)
     parser.add_argument('--executable', type=Path, default=ROOT / '.cache/limetorrents-experiment-target/release/torrent-search.exe')
     arguments = parser.parse_args()
+    OUTPUT.mkdir(parents=True, exist_ok=True)
     executable = arguments.executable.resolve()
     python = ROOT / '.cache/python-3.14.8-embed-amd64/python.exe'
     server = None

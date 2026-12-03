@@ -27,9 +27,9 @@ static AUDIO_CODEC: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 static CHANNELS_AFTER_CODEC: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[ ._-]?([1-9])[ ._]([0-9])\b").unwrap());
+    LazyLock::new(|| Regex::new(r"^[ ._-]?([1-9])[ ._]([0-9])(?:\.([2468]))?\b").unwrap());
 static CHANNELS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(?:([2-9])\.([01])|([2-8])ch)\b").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:([2-9])\.([01])(?:\.([2468]))?|([2-8])ch)\b").unwrap());
 static MULTI_AUDIO: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(multi|dual(?:[ ._-]?audio)?)\b").unwrap());
 // Upscaled video claims a resolution its source never had.
@@ -41,6 +41,9 @@ static REPACK: LazyLock<Regex> =
 static RELEASE_GROUP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"-([A-Za-z0-9][A-Za-z0-9.]{1,24})(?:\s*\[[^\]]*\])*(?:\.(?:mkv|mp4|avi))?\s*$")
         .unwrap()
+});
+static PREFIX_GROUP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\[([A-Za-z][A-Za-z0-9._ -]{1,24})\][[:space:]]*[^\[]").unwrap()
 });
 static LANGUAGE_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\p{L}+\b").unwrap());
 
@@ -90,6 +93,26 @@ pub(super) fn source_formats(metadata: &str) -> Vec<(&'static str, String)> {
     found
 }
 
+/// Keep disc/web provenance even when the release type is Remux. A bare Remux
+/// label alone says nothing about the original medium.
+pub(super) fn release_sources(metadata: &str) -> Vec<(&'static str, String)> {
+    let mut found = Vec::new();
+    for matched in FORMAT.find_iter(metadata) {
+        let value = match format_value(matched.as_str()) {
+            "bluray" => "bluray",
+            "webdl" | "webrip" => "web",
+            "hdtv" => "hdtv",
+            "dvdrip" => "dvd",
+            "remux" if matched.as_str().to_ascii_lowercase().starts_with("bd") => "bluray",
+            _ => continue,
+        };
+        if !found.iter().any(|(existing, _)| *existing == value) {
+            found.push((value, matched.as_str().to_owned()));
+        }
+    }
+    found
+}
+
 /// ISO 639-1 code for a language name or release-name tag ("ITA", "Latino").
 pub(super) fn language_code(word: &str) -> Option<&'static str> {
     Some(match word.to_lowercase().as_str() {
@@ -131,7 +154,8 @@ pub(super) fn audio_language_tags(metadata: &str) -> Vec<(&'static str, String)>
         let rest = metadata[matched.end()..]
             .trim_start_matches([' ', '.', '_', '-'])
             .to_lowercase();
-        if rest.starts_with("sub") || rest.starts_with("sottotitoli") {
+        let next = rest.split(|c: char| !c.is_alphabetic()).next().unwrap_or("");
+        if matches!(next, "sub" | "subs" | "subtitle" | "subtitles" | "subbed" | "sottotitoli") {
             continue;
         }
         found.push((code, matched.as_str().to_owned()));
@@ -154,6 +178,15 @@ fn note_channels(signals: &mut QualitySignals, layout: String) {
     {
         signals.audio_channels = Some(layout);
     }
+}
+
+fn channel_layout(found: &regex::Captures<'_>) -> String {
+    let mut layout = format!("{}.{}", &found[1], &found[2]);
+    if let Some(height) = found.get(3) {
+        layout.push('.');
+        layout.push_str(height.as_str());
+    }
+    layout
 }
 
 fn add_unique(list: &mut Vec<String>, value: &str) {
@@ -222,11 +255,11 @@ pub(super) fn scan(metadata: &str, full_title: &str, signals: &mut QualitySignal
             None => signals.atmos = true,
         }
         if let Some(layout) = CHANNELS_AFTER_CODEC.captures(&metadata[found.end()..]) {
-            note_channels(signals, format!("{}.{}", &layout[1], &layout[2]));
+            note_channels(signals, channel_layout(&layout));
         }
     }
     for found in CHANNELS.captures_iter(metadata) {
-        let layout = match found.get(3) {
+        let layout = match found.get(4) {
             Some(count) => match count.as_str() {
                 "2" => "2.0",
                 "6" => "5.1",
@@ -234,7 +267,7 @@ pub(super) fn scan(metadata: &str, full_title: &str, signals: &mut QualitySignal
                 _ => continue,
             }
             .to_owned(),
-            None => format!("{}.{}", &found[1], &found[2]),
+            None => channel_layout(&found),
         };
         note_channels(signals, layout);
     }
@@ -242,14 +275,22 @@ pub(super) fn scan(metadata: &str, full_title: &str, signals: &mut QualitySignal
     signals.repack |= REPACK.is_match(metadata);
     signals.upscaled |= UPSCALE.is_match(metadata);
     if signals.release_group.is_none()
-        && let Some(found) = RELEASE_GROUP.captures(full_title)
+        && let Some(found) = RELEASE_GROUP.captures(full_title).or_else(|| PREFIX_GROUP.captures(full_title))
     {
         let group = found[1].trim_end_matches('.');
+        let group = group.rsplit_once('.').map_or(group, |(stem, extension)| {
+            if ["mkv", "mp4", "avi"].iter().any(|known| extension.eq_ignore_ascii_case(known)) {
+                stem
+            } else {
+                group
+            }
+        });
         let lower = group.to_ascii_lowercase();
         if !group.bytes().all(|b| b.is_ascii_digit())
+            && !FORMAT.is_match(group)
             && ![
                 "x264", "x265", "h264", "h265", "hevc", "avc", "web", "dl", "rip", "hd", "sdr",
-                "hdr", "mkv", "mp4",
+                "hdr", "mkv", "mp4", "uhd", "fhd", "av1", "vp9", "dual audio",
             ]
             .contains(&lower.as_str())
         {
@@ -411,5 +452,25 @@ mod tests {
         assert_eq!(codes("WEB-DL ENG LATINO CASTELLANO"), ["en", "es", "es"]);
         assert!(codes("Complete English Subs 1080p").is_empty());
         assert!(codes("1080p ENG-SUB").is_empty());
+        assert_eq!(codes("1080p ENG Subwoofer"), ["en"]);
+    }
+
+    #[test]
+    fn file_extension_is_not_part_of_the_release_group() {
+        assert_eq!(signals("1080p WEB-DL x264-Group.mkv").release_group.as_deref(), Some("Group"));
+        assert_eq!(signals("1080p WEB-DL x264-Name.Team.MP4").release_group.as_deref(), Some("Name.Team"));
+    }
+
+    #[test]
+    fn reads_prefix_anime_groups_without_promoting_technical_brackets() {
+        assert_eq!(signals("[SubsPlease] Work - 01 (1080p)").release_group.as_deref(), Some("SubsPlease"));
+        assert_eq!(signals("[BluRay] Work 2160p").release_group, None);
+        assert_eq!(signals("[UHD] Work 2160p").release_group, None);
+    }
+
+    #[test]
+    fn tracks_height_speakers_in_atmos_layouts() {
+        assert_eq!(signals("2160p TrueHD7.1.4 Atmos").audio_channels.as_deref(), Some("7.1.4"));
+        assert_eq!(signals("2160p Atmos 5.1.2 6CH").audio_channels.as_deref(), Some("5.1.2"));
     }
 }

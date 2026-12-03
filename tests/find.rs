@@ -60,6 +60,7 @@ impl SearchSource for Source {
                 error: None,
                 queried_category: None,
                 failure_kind: None,
+                search_route: None,
             },
             results,
         }

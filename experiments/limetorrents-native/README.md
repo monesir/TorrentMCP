@@ -19,4 +19,4 @@ Select `--limetorrents-backend rust` or `python` explicitly. The Python selectio
 needs that runtime; the native adapter does not.
 
 Measurements, limitations, and reproduction commands are in
-[`verification/limetorrents-benchmark/README.md`](../../verification/limetorrents-benchmark/README.md).
+[دليل استعادة سجل القياس](../../docs/verification.md).

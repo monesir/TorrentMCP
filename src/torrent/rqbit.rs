@@ -147,6 +147,69 @@ const METADATA_CACHE_ENTRIES: usize = 2000;
 const MAX_TORRENT_BYTES: usize = 16 * 1024 * 1024;
 
 impl RqbitService {
+    async fn open_selected(
+        &self,
+        torrent: &TorrentCatalog,
+        file: &TorrentFile,
+        prefetch: bool,
+    ) -> Result<MediaInput, TorrentFailure> {
+        torrent.validate()?;
+        if torrent.readable_file(file.id)? != file {
+            return Err(TorrentFailure::new(
+                "torrent_catalog_changed",
+                "Selected file differs from catalog",
+            ));
+        }
+        // Keep the file selected while it is read: a torrent with nothing left
+        // to download marks every peer "not needed", and reads of pieces not
+        // yet on disk then wait forever.
+        let mut managed = self.managed.lock().await;
+        if let Some(entry) = managed.get_mut(&torrent.info_hash_v1)
+            && entry.parked.is_some()
+        {
+            let open = HashMap::from([(file.id, 1)]);
+            match self.resume(entry.id, &open).await {
+                Ok(()) => {
+                    entry.parked = None;
+                    entry.open = open;
+                    let id = entry.id;
+                    return Ok(self.reader(&mut managed, torrent, file, id, prefetch));
+                }
+                // Start over with a fresh add.
+                Err(_) => {
+                    let id = entry.id;
+                    managed.remove(&torrent.info_hash_v1);
+                    let _ = self.forget(id, &torrent.info_hash_v1).await;
+                }
+            }
+        }
+        let id = match managed.get_mut(&torrent.info_hash_v1) {
+            Some(entry) => {
+                // Count the file only once rqbit accepted it, so an open
+                // dropped midway (timeout, cancellation) holds nothing.
+                let mut open = entry.open.clone();
+                *open.entry(file.id).or_default() += 1;
+                self.select(entry.id, &open).await?;
+                entry.open = open;
+                entry.id
+            }
+            None => {
+                let id = self.manage(torrent, file).await?;
+                managed.insert(
+                    torrent.info_hash_v1.clone(),
+                    Managed {
+                        id,
+                        open: HashMap::from([(file.id, 1)]),
+                        warmers: HashMap::new(),
+                        parked: None,
+                    },
+                );
+                id
+            }
+        };
+        Ok(self.reader(&mut managed, torrent, file, id, prefetch))
+    }
+
     pub async fn start(
         runtime: &TorrentRuntime,
         limits: &TorrentServiceLimits,
@@ -653,6 +716,11 @@ impl TorrentService for RqbitService {
         &self,
         reference: &TorrentReference,
     ) -> Result<TorrentMetadata, TorrentFailure> {
+        // Nested catalogs may omit the redundant hash on their magnet references.
+        // Derive it from btih just as the top-level CLI request does.
+        let mut normalized = reference.clone();
+        super::complete_reference(&mut normalized);
+        let reference = &normalized;
         validate_reference(reference)?;
         let bytes = self.torrent_bytes(reference).await?;
         let added = self.add(&[("list_only", "true".into())], &bytes).await?;
@@ -683,61 +751,14 @@ impl TorrentService for RqbitService {
         torrent: &TorrentCatalog,
         file: &TorrentFile,
     ) -> Result<MediaInput, TorrentFailure> {
-        torrent.validate()?;
-        if torrent.selected_file(file.id)? != file {
-            return Err(TorrentFailure::new(
-                "torrent_catalog_changed",
-                "Selected file differs from catalog",
-            ));
-        }
-        // Keep the file selected while it is read: a torrent with nothing left
-        // to download marks every peer "not needed", and reads of pieces not
-        // yet on disk then wait forever.
-        let mut managed = self.managed.lock().await;
-        if let Some(entry) = managed.get_mut(&torrent.info_hash_v1)
-            && entry.parked.is_some()
-        {
-            let open = HashMap::from([(file.id, 1)]);
-            match self.resume(entry.id, &open).await {
-                Ok(()) => {
-                    entry.parked = None;
-                    entry.open = open;
-                    let id = entry.id;
-                    return Ok(self.reader(&mut managed, torrent, file, id));
-                }
-                // Start over with a fresh add.
-                Err(_) => {
-                    let id = entry.id;
-                    managed.remove(&torrent.info_hash_v1);
-                    let _ = self.forget(id, &torrent.info_hash_v1).await;
-                }
-            }
-        }
-        let id = match managed.get_mut(&torrent.info_hash_v1) {
-            Some(entry) => {
-                // Count the file only once rqbit accepted it, so an open
-                // dropped midway (timeout, cancellation) holds nothing.
-                let mut open = entry.open.clone();
-                *open.entry(file.id).or_default() += 1;
-                self.select(entry.id, &open).await?;
-                entry.open = open;
-                entry.id
-            }
-            None => {
-                let id = self.manage(torrent, file).await?;
-                managed.insert(
-                    torrent.info_hash_v1.clone(),
-                    Managed {
-                        id,
-                        open: HashMap::from([(file.id, 1)]),
-                        warmers: HashMap::new(),
-                        parked: None,
-                    },
-                );
-                id
-            }
-        };
-        Ok(self.reader(&mut managed, torrent, file, id))
+        self.open_selected(torrent, file, true).await
+    }
+    async fn open_file_on_demand(
+        &self,
+        torrent: &TorrentCatalog,
+        file: &TorrentFile,
+    ) -> Result<MediaInput, TorrentFailure> {
+        self.open_selected(torrent, file, false).await
     }
 
     async fn close_file(
@@ -810,15 +831,18 @@ impl RqbitService {
         torrent: &TorrentCatalog,
         file: &TorrentFile,
         id: u64,
+        prefetch: bool,
     ) -> MediaInput {
         let url = format!("{}/torrents/{id}/stream/{}", self.base, file.id);
         let entry = managed
             .get_mut(&torrent.info_hash_v1)
             .expect("managed while open");
-        entry
-            .warmers
-            .entry(file.id)
-            .or_insert_with(|| self.warm(&url, file.size_bytes));
+        if prefetch {
+            entry
+                .warmers
+                .entry(file.id)
+                .or_insert_with(|| self.warm(&url, file.size_bytes));
+        }
         MediaInput::DownloadService {
             url,
             size_bytes: file.size_bytes,
@@ -981,6 +1005,66 @@ fn set_sparse(_file: &File) -> Result<(), std::io::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn demand_reader_makes_no_speculative_head_or_tail_requests() {
+        let root = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let service = RqbitService {
+            child: tokio::sync::Mutex::new(None),
+            stopped: AtomicBool::new(false),
+            client: Client::new(),
+            base: format!("http://{}", listener.local_addr().unwrap()),
+            directory: root.path().into(),
+            metadata_directory: root.path().join("metadata"),
+            lock: Mutex::new(None),
+            known: Mutex::new(HashMap::new()),
+            managed: tokio::sync::Mutex::new(HashMap::new()),
+            timeout: Duration::from_secs(1),
+            parking: None,
+        };
+        let reference = TorrentReference::Magnet {
+            uri: format!("magnet:?xt=urn:btih:{}", "1".repeat(40)),
+            info_hash_v1: Some("1".repeat(40)),
+        };
+        let file = TorrentFile {
+            id: 0,
+            path: "episode.mkv".into(),
+            size_bytes: 10 * 1024 * 1024,
+            media_kind: "video".into(),
+        };
+        let torrent = TorrentCatalog {
+            schema_version: 1,
+            source_reference: reference.clone(),
+            resolved_reference: reference,
+            info_hash_v1: "1".repeat(40),
+            name: Some("episode".into()),
+            files: vec![file.clone()],
+        };
+        let mut managed = HashMap::from([(
+            torrent.info_hash_v1.clone(),
+            Managed {
+                id: 1,
+                open: HashMap::from([(0, 1)]),
+                warmers: HashMap::new(),
+                parked: None,
+            },
+        )]);
+        service.reader(&mut managed, &torrent, &file, 1, false);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+        // The same fixture does observe the existing AV inspector's warm-up.
+        service.reader(&mut managed, &torrent, &file, 1, true);
+        let socket = tokio::time::timeout(Duration::from_secs(1), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        drop(socket);
+        RqbitService::release(managed.get_mut(&torrent.info_hash_v1).unwrap(), 0);
+    }
 
     #[test]
     fn parked_torrents_are_evicted_oldest_first_by_age_count_and_bytes() {

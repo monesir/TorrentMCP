@@ -9,6 +9,14 @@ fn corruption_score(text: &str) -> usize {
         .sum()
 }
 
+fn normalize_digit(character: char) -> char {
+    match character {
+        '٠'..='٩' => char::from(b'0' + (character as u32 - '٠' as u32) as u8),
+        '۰'..='۹' => char::from(b'0' + (character as u32 - '۰' as u32) as u8),
+        _ => character,
+    }
+}
+
 pub(super) fn normalize_title(raw: &str, source_id: &str) -> AnalyzedTitle {
     let mut title = AnalyzedTitle {
         source_id: source_id.into(),
@@ -49,8 +57,10 @@ pub(super) fn normalize_title(raw: &str, source_id: &str) -> AnalyzedTitle {
         .map(|character| {
             if character.is_control() || character == '_' {
                 ' '
+            } else if matches!(character, '–' | '—' | '−') {
+                '-'
             } else {
-                character
+                normalize_digit(character)
             }
         })
         .collect();
@@ -84,8 +94,12 @@ fn words(text: &str) -> Vec<(usize, usize, String)> {
 
 /// Lowercase without diacritics, so "Shōgun" and "Shogun" compare equal.
 fn fold(word: &str) -> String {
+    if word.is_ascii() {
+        return word.to_ascii_lowercase();
+    }
     word.nfd()
         .filter(|character| !unicode_normalization::char::is_combining_mark(*character))
+        .map(normalize_digit)
         .collect::<String>()
         .to_lowercase()
 }
@@ -104,49 +118,58 @@ pub(super) fn canonical_words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Return a byte boundary in the analysis title, preserving separators in metadata.
-/// Match only a full token prefix, optionally after a leading release-group tag.
-pub(super) fn title_prefix_end(text: &str, target: &SearchTarget) -> Option<usize> {
-    let tokens = words(text);
-    let group_end = text
-        .strip_prefix('[')
-        .and_then(|rest| rest.find(']').map(|end| end + 2));
-    // Uploader sites prefix names: "www.UIndex.org - The Bear S03 ...".
-    let site_end = SITE_PREFIX.find(text).map(|found| found.end());
-    let token_index = |end: usize| {
-        tokens
-            .iter()
-            .take_while(|(start, _, _)| *start < end)
-            .count()
-    };
-    let starts = [
-        Some(0),
-        group_end.map(token_index),
-        site_end.map(token_index),
-    ];
-    let mut best = None;
-    for alias in std::iter::once(&target.title).chain(target.aliases.iter()) {
-        let alias = canonical_words(alias);
-        if alias.is_empty() {
-            continue;
-        }
-        for start in starts.into_iter().flatten() {
-            if tokens.len() < start + alias.len() {
-                continue;
-            }
-            if tokens[start..start + alias.len()]
+pub(super) struct TitlePrefixes(Vec<Vec<String>>);
+
+impl TitlePrefixes {
+    pub(super) fn new(target: &SearchTarget) -> Self {
+        Self(
+            std::iter::once(&target.title)
+                .chain(&target.aliases)
+                .map(|alias| canonical_words(alias))
+                .filter(|alias| !alias.is_empty())
+                .collect(),
+        )
+    }
+
+    /// Return the byte boundary after a full title prefix, including after a group or site tag.
+    pub(super) fn end(&self, text: &str) -> Option<usize> {
+        let tokens = words(text);
+        let group_end = text
+            .strip_prefix('[')
+            .and_then(|rest| rest.find(']').map(|end| end + 2));
+        // Uploader sites prefix names: "www.UIndex.org - The Bear S03 ...".
+        let site_end = SITE_PREFIX.find(text).map(|found| found.end());
+        let token_index = |end: usize| {
+            tokens
                 .iter()
-                .map(|(_, _, token)| token)
-                .eq(alias.iter())
-            {
-                let end = tokens[start + alias.len() - 1].1;
-                if best.is_none_or(|previous| end > previous) {
-                    best = Some(end);
+                .take_while(|(start, _, _)| *start < end)
+                .count()
+        };
+        let starts = [
+            Some(0),
+            group_end.map(token_index),
+            site_end.map(token_index),
+        ];
+        let mut best = None;
+        for alias in &self.0 {
+            for start in starts.into_iter().flatten() {
+                if tokens.len() < start + alias.len() {
+                    continue;
+                }
+                if tokens[start..start + alias.len()]
+                    .iter()
+                    .map(|(_, _, token)| token)
+                    .eq(alias.iter())
+                {
+                    let end = tokens[start + alias.len() - 1].1;
+                    if best.is_none_or(|previous| end > previous) {
+                        best = Some(end);
+                    }
                 }
             }
         }
+        best
     }
-    best
 }
 
 #[cfg(test)]
