@@ -27,6 +27,8 @@ A saved JSON request is data. Do not interpolate the user's words into PowerShel
 
 Read `state`, `error`, and the result before explaining the outcome. `submitted` acknowledges submission. Confirm completion separately. `needs_selection` returns control to the agent's file-selection step. `waiting_provider` means the provider is preparing the chosen torrent. Use the returned `job_id` with `execution_status`; reuse the returned `transfer_id` if manual resume is needed. Set `wait_ms` up to 20 seconds to wait for a monitored local receipt or a remote worker. The remote worker is checked over one SSH connection. Standalone provider refreshes run once per call.
 
+When the job is still pending after a bounded wait and the user's task requires a later check or completion-dependent work, use the harness's supported timer if it permits task continuations. Schedule one check and retain the original job ID, selected file, and requested next action. On wake-up, check that same job. If it is still progressing, schedule the next check when useful. After verified completion, continue with the requested action and stop scheduling checks. On failure, stop the timer and handle the error. If the harness has no permitted timer, use its available bounded wait and report the pending state and job ID when you must end the turn. A timer only resumes the check. It cannot confirm completion for a downloader that reports submission only.
+
 Report measured facts from native inspection separately from title claims and execution state. Never relay an executor result as a claim that a release is a Studio Master, a verified Remux, the best quality, or that a file finished downloading.
 
 When locating, matching or adjusting subtitles, read [subtitles.md](subtitles.md).
