@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "trx": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/serve-torrentx.cjs"
+      ],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}

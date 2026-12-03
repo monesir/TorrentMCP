@@ -454,6 +454,7 @@ impl NativeSource {
                         descriptor: self.descriptor.clone(),
                         client: self.client.clone(),
                         assets: self.assets.clone(),
+                        search_warp: None,
                     };
                     let query = request.query.clone();
                     tasks.spawn(async move {

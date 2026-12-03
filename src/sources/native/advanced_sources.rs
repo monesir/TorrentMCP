@@ -90,6 +90,7 @@ impl NativeSource {
                         descriptor: self.descriptor.clone(),
                         client,
                         assets: self.assets.clone(),
+                        search_warp: None,
                     };
                     let base = base.to_owned();
                     let first = first.to_owned();

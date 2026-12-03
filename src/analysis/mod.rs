@@ -1,10 +1,12 @@
 mod extraction;
+pub mod filters;
 mod matching;
 mod quality;
 mod title;
 
 use crate::{SearchError, SearchReport, SearchResult, SourceReport};
 pub use extraction::analyze_release;
+pub(crate) use extraction::inspection_name_claims;
 pub use matching::analyze_report;
 pub use quality::quality_score;
 use serde::{Deserialize, Serialize};
@@ -17,6 +19,9 @@ pub struct AnalysisRequest {
     pub constraints: ReleaseConstraints,
     #[serde(default)]
     pub preferences: ReleasePreferences,
+    /// Strict return filter: all conditions must match; unknowns are omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filters: Option<ReleaseConstraints>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -31,7 +36,7 @@ pub struct SearchTarget {
     pub season: Option<u16>,
     #[serde(default)]
     pub part: Option<u16>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_target_episodes")]
     pub episodes: Option<EpisodeRange>,
 }
 
@@ -40,6 +45,26 @@ pub struct SearchTarget {
 pub struct EpisodeRange {
     pub start: u16,
     pub end: u16,
+}
+
+fn deserialize_target_episodes<'de, D>(deserializer: D) -> Result<Option<EpisodeRange>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Requested {
+        Range(EpisodeRange),
+        Single(u16),
+        Singleton([u16; 1]),
+    }
+    Ok(Option::<Requested>::deserialize(deserializer)?.map(|request| match request {
+        Requested::Range(range) => range,
+        Requested::Single(episode) | Requested::Singleton([episode]) => EpisodeRange {
+            start: episode,
+            end: episode,
+        },
+    }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,24 +103,31 @@ fn default_reject_formats() -> Vec<String> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseConstraints {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "filters::deserialize_resolutions")]
     pub resolutions: Vec<u16>,
     #[serde(default)]
     pub codecs: Vec<String>,
     #[serde(default)]
     pub audio_languages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtitle_languages: Vec<String>,
     #[serde(default)]
     pub coverage: Option<CoverageKind>,
     #[serde(default)]
     pub min_size_bytes: Option<u64>,
     #[serde(default)]
     pub max_size_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<filters::SizeRange>,
     #[serde(default)]
     pub min_seeders: Option<u64>,
     /// Only these source formats are eligible, e.g. ["remux"]. A title that
     /// names no format is uncertain, not excluded.
     #[serde(default)]
     pub formats: Vec<String>,
+    /// Original media/source family, independent of Remux versus encode.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release_sources: Vec<String>,
     /// Source formats that exclude a release. Defaults to theatre captures and
     /// screeners; pass [] to allow every format.
     #[serde(default = "default_reject_formats")]
@@ -108,11 +140,14 @@ impl Default for ReleaseConstraints {
             resolutions: vec![],
             codecs: vec![],
             audio_languages: vec![],
+            subtitle_languages: vec![],
             coverage: None,
             min_size_bytes: None,
             max_size_bytes: None,
+            size: None,
             min_seeders: None,
             formats: vec![],
+            release_sources: vec![],
             reject_formats: default_reject_formats(),
         }
     }
@@ -121,7 +156,7 @@ impl Default for ReleaseConstraints {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleasePreferences {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "filters::deserialize_resolutions")]
     pub resolutions: Vec<u16>,
     #[serde(default)]
     pub codecs: Vec<String>,
@@ -160,25 +195,31 @@ impl AnalysisRequest {
                 .part
                 .is_some_and(|number| !(1..=99).contains(&number))
             || self.target.episodes.is_some_and(|range| {
-                range.start == 0 || range.start > range.end || range.end > 9999
+                range.start > range.end || range.end > 9999
             })
         {
             return Err(invalid(
                 "Invalid target year, season, part or episode range",
             ));
         }
-        if self
-            .constraints
-            .min_size_bytes
-            .zip(self.constraints.max_size_bytes)
-            .is_some_and(|(min, max)| min > max)
-        {
-            return Err(invalid("min_size_bytes must not exceed max_size_bytes"));
+        for constraints in std::iter::once(&self.constraints).chain(self.filters.iter()) {
+            constraints.size_bounds()?;
+            if constraints.release_sources.len() > 4
+                || constraints
+                    .release_sources
+                    .iter()
+                    .any(|s| !["bluray", "web", "hdtv", "dvd"].contains(&s.as_str()))
+            {
+                return Err(invalid("release_sources accepts bluray, web, hdtv, dvd"));
+            }
         }
         if self.preferences.coverage.len() > 4 {
             return Err(invalid("At most four coverage preferences are supported"));
         }
-        for resolutions in [&self.constraints.resolutions, &self.preferences.resolutions] {
+        for resolutions in [&self.constraints.resolutions, &self.preferences.resolutions]
+            .into_iter()
+            .chain(self.filters.iter().map(|f| &f.resolutions))
+        {
             if resolutions.len() > 8
                 || resolutions
                     .iter()
@@ -187,7 +228,10 @@ impl AnalysisRequest {
                 return Err(invalid("Unsupported resolution height"));
             }
         }
-        for codecs in [&self.constraints.codecs, &self.preferences.codecs] {
+        for codecs in [&self.constraints.codecs, &self.preferences.codecs]
+            .into_iter()
+            .chain(self.filters.iter().map(|f| &f.codecs))
+        {
             if codecs.len() > 8
                 || codecs.iter().any(|codec| {
                     !["h264", "hevc", "av1", "vp9", "mpeg2", "xvid"].contains(&codec.as_str())
@@ -200,8 +244,15 @@ impl AnalysisRequest {
         }
         for languages in [
             &self.constraints.audio_languages,
+            &self.constraints.subtitle_languages,
             &self.preferences.audio_languages,
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            self.filters
+                .iter()
+                .flat_map(|f| [&f.audio_languages, &f.subtitle_languages]),
+        ) {
             if languages.len() > 16
                 || languages
                     .iter()
@@ -217,7 +268,13 @@ impl AnalysisRequest {
             &self.constraints.reject_formats,
             &self.constraints.formats,
             &self.preferences.formats,
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            self.filters
+                .iter()
+                .flat_map(|f| [&f.reject_formats, &f.formats]),
+        ) {
             if list.len() > SOURCE_FORMATS.len()
                 || list
                     .iter()
@@ -322,6 +379,7 @@ pub struct ReleaseAnalysis {
     pub audio_language: Fact<String>,
     pub subtitle_language: Fact<String>,
     pub source_format: Fact<String>,
+    pub release_source: Fact<String>,
     pub coverage: Fact<CoverageKind>,
     pub quality: QualitySignals,
     pub issues: Vec<String>,
@@ -463,6 +521,8 @@ pub struct AnalyzedReport {
     pub request: AnalysisRequest,
     pub sources: Vec<SourceReport>,
     pub summary: AnalysisSummary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter_summary: Option<filters::FilterSummary>,
     pub results: Vec<AnalyzedResult>,
 }
 

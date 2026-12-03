@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>معاينة TorrentX</title>
+<style>
+:root{background:#0c0c0c;color:#f5f5f5;color-scheme:dark;font:15px/1.55 Tahoma,sans-serif}
+*{box-sizing:border-box}body{margin:0}button,select{font:inherit}
+header{max-width:1040px;margin:auto;padding:32px 24px 20px}
+h1{font-size:clamp(1.4rem,4vw,2rem);margin:0 0 6px}
+p{margin:0;color:#b4b4b4}main{max-width:1040px;margin:auto;padding:0 24px 28px}
+nav{display:flex;flex-wrap:wrap;gap:8px;padding:0 0 18px;border-bottom:1px solid #303030}
+button,select{color:inherit;background:#181818;border:1px solid #5b5b5b;border-radius:6px;padding:7px 12px;cursor:pointer}
+button[aria-pressed="true"]{background:#f1f1f1;color:#101010;border-color:#f1f1f1}
+button:focus-visible,select:focus-visible,iframe:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin:17px 0}
+.bar label{display:flex;align-items:center;gap:8px;color:#ddd}.actions{display:flex;flex-wrap:wrap;gap:8px}
+#canvas{width:min(100%,var(--preview-width,620px));margin:0 auto;overflow:hidden;border:1px solid #3e3e3e;border-radius:10px;background:#000}
+iframe{display:block;border:0;width:100%;height:150px;background:#000}
+@media(max-width:540px){header{padding:20px 12px 14px}main{padding:0 12px 24px}}
+</style>
+<header>
+  <h1>معاينة بطاقة تنزيل TorrentX</h1>
+  <p>البيانات تجريبية. تعديلات ملف البطاقة تظهر هنا تلقائيًا.</p>
+</header>
+<main>
+  <nav id="views" aria-label="حالة التنزيل"></nav>
+  <div class="bar">
+    <label for="width">عرض الشات
+      <select id="width">
+        <option value="380">ضيق · 380 بكسل</option>
+        <option value="620" selected>متوسط · 620 بكسل</option>
+        <option value="820">واسع · 820 بكسل</option>
+      </select>
+    </label>
+    <div class="actions">
+      <button id="replay" type="button" hidden>أعد المحاكاة</button>
+      <button id="refresh" type="button">حدّث المعاينة</button>
+    </div>
+  </div>
+  <section id="canvas" aria-label="البطاقة داخل الشات">
+    <iframe id="card" title="بطاقة TorrentX" sandbox="allow-scripts"></iframe>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const card = $("card");
+const jobId = "ab".repeat(16);
+const total = 5 * 1073741824;
+const path = "Example - 01.mkv";
+const cases = {
+  live: {label:"تنزيل جارٍ", state:"scheduled"},
+  waiting: {label:"بانتظار المزوّد", state:"waiting_provider", service:"torbox"},
+  submitted: {label:"أُرسل إلى المحمّل", state:"submitted", client:"aria2", monitoring:"submission_only"},
+  ready: {label:"جاهز لدى المزوّد", state:"provider_ready", service:"torbox"},
+  completed: {label:"اكتمل", state:"completed", completion_confirmed:true, integrity_verified:true},
+  failed: {label:"تعذّر التنزيل", state:"failed", error:{message:"انتهت مهلة متابعة التنزيل."}}
+};
+let selected, tick=0, nonce=0, revision;
+const send = message => card.contentWindow.postMessage({jsonrpc:"2.0",...message}, "*");
+function replay() {
+  tick=0;
+  card.style.height="150px";
+  card.src="/card?preview="+ ++nonce;
+}
+function selectView(key) {
+  selected=Object.hasOwn(cases,key)?key:"live";
+  for (const button of $("views").querySelectorAll("button"))
+    button.setAttribute("aria-pressed",String(button.dataset.view===selected));
+  $("replay").hidden=selected!=="live";
+  replay();
+}
+for (const [view,{label}] of Object.entries(cases)) {
+  const button=document.createElement("button");
+  button.type="button";
+  button.textContent=label;
+  button.dataset.view=view;
+  button.setAttribute("aria-controls","card");
+  button.addEventListener("click",()=>{window.location.hash=view;});
+  $("views").append(button);
+}
+window.addEventListener("hashchange",()=>selectView(window.location.hash.slice(1)));
+$("width").addEventListener("change",event=>$("canvas").style.setProperty("--preview-width",event.target.value+"px"));
+$("replay").addEventListener("click",replay);
+$("refresh").addEventListener("click",replay);
+
+window.addEventListener("message",event=>{
+  if (event.source!==card.contentWindow || event.data?.jsonrpc!=="2.0") return;
+  const {id,method,params}=event.data;
+  if (method==="ui/initialize") {
+    send({id,result:{protocolVersion:"2026-01-26",hostInfo:{name:"TorrentX Preview",version:"1.0.0"},
+      hostCapabilities:{serverTools:{}},hostContext:{displayMode:"inline",availableDisplayModes:["inline"]}}});
+  } else if (method==="ui/notifications/initialized") {
+    const {label,...data}=cases[selected];
+    const report={operation:selected==="submitted"?"download":"download_watch",target_path:path,...data};
+    send({method:"ui/notifications/tool-result",params:{structuredContent:{
+      view:"download",title:"حالة تنزيل الحلقة",job_id:selected==="live"?jobId:null,report
+    }}});
+  } else if (method==="ui/notifications/size-changed" && Number.isFinite(params?.height)) {
+    card.style.height=Math.min(800,Math.max(150,Math.ceil(params.height)))+"px";
+  } else if (method==="tools/call") {
+    if (selected==="live" && params?.name==="execution_status" && params.arguments?.job_id===jobId) {
+      const progress=[31,68,100][Math.min(tick++,2)];
+      send({id,result:{structuredContent:{
+        state:progress===100?"completed":"running",completion_confirmed:progress===100,
+        target_path:path,client:"aria2",bytes_downloaded:Math.round(total*progress/100),total_bytes:total,
+        speed_bps:8388608,eta_seconds:Math.round(total*(100-progress)/100/8388608)
+      }}});
+    } else {
+      send({id,error:{code:-32601,message:"Preview only simulates download status."}});
+    }
+  }
+});
+async function watch() {
+  try {
+    const response=await fetch("/revision",{cache:"no-store"});
+    if (response.ok) {
+      const stamp=await response.text();
+      if (revision && revision!==stamp) replay();
+      revision=stamp;
+    }
+  } catch {
+    // The manual refresh button remains available after restarting the local server.
+  }
+  setTimeout(watch,1000);
+}
+selectView(window.location.hash.slice(1));
+void watch();
+</script>
+</html>

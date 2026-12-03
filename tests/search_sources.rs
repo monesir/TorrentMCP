@@ -236,7 +236,8 @@ async fn import_failures_and_unsupported_categories_have_explicit_states() {
     assert_eq!(report.sources[1].status, SourceStatus::Completed);
     let mut tv = request();
     tv.category = "tv".into();
-    // A site without the category is still searched, as "all", and says so.
+    // An explicit choice remains searchable as "all" even without the category.
+    tv.sources = vec!["broken".into(), "healthy".into()];
     let report = engine.search(tv, CancellationToken::new()).await.unwrap();
     assert_eq!(report.category, "tv");
     assert_eq!(report.sources[1].status, SourceStatus::Completed);
@@ -263,7 +264,9 @@ fn default_selection_skips_adult_regional_retired_and_off_topic_sources() {
         retired: None,
     };
     let general = source(SourceScope::General, None);
-    assert!(general.selected_by_default("tv"));
+    assert!(!general.selected_by_default("tv"));
+    assert!(general.selected_by_default("movies"));
+    assert!(general.selected_by_default("all"));
     assert_eq!(general.query_category("tv"), "all");
     assert_eq!(general.query_category("movies"), "movies");
     assert!(source(SourceScope::Tv, None).selected_by_default("tv"));

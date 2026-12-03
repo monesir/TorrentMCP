@@ -23,6 +23,12 @@ With Node.js or Bun, one command downloads the release (about 40 MB, checked by 
 npx torrentx-mcp setup
 ```
 
+Run `torrentx setup --media` to choose the debrid provider, enter its key
+with hidden input, and set the preferred player or direct-link downloader.
+
+From a source checkout, `npm run setup -- --yes` and `install.ps1 -Yes`
+use the same launcher and release manifest as the npm package.
+
 (`bunx torrentx-mcp setup` works the same.) Without them, from a [release](https://github.com/monesir/TorrentMCP/releases):
 
 1. Unzip `torrentx-<version>-windows-x64.zip`, for example into `%LOCALAPPDATA%\torrentx`. The bundle carries its own Python and ffprobe; nothing else needs installing. Keep `torrentx.exe`, `resources`, `runtime` and `skills` together.
@@ -32,13 +38,13 @@ npx torrentx-mcp setup
    .\torrentx.exe setup
    ```
 
-   setup finds the installed agents (Claude Code, Codex, Antigravity, Claude Desktop, Gemini CLI, Cursor), lists them in a menu (arrows move, Space checks or unchecks, Enter continues), then asks whether to install the torrentx skill. It shows every change before applying it and backs up each file it edits. Restart the agent afterwards.
+   setup finds the installed agents (Claude Code, Codex, Antigravity, Claude Desktop, Gemini CLI, Cursor), lists them in a menu (arrows move, Space checks or unchecks, Enter continues), then asks whether to install the torrentx skill. It shows the agent changes before applying them and backs up each file it edits. Setup also offers optional WARP for public searches. With consent to Cloudflare's terms, it registers a free device and saves a locally verified profile. Restart the agent afterwards.
 
 Details, flags and manual registration: [MCP server](docs/mcp.en.md).
 
 ## Using it from an agent
 
-Once registered, the agent has five MCP tools:
+Once registered, the agent has these five native research tools:
 
 | Tool | Does |
 | --- | --- |
@@ -113,3 +119,20 @@ Component licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 ## License
 
 MIT: see [LICENSE](LICENSE). Bundled components keep their own licences.
+
+
+## Optional execution entry point
+
+The agent owns research, native inspection, release selection and the final answer.
+`skills/torrentx/ai_assistant.py` accepts one explicit JSON operation: download,
+play, subtitle_search, subtitle_download, subtitle_sync or status. It does not
+interpret prose or search/select media. See [the execution contract](skills/torrentx/execution.md).
+A downloader acknowledgement is not confirmed completion. Existing MCP/CLI search
+and inspection remain available. MCP also exposes each execution operation independently
+(`execution_status` maps to CLI `status`). On Windows most MCP execution tools run in Rust. The bundled JSON executor handles SSH downloads and their live status, plus MCP follow-up management.
+
+The existing Torrentio integration has been extracted from the former assistant
+into agent-selected `torrentio_streams` discovery and bounded HTTPS `inspect_stream`.
+The old Real-Debrid configuration remains supported; other Torrentio providers,
+including TorBox, use local configuration. See [Torrentio setup and limits](skills/torrentx/torrentio.md).
+Stremio is not required. No paid account was available for live speed verification.

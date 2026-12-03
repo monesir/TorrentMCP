@@ -1,5 +1,10 @@
 # عقد الإيجنت — الإصدار 1
 
+`analysis.filters` في `search` و`find` يضيف ترشيحًا صارمًا قبل حد العرض والفحص؛
+تُعاد المطابقات فقط ويظهر `filter_summary`. يدعم جمع النوع ومصدر الإصدار والحجم
+والدقة والترميز واللغات. تبقى `analysis.constraints` واجهة التقييم القديمة التي
+تحفظ النتائج المخالفة والمجهولة. راجع [مرجع الفلاتر](../skills/torrentx/filters.md).
+
 `compare_media` يقبل `schema_version`, `analysis`, `candidates` ويعيد مقارنة على بيانات الفحص الفعلية، دون شبكة أو محرك تورنت. `inspect_torrent_file.analysis` اختياري لتقييم الملف فور فحصه. هذه إعدادات وسائط منفصلة عن تحليل أسماء الإصدارات؛ راجع [عقد المقارنة](media-comparison.md).
 
 أضيفت عمليتا `torrent_files` و`inspect_torrent_file` لربط نتيجة البحث بقائمة الملفات ثم فحص ملف مختار عبر خدمة مستقلة. يجمع `inspect_torrent` الخطوتين في طلب واحد، ويفحص عدة ملفات بالتوازي. العقد الكامل والتسلسل في [مسار التورنت](torrent-workflow.md). لا تتغير طلبات search/analyze/inspect_media الحالية.
@@ -45,15 +50,26 @@
 
 ## العمليات
 
+`torrent_subtitle_download`: الحقول `schema_version: 1` و`operation` و`subtitle` الذي يحمل `reference` و`file_id` و`output_path` و`limits` الاختياري. ينزّل ترجمة مرفقة واحدة بحد 8 MiB، ويتحقق من هوية التورنت وبيانات الملف، ويرفض استبدال ملف موجود. تفاصيل المطابقة والمزامنة في [مرجع الترجمات](../skills/torrentx/subtitles.md).
+
+`compare_subtitles`: العملية الأصلية تحمل `comparison`، وفيه `source` (فيديو محلي/HTTPS/خدمة تنزيل أو `torrent` وفهرس `file_id`)، و`stream_index` العام من ffprobe، و`candidates:[{id,path}]` بحد ثمانية. `limits` افتراضيًا `timeout_seconds:12,max_read_bytes:8388608`؛ `window_seconds:30` و`max_offset_seconds:30` و`refresh_reference:false`. تقرأ ثلاث عينات توقيت فقط وتحفظها في العملية لخمس دقائق؛ لا تختار الترجمة أو تغير ملفًا. نتائج التوقيت وحدها لا تثبت المزامنة الكاملة. `compare_stream_subtitles` واجهة MCP مكافئة تستبدل `source` بـ `stream_id` و`allow_provider_download`، وتحتسب حل رابط المزوّد من المهلة. `subtitle_shift` أمر تنفيذ مستقل بملف الترجمة و`offset_seconds` و`output_path` اختياري؛ ينشئ نسخة ويحافظ على التنسيق ويرفض التوقيت السالب. أمثلة المدخلات في [مرجع الترجمات](../skills/torrentx/subtitles.md).
+
 `inspect_media`: الحقول المطلوبة `schema_version: 1`, `operation: "inspect_media"`, `media`. يفحص ملفا محليا أو نطاقات من خدمة تنزيل محلية؛ يحمل `result` تقرير وسائط بدل تقرير البحث. التفاصيل في [فحص الوسائط](media-inspection.md).
 
-`search`: الحقول المطلوبة `schema_version: 1`, `operation: "search"`, `search`, `analysis`. يحتوي `search` على `query` و`category` و`sources`. `category` افتراضيا `all`، و`sources` إذا حذفت أو كانت فارغة تختار المصادر المناسبة للتصنيف، ما عدا مصادر البالغين، ومصادر اللغة الواحدة، والنسخ البديلة لموقع له مصدر آخر، والمصادر المتقاعدة (`retired`: موقع اختفى أو صودر أو تعطل بحثه، والسبب في الحقل نفسه). هذه كلها تعمل فقط إذا سميت صراحة. التصنيفات: all, anime, books, games, movies, music, pictures, software, tv. `torrentx sources` يعرض المعرفات المتاحة. المعرف المجهول خطأ، ولا يجري تجاهله.
+`search`: الحقول المطلوبة `schema_version: 1`, `operation: "search"`, `search`, `analysis`. يحتوي `search` على `query` و`category` و`sources`. `category` افتراضيا `all`، و`sources` إذا حذفت أو كانت فارغة تختار المصادر المختصة بتصنيف الطلب، والمواقع العامة التي تعلن فلتر بحث للتصنيف نفسه. لا تضاف المواقع العامة التي لا تقبل إلا `all` ضمنيا؛ يبقى المصدر المختص صالحا حتى إن كان بحثه لا يقبل إلا `all`، ويعلن `queried_category` هذا الاستبدال. تستبعد الافتراضات مصادر البالغين، ومصادر اللغة الواحدة، والنسخ البديلة لموقع له مصدر آخر، والمصادر المتقاعدة (`retired`: موقع اختفى أو صودر أو تعطل بحثه، والسبب في الحقل نفسه). تسمية `sources` صراحة تختار المعرفات نفسها دون إضافة مصادر أخرى، وتتيح تجاوز استبعادات الاختيار الافتراضي. لا توجد توسعة تلقائية إلى كل المواقع عند غياب النتائج. التصنيفات: all, anime, books, games, movies, music, pictures, software, tv. `torrentx sources` يعرض المعرفات المتاحة ونطاق المحتوى والتصنيفات المدعومة. المعرف المجهول خطأ، ولا يجري تجاهله.
 
 كل مصدر فاشل في `sources` يحمل `failure_kind`: `dns_failed` (لم يُحل الاسم لا بـDNS النظام ولا بـDNS المشفر، فالنطاق زال غالبا)، `connection_reset` و`network_unreachable` (الشبكة تحجب الموقع)، `bot_challenge` (فحص Cloudflare للمتصفح: الموقع لا يقبل إلا متصفحا حقيقيا، وtorrentx لا يتجاوزه)، `refused` (‏HTTP 401/403، حماية من الروبوتات غالبا)، `rate_limited` (‏429)، `not_found` (‏404، تغير عنوان البحث في الموقع)، `site_error` (‏5xx)، `timeout`، `tls_failed`، `not_configured`، `other`. فشل مصادر كثيرة بالنوع نفسه يدل على الشبكة لا على المواقع.
 
 إذا فشل DNS النظام في حل اسم موقع مصدر، يسأل torrentx عنه DNS مشفرا عبر HTTPS (Cloudflare ثم Google، بعنوانيهما المباشرين). يُرسل إليهما اسم الموقع فقط، وفقط حين يفشل DNS النظام؛ ويُستخدم جواب النظام كما هو إن وُجد. المتغير `TORRENTX_ENCRYPTED_DNS=off` يوقف ذلك. هذا يتجاوز حجب الاسم وحده؛ الحجب بقطع الاتصال يظهر بعده `connection_reset`.
 
 `limits` اختياري. الافتراضات: `timeout_seconds: 20`, `parallel_sources: 4`, `results_per_source: 100`. الحدود على الترتيب 1..120، 1..16، 1..1000. المهلة والحد لكل مصدر. نتائج المصدر التي وصلت قبل فشله تبقى في التقرير.
+
+`subtitle_tracks`: الحقول `schema_version:1`, `operation:"subtitle_tracks"`,
+`tracks:{source,limits?}`. يستخدم `source` العقد نفسه في `compare_subtitles`:
+ملف وسائط محلي/HTTPS أو كتالوج تورنت كامل مع `file_id` محدد. يعيد تعريفات
+مسارات الترجمة في Matroska من الترويسات دون FFprobe؛ يبقى مرجع المقارنة قرارا
+للإيجنت. المهلة الافتراضية 12 ثانية والميزانية 2 MiB؛ التخطيط غير المدعوم
+يبقى غير محسوم دون تشغيل فحص شامل تلقائيا. لا يحتاج هذا الطلب مصادر بحث أو Python.
 
 `analyze`: الحقول المطلوبة `schema_version: 1`, `operation: "analyze"`, `report`, `analysis`. `report` تقرير بحث محفوظ من واجهة البحث الخام. هذه العملية تعمل دون شبكة أو Python أو ملفات المصادر، وتعيد التحليل حتى لو كان التقرير الأصلي جزئيا. تحتفظ الاستجابة بحالة ذلك التقرير.
 
@@ -90,6 +106,14 @@ $request | ConvertTo-Json -Depth 30 | Set-Content -Encoding utf8 .\analysis-requ
 يرتب المحرك: الأهلية، ثم `preference_score`، ثم `availability` (healthy: 5 سيدرز فأكثر، weak: 1-4، unknown، dead: صفر)، ثم `quality_score`، ثم أعلى سيدرز، ثم الاسم والرابط. أي أن أفضل جودة مذكورة تتقدم بين الإصدارات القابلة للتنزيل. `quality_score` تقدير من الاسم: صيغة المصدر (remux 60 ... cam 0، المجهول 25) + الدقة (2160: 40، 1080: 28، المجهولة 10؛ الرفع الاصطناعي `UPSCALE`/`AI` يحسب 1080) + HDR (Dolby Vision 12) + 10bit 3 + أفضل ترميز صوت (TrueHD/DTS-HD MA 10) + Atmos 4 + القنوات (7.1: 3، 5.1: 2). عند تعارض الأسماء تحسب القيمة الأدنى. `analysis.quality` يعرض الإشارات: `hdr`, `bit_depth`, `audio_codecs`, `audio_channels`, `atmos`, `multi_audio`, `repack`, `upscaled`, `release_group`. هذه ادعاءات أسماء؛ القياس الفعلي عبر `inspect_torrent_file`.
 
 ## تفسير النتيجة
+
+`compare_subtitles.reference.evidence_source` يميز `matroska_subtitle_cue_index`
+(فهرس التوقيت والمدد داخل Matroska، دون فحص كل كتلة ترجمة) عن
+`ffprobe_packet_timing` (عينات حزم). غياب فهرس الترجمة أو مددها يبقي مسار
+الحزم محدودًا بالميزانية نفسها؛ لا تُرفع الحدود تلقائيًا. تنزيل الترجمة قد
+يعيد `encoding_status:suspected_mojibake` دون تغيير بايتاتها؛
+`subtitle_repair_encoding` أمر تنفيذ مستقل ينشئ نسخة بتصحيح قابل للاسترجاع
+ولا يغير التوقيت أو يحذف أحرفًا. هذه الأدلة لا تثبت المزامنة الكاملة.
 
 الاستجابة تحمل `schema_version`, `status`, `result`, `error`. يحتوي `result` على التقرير الخام و`request`, `policy_version`, `summary`، ولكل نتيجة `analysis`, `eligibility`, `evaluations`, `ranking`. لا تحذف النتائج المستبعدة كي يستطيع الإيجنت فحص السبب. `summary` يعد eligible/uncertain/excluded.
 

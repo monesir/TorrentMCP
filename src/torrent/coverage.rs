@@ -43,10 +43,10 @@ pub struct SeasonCoverage {
 }
 
 static SEASON_EPISODE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\bs(\d{1,2})[ ._-]?e(\d{1,4})(?:[ ._-]?-?[ ._-]?e(\d{1,4}))?").unwrap()
+    Regex::new(r"(?i)\bs([0-9]{1,3})[ ._-]?e([0-9]{1,4})(?:(?:[ ._]*[-–—][ ._]*e?|[ ._]*e)([0-9]{1,4}))?(?:v[0-9]+)?\b").unwrap()
 });
 static X_EPISODE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2})x(\d{2,3})\b").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\b([0-9]{1,3})x([0-9]{2,4})(?:[-–—]([0-9]{2,4}))?\b").unwrap());
 static EPISODE_LABEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:episode|ep|e)[ ._-]*(\d{1,4})\b").unwrap());
 // Fansub style: "Title - 05 (1080p)", "Title - 05v2 [CRC]", "Title_-_05_".
@@ -67,7 +67,7 @@ struct Numbered {
 }
 
 fn stem(path: &str) -> &str {
-    let name = path.rsplit('/').next().unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
@@ -76,37 +76,138 @@ fn number(text: &str) -> Option<u16> {
 }
 
 fn parse(path: &str) -> Numbered {
+    parse_numbered_path(path)
+}
+
+fn parse_numbered_path(path: &str) -> Numbered {
+    let episode = |text: &str| text.parse::<u16>().ok();
     let name = stem(path);
     let mut season = None;
     let mut episodes = None;
     if let Some(found) = SEASON_EPISODE.captures(name) {
         // S00 holds specials.
         season = found[1].parse().ok();
-        if let Some(first) = number(&found[2]) {
+        if let Some(first) = episode(&found[2]) {
             let last = found
                 .get(3)
-                .and_then(|m| number(m.as_str()))
+                .and_then(|m| episode(m.as_str()))
                 .unwrap_or(first);
             episodes = Some((first, last.max(first)));
         }
     } else if let Some(found) = X_EPISODE.captures(name) {
-        season = number(&found[1]);
-        episodes = number(&found[2]).map(|n| (n, n));
+        season = episode(&found[1]);
+        episodes = episode(&found[2]).map(|first| {
+            let last = found.get(3).and_then(|m| episode(m.as_str())).unwrap_or(first);
+            (first, last.max(first))
+        });
     } else if let Some(found) = EPISODE_LABEL
         .captures(name)
         .or_else(|| DASH_NUMBER.captures(name))
         .or_else(|| CJK_EPISODE.captures(name))
     {
-        episodes = number(&found[1]).map(|n| (n, n));
+        episodes = episode(&found[1]).map(|n| (n, n));
     }
     if season.is_none() {
         // A season folder: "Show/Season 2/05.mkv".
         season = SEASON_IN_PATH
             .captures_iter(path)
             .last()
-            .and_then(|found| number(&found[1]));
+            .and_then(|found| episode(&found[1]));
     }
     Numbered { season, episodes }
+}
+
+/// Read only explicit naming evidence in a user-selected local season folder.
+pub(crate) fn local_episode_numbers(path: &str) -> (Option<u16>, Option<(u16, u16)>) {
+    let normalized = path.replace('_', " ");
+    let parsed = parse_numbered_path(&normalized);
+    let numeric_stem = || {
+        let stem = stem(&normalized);
+        let digits = stem.split_once('v').map_or(stem, |(prefix, version)| {
+            if !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()) {
+                prefix
+            } else {
+                stem
+            }
+        });
+        if digits.is_empty()
+            || digits.len() > 4
+            || !digits.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return None;
+        }
+        let episode = digits.parse::<u16>().ok()?;
+        Some((episode, episode))
+    };
+    (parsed.season, parsed.episodes.or_else(numeric_stem))
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "EpisodeFileSelector")]
+pub struct EpisodeFileFilter {
+    pub season: Option<u16>,
+    pub episode: u16,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EpisodeFileSelector {
+    season: Option<u16>,
+    episode: Option<u16>,
+    episodes: Option<EpisodeRange>,
+}
+
+impl TryFrom<EpisodeFileSelector> for EpisodeFileFilter {
+    type Error = &'static str;
+
+    fn try_from(value: EpisodeFileSelector) -> Result<Self, Self::Error> {
+        let episode = match (value.episode, value.episodes) {
+            (Some(episode), None) => episode,
+            (None, Some(range)) if range.start == range.end => range.start,
+            _ => return Err("Choose one exact episode, or an episodes range with equal start and end"),
+        };
+        Ok(Self { season: value.season, episode })
+    }
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) enum EpisodeFileMatch {
+    Exact,
+    Range,
+    Uncertain,
+    Other,
+}
+
+impl EpisodeFileFilter {
+    pub(crate) fn schema() -> serde_json::Value {
+        let number = serde_json::json!({"type":"integer","minimum":0,"maximum":65535});
+        serde_json::json!({"type":"object","oneOf":[{"required":["episode"]},{"required":["episodes"]}],"additionalProperties":false,
+            "properties":{"episode":{"type":"integer","minimum":0,"maximum":65535},
+                "season":number,
+                "episodes":{"type":"object","description":"The exact search target range with equal start and end.",
+                    "properties":{"start":number,"end":number},"required":["start","end"],"additionalProperties":false}}})
+    }
+
+    pub(crate) fn classify(self, path: &str) -> EpisodeFileMatch {
+        use EpisodeFileMatch::*;
+        let (season, episodes) = local_episode_numbers(path);
+        if self.season.is_some() && season.is_some() && self.season != season {
+            return Other;
+        }
+        match episodes {
+            None => Uncertain,
+            Some((start, end)) if (start..=end).contains(&self.episode) => {
+                if self.season.is_some() && season.is_none() {
+                    Uncertain
+                } else if start == end {
+                    Exact
+                } else {
+                    Range
+                }
+            }
+            _ => Other,
+        }
+    }
 }
 
 /// For names with no recognizable label ("Show.05.mkv", "[Group] Show 05"),
@@ -143,7 +244,7 @@ fn merge(mut numbers: Vec<u16>) -> Vec<EpisodeRange> {
     let mut ranges: Vec<EpisodeRange> = Vec::new();
     for n in numbers {
         match ranges.last_mut() {
-            Some(last) if n == last.end + 1 => last.end = n,
+            Some(last) if last.end.checked_add(1) == Some(n) => last.end = n,
             _ => ranges.push(EpisodeRange { start: n, end: n }),
         }
     }
@@ -197,16 +298,27 @@ pub fn episode_coverage(
         return None;
     }
     let missing = target.episodes.map(|wanted| {
-        let have: Vec<u16> = by_season
+        let mixed_seasons = by_season.keys().any(|season| season.is_some() && *season != target.season);
+        let first = usize::from(wanted.start);
+        let end = usize::from(wanted.end) + 1;
+        let mut present = vec![false; end.saturating_sub(first)];
+        let have = by_season
             .iter()
             .filter(|(season, _)| {
-                target.season.is_none() || season.is_none() || **season == target.season
+                target.season.is_none() || **season == target.season || season.is_none() && !mixed_seasons
             })
-            .flat_map(|(_, numbers)| numbers.iter().copied())
-            .collect();
+            .flat_map(|(_, numbers)| numbers.iter().copied());
+        for number in have {
+            if let Some(index) = usize::from(number).checked_sub(first)
+                && let Some(found) = present.get_mut(index)
+            {
+                *found = true;
+            }
+        }
         merge(
             (wanted.start..=wanted.end)
-                .filter(|n| !have.contains(n))
+                .zip(present)
+                .filter_map(|(number, found)| (!found).then_some(number))
                 .collect(),
         )
     });
@@ -243,14 +355,14 @@ pub fn episode_coverage(
 pub struct FileDifference {
     /// The sampled file that differs from the compared one.
     pub file: String,
-    /// video, audio_languages, audio_codecs or subtitle_languages.
+    /// Stream properties compared across sampled files.
     pub field: String,
     pub compared: String,
     pub this_file: String,
 }
 
-fn signature(media: &MediaInspectionReport) -> [(&'static str, String); 4] {
-    let of = |kind: &'static str| media.streams.iter().filter(move |s| s.kind == kind);
+fn signature(streams: &[crate::media::MediaStream]) -> [(&'static str, String); 6] {
+    let of = |kind: &'static str| streams.iter().filter(move |s| s.kind == kind);
     let list = |mut values: Vec<String>| {
         values.sort();
         values.dedup();
@@ -283,6 +395,8 @@ fn signature(media: &MediaInspectionReport) -> [(&'static str, String); 4] {
             "subtitle_languages",
             list(of("subtitle").map(language).collect()),
         ),
+        ("audio_channels", list(of("audio").filter_map(|s| s.channels.map(|n| n.to_string())).collect())),
+        ("subtitle_codecs", list(of("subtitle").filter_map(|s| s.codec.clone()).collect())),
     ]
 }
 
@@ -292,11 +406,11 @@ pub fn file_differences(
     compared: &MediaInspectionReport,
     others: &[(String, &MediaInspectionReport)],
 ) -> Vec<FileDifference> {
-    let reference = signature(compared);
+    let reference = signature(&compared.streams);
     others
         .iter()
         .flat_map(|(file, media)| {
-            signature(media)
+            signature(&media.streams)
                 .into_iter()
                 .zip(reference.clone())
                 .filter(|((_, this), (_, base))| this != base)
@@ -314,6 +428,23 @@ pub fn file_differences(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_episode_range_reuses_search_target_without_selecting_multiple_files() {
+        use serde_json::{from_value, json, to_value};
+        let scalar: EpisodeFileFilter = from_value(json!({"season":2,"episode":1})).unwrap();
+        let range: EpisodeFileFilter = from_value(json!({"season":2,"episodes":{"start":1,"end":1}})).unwrap();
+        assert_eq!(to_value(range).unwrap(), to_value(scalar).unwrap());
+        assert!(matches!(range.classify("Aster.Harbor.S02E01.mkv"), EpisodeFileMatch::Exact));
+        for invalid in [
+            json!({"season":2,"episodes":{"start":1,"end":2}}),
+            json!({"season":2,"episodes":{"start":1,"end":1},"episode":2}),
+            json!({"episodes":{"start":-1,"end":-1}}),
+            json!({"episodes":{"start":1,"end":1,"other":true}}),
+        ] {
+            assert!(from_value::<EpisodeFileFilter>(invalid).is_err());
+        }
+    }
     use crate::TorrentReference;
     use crate::torrent::TorrentFile;
 
@@ -422,5 +553,60 @@ mod tests {
     fn a_film_has_no_episode_coverage() {
         let film = catalog(&["Movie.2023.2160p.mkv", "sample.mkv"]);
         assert_eq!(episode_coverage(&film, &target(None, None)), None);
+    }
+
+    #[test]
+    fn unseasoned_episode_does_not_fill_a_gap_when_other_seasons_are_present() {
+        let pack = catalog(&["Show S01E01.mkv", "Show S02E01.mkv", "Show Episode 2.mkv"]);
+        let coverage = episode_coverage(&pack, &target(Some(2), Some((1, 2)))).unwrap();
+        assert_eq!(coverage.missing, Some(vec![range(2, 2)]));
+    }
+
+    #[test]
+    fn signatures_distinguish_channel_counts_and_subtitle_codecs() {
+        use serde_json::json;
+        let stream = |kind, codec, channels| -> crate::media::MediaStream {
+            let item = json!({
+                "index":0, "kind":kind, "codec":codec, "channels":channels, "language":"ar",
+                "component_bit_depth":{"value":null,"basis":"unknown"},
+                "bitrate_bps":{"value":null,"basis":"unknown"},
+                "payload_size_bytes":{"value":null,"basis":"unknown"},
+                "dispositions":{}, "side_data":[], "tags":{}, "hdr_signals":[]
+            });
+            serde_json::from_value(item).unwrap()
+        };
+        let a = signature(&[stream("audio","aac",Some(2)), stream("subtitle","ass",None)]);
+        let b = signature(&[stream("audio","aac",Some(6)), stream("subtitle","hdmv_pgs_subtitle",None)]);
+        assert_eq!(a.iter().zip(b).filter(|(left,right)| *left != right)
+            .map(|(left,_)| left.0).collect::<Vec<_>>(), ["audio_channels","subtitle_codecs"]);
+    }
+}
+
+#[cfg(test)]
+mod numbered_path_tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_special_zero_in_torrent_paths() {
+        let row = parse("Work S00E00.mkv");
+        assert_eq!(row.season, Some(0));
+        assert_eq!(row.episodes, Some((0, 0)));
+    }
+
+    #[test]
+    fn recognizes_explicit_ranges_in_both_numbering_styles() {
+        let row = parse("Work S012E03–06.mkv");
+        assert_eq!(row.season, Some(12));
+        assert_eq!(row.episodes, Some((3, 6)));
+        let row = parse("Work 2x03-05.mkv");
+        assert_eq!(row.season, Some(2));
+        assert_eq!(row.episodes, Some((3, 5)));
+        assert_eq!(parse("Work S02E05v2.mkv").episodes, Some((5, 5)));
+    }
+
+    #[test]
+    fn only_the_filename_supplies_an_episode_label_on_windows_paths() {
+        let row = parse(r"Work S03E01\Work S03E04.mkv");
+        assert_eq!(row.episodes, Some((4, 4)));
     }
 }

@@ -2,6 +2,7 @@
 pub mod coverage;
 mod pool;
 mod rqbit;
+pub mod subtitles;
 mod workflow;
 
 use crate::{
@@ -14,6 +15,7 @@ pub use rqbit::{ParkingLimits, RqbitService};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
+pub(crate) use workflow::catalog;
 pub use workflow::{
     FileChoice, FileInspection, InspectionFailure, InspectionTarget, MAX_FILES_PER_REQUEST,
     MAX_PARALLEL_INSPECTIONS, TorrentOperation, TorrentSource, has_duplicates, inspect_files,
@@ -83,17 +85,37 @@ pub struct TorrentFile {
 }
 
 pub fn media_kind(path: &str) -> &'static str {
-    match path
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "mkv" | "mp4" | "m4v" | "avi" | "m2ts" | "ts" | "webm" | "mov" | "mpg" | "mpeg" => "video",
-        "wav" | "flac" | "ogg" | "m4a" | "mp3" | "aac" => "audio",
-        "srt" | "ass" | "ssa" | "sub" | "vtt" => "subtitle",
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let extension = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+    let extension = extension.as_bytes();
+    let mut lowered = [0; 4];
+    let Some(output) = lowered.get_mut(..extension.len()) else {
+        return "other";
+    };
+    for (target, source) in output.iter_mut().zip(extension) {
+        *target = source.to_ascii_lowercase();
+    }
+    match &*output {
+        b"mkv" | b"mp4" | b"m4v" | b"avi" | b"m2ts" | b"mts" | b"ts" | b"webm"
+        | b"mov" | b"mpg" | b"mpeg" | b"vob" | b"wmv" => "video",
+        b"wav" | b"flac" | b"ogg" | b"opus" | b"m4a" | b"m4b" | b"mp3" | b"aac" | b"alac" => "audio",
+        b"srt" | b"ass" | b"ssa" | b"sub" | b"vtt" | b"sup" => "subtitle",
         _ => "other",
+    }
+}
+
+#[cfg(test)]
+mod media_kind_tests {
+    use super::*;
+
+    #[test]
+    fn requires_filename_extension_and_recognizes_additional_media_types() {
+        assert_eq!(media_kind("mp4"), "other");
+        assert_eq!(media_kind(r"Outer.mp4\file"), "other");
+        assert_eq!(media_kind("Episode.MTS"), "video");
+        assert_eq!(media_kind("Book.m4b"), "audio");
+        assert_eq!(media_kind("Dialogue.opus"), "audio");
+        assert_eq!(media_kind("Arabic.sup"), "subtitle");
     }
 }
 
@@ -143,7 +165,7 @@ impl TorrentCatalog {
                     || !safe_components(&f.path)
                     || !paths.insert(f.path.to_ascii_lowercase())
                     || f.size_bytes > 16 * 1024u64.pow(4)
-                    || f.media_kind != media_kind(&f.path)
+                    || !catalog_kind_matches(f)
             })
         {
             return Err(SearchError::InvalidRequest(
@@ -176,6 +198,29 @@ impl TorrentCatalog {
                 )
             })
     }
+    pub fn readable_file(&self, id: usize) -> Result<&TorrentFile, SearchError> {
+        self.files
+            .get(id)
+            .filter(|f| {
+                f.id == id
+                    && f.size_bytes > 0
+                    && matches!(f.media_kind.as_str(), "video" | "audio" | "subtitle")
+            })
+            .ok_or_else(|| {
+                SearchError::InvalidRequest(
+                    "Choose a nonempty media or subtitle file from the catalog".into(),
+                )
+            })
+    }
+}
+
+fn catalog_kind_matches(file: &TorrentFile) -> bool {
+    file.media_kind == media_kind(&file.path)
+        || (file.media_kind == "other"
+            && file.path.rsplit_once('.').is_some_and(|(_, ext)| {
+                matches!(ext.to_ascii_lowercase().as_str(),
+                    "mts" | "vob" | "wmv" | "opus" | "m4b" | "alac" | "sup")
+            }))
 }
 
 /// Fill a magnet's omitted `info_hash_v1` from its `btih`, so a pasted magnet
@@ -305,6 +350,14 @@ pub trait TorrentService: Send + Sync {
         torrent: &TorrentCatalog,
         file: &TorrentFile,
     ) -> Result<MediaInput, TorrentFailure>;
+    /// Read only requested ranges; implementations may disable their AV warm-up.
+    async fn open_file_on_demand(
+        &self,
+        torrent: &TorrentCatalog,
+        file: &TorrentFile,
+    ) -> Result<MediaInput, TorrentFailure> {
+        self.open_file(torrent, file).await
+    }
     /// Release a file opened by `open_file`; the service may discard its data.
     async fn close_file(
         &self,

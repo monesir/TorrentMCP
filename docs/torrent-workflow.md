@@ -86,3 +86,5 @@ $catalog.files | Format-Table id,path,size_bytes,media_kind
 للتشخيص: `TORRENT_SEARCH_TRACE_READS=1` يطبع كل قراءة للفاحص مع زمنها في stderr.
 
 ما لا يحله الكود: قابلية الوصول للأقران. الخيارات المتاحة هي استقبال الاتصالات (منفذ مفتوح أو UPnP، وهو معطل عمدا الآن)، أو شبكة أخرى أو VPN، أو خدمة تخزين مسبق للتورنت (مثل TorBox لاحقا) تعطي قراءة نطاقات فورية.
+
+Metadata-only agent/MCP `torrent_files` requests now default to 15 seconds. Explicit limits still allow 1..120 seconds. Other inspection budgets are unchanged.

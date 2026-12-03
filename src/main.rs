@@ -51,7 +51,7 @@ struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Directory for owned torrent inspection sessions; partial files are preserved"
+        help = "Temporary inspection session directory; pieces are automatically cleaned, metadata is reused"
     )]
     torrent_cache: Option<PathBuf>,
     #[arg(long, global = true, help = "Print a versioned JSON result")]
@@ -128,6 +128,30 @@ enum Action {
         no_skill: bool,
         #[arg(long, help = "Remove the registration and the skill instead")]
         remove: bool,
+        #[arg(long, conflicts_with = "remove", help = "Set up or verify WARP for public searches")]
+        enable_warp: bool,
+        #[arg(
+            long,
+            requires = "enable_warp",
+            help = "Explicitly accept Cloudflare's WARP terms for registration"
+        )]
+        accept_warp_terms: bool,
+        #[arg(long, conflicts_with_all = ["clients", "yes", "no_skill", "remove", "enable_warp"], help = "Configure local debrid and media players without registering agents")]
+        media: bool,
+        #[arg(long, requires = "media", value_parser = torrent_search::setup::media::PROVIDERS)]
+        provider: Option<String>,
+        #[arg(long, requires = "media", value_parser = torrent_search::setup::media::PLAYERS)]
+        player: Option<String>,
+        #[arg(long, requires = "media", value_parser = torrent_search::setup::media::DOWNLOADERS)]
+        downloader: Option<String>,
+        #[arg(long, requires_all = ["media", "provider"], help = "Read the chosen provider key from stdin")]
+        key_stdin: bool,
+    },
+    /// Track episode completion and return plans for the agent.
+    #[cfg(windows)]
+    Monitor {
+        #[command(subcommand)]
+        command: torrent_search::execution::episode_monitor::MonitorCommand,
     },
     /// Inspect or stop the running daemon.
     Daemon {
@@ -140,6 +164,19 @@ enum Action {
         input: PathBuf,
         #[arg(long)]
         output: Option<PathBuf>,
+    },
+    #[cfg(windows)]
+    #[command(hide = true)]
+    WatchWorker { job_id: String },
+    #[cfg(windows)]
+    #[command(hide = true)]
+    Aria2Worker {
+        profile: PathBuf,
+        proof_id: String,
+        target: PathBuf,
+        program: PathBuf,
+        #[arg(last = true)]
+        arguments: Vec<std::ffi::OsString>,
     },
     Sources,
     Search {
@@ -192,7 +229,8 @@ impl Limits {
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
-    match execute(cli).await {
+    // Avoid retaining every CLI mode's async state on Windows's main stack.
+    match Box::pin(execute(cli)).await {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("Error: {error}");
@@ -202,6 +240,24 @@ async fn main() -> ExitCode {
 }
 
 async fn execute(cli: Cli) -> Result<u8, SearchError> {
+    #[cfg(windows)]
+    if let Action::WatchWorker { job_id } = &cli.command {
+        Box::pin(torrent_search::execution::run_watch_worker(job_id)).await.map_err(SearchError::Runtime)?;
+        return Ok(0);
+    }
+    #[cfg(windows)]
+    if let Action::Monitor { command } = cli.command {
+        let result = torrent_search::execution::episode_monitor::execute(command)
+            .map_err(SearchError::Runtime)?;
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        return Ok(0);
+    }
+    #[cfg(windows)]
+    if let Action::Aria2Worker { profile, proof_id, target, program, arguments } = &cli.command {
+        torrent_search::execution::run_aria2_worker(profile, proof_id, target, program, arguments)
+            .map_err(SearchError::Runtime)?;
+        return Ok(0);
+    }
     if let Action::ExportMarkdown { input, output } = &cli.command {
         let bytes = read_report(Some(input))?;
         let report: serde_json::Value = serde_json::from_slice(&bytes)?;
@@ -217,9 +273,24 @@ async fn execute(cli: Cli) -> Result<u8, SearchError> {
         yes,
         no_skill,
         remove,
+        enable_warp,
+        accept_warp_terms,
+        media,
+        provider,
+        player,
+        downloader,
+        key_stdin,
     } = &cli.command
     {
-        return setup(clients, *yes, *no_skill, *remove);
+        if *media {
+            return torrent_search::setup::media::configure(torrent_search::setup::media::Options {
+                provider: provider.clone(),
+                player: player.clone(),
+                downloader: downloader.clone(),
+                key_stdin: *key_stdin,
+            });
+        }
+        return setup(clients, *yes, *no_skill, *remove, *enable_warp, *accept_warp_terms).await;
     }
     let executable = std::env::current_exe()?;
     let directory = executable.parent().expect("Executable has a directory");
@@ -287,6 +358,19 @@ async fn execute(cli: Cli) -> Result<u8, SearchError> {
             ffprobe,
             runtime: torrent_runtime,
             idle: Duration::from_secs(idle_minutes * 60),
+            execution: torrent_search::execution::ExecutionBridge {
+                python,
+                skill_directory: std::env::var_os("TORRENTX_SKILL_DIR")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| {
+                        let bundled = directory.join("skills/torrentx");
+                        if cfg!(debug_assertions) && !bundled.is_dir() {
+                            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skills/torrentx")
+                        } else {
+                            bundled
+                        }
+                    }),
+            },
         };
         torrent_search::mcp::serve(
             config,
@@ -353,6 +437,8 @@ async fn execute(cli: Cli) -> Result<u8, SearchError> {
         | Action::Daemon { .. } => {
             unreachable!("Handled before loading sources")
         }
+        #[cfg(windows)]
+        Action::WatchWorker { .. } | Action::Aria2Worker { .. } | Action::Monitor { .. } => unreachable!("Handled before loading sources"),
         Action::Sources => {
             let descriptors: Vec<_> = sources.iter().map(|source| source.descriptor()).collect();
             if cli.json {
@@ -501,8 +587,31 @@ fn pick(prompt: &str, items: &[&str]) -> std::io::Result<Option<usize>> {
         .interact_opt()?)
 }
 
-fn setup(selected: &[String], yes: bool, no_skill: bool, remove: bool) -> Result<u8, SearchError> {
-    use torrent_search::setup::{Change, apply, clients, installed, plan};
+async fn setup(
+    selected: &[String],
+    yes: bool,
+    no_skill: bool,
+    remove: bool,
+    enable_warp: bool,
+    accept_warp_terms: bool,
+) -> Result<u8, SearchError> {
+    use torrent_search::setup::{
+        Change, apply, clients, installed, plan,
+        warp::{TERMS_URL, WarpSetup},
+    };
+    let exe = std::env::current_exe()?;
+    let warp = if enable_warp {
+        Some(WarpSetup::new(&exe)?)
+    } else if !yes && !remove {
+        WarpSetup::new(&exe).ok().filter(|setup| setup.needs_registration() && setup.has_registrar())
+    } else {
+        None
+    };
+    if yes && !accept_warp_terms && warp.as_ref().is_some_and(WarpSetup::needs_registration) {
+        return Err(SearchError::InvalidRequest(format!(
+            "Registering WARP with --yes requires --accept-warp-terms ({TERMS_URL})"
+        )));
+    }
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
@@ -518,7 +627,7 @@ fn setup(selected: &[String], yes: bool, no_skill: bool, remove: bool) -> Result
         .into_iter()
         .filter(|c| selected.is_empty() || selected.iter().any(|id| id == c.id))
         .collect();
-    if found.is_empty() {
+    if found.is_empty() && !enable_warp {
         eprintln!("No supported agent found. See docs/mcp.md to register manually.");
         return Ok(1);
     }
@@ -534,7 +643,7 @@ fn setup(selected: &[String], yes: bool, no_skill: bool, remove: bool) -> Result
     } else {
         "Set up torrentx in"
     };
-    let chosen: Vec<_> = if !interactive {
+    let chosen: Vec<_> = if !interactive || found.is_empty() {
         found
     } else if menus {
         let names: Vec<_> = found.iter().map(|c| c.name).collect();
@@ -557,13 +666,14 @@ fn setup(selected: &[String], yes: bool, no_skill: bool, remove: bool) -> Result
         }
         chosen
     };
-    if chosen.is_empty() {
+    if chosen.is_empty() && !enable_warp {
         eprintln!("No agent chosen; nothing changed.");
         return Ok(0);
     }
     const SKILL: &str =
         "Also install the torrentx skill (how to search, inspect and report) for these agents?";
-    let skill = !remove
+    let skill = !chosen.is_empty()
+        && !remove
         && !no_skill
         && (yes
             || if menus {
@@ -577,20 +687,21 @@ fn setup(selected: &[String], yes: bool, no_skill: bool, remove: bool) -> Result
             } else {
                 ask(SKILL, true)?
             });
-    let exe = std::env::current_exe()?;
     let changes = plan(&chosen, &exe, remove, skill);
-    eprintln!("torrentx MCP server: {} mcp", exe.display());
-    for change in &changes {
-        eprintln!("  {change}");
+    if !changes.is_empty() {
+        eprintln!("torrentx MCP server: {} mcp", exe.display());
+        for change in &changes {
+            eprintln!("  {change}");
+        }
     }
-    if changes
+    let change_agents = changes
         .iter()
-        .all(|c| matches!(c, Change::Unchanged { .. }))
-    {
+        .any(|c| !matches!(c, Change::Unchanged { .. }));
+    if !change_agents && warp.is_none() {
         eprintln!("Nothing to change.");
         return Ok(0);
     }
-    let apply_now = yes
+    let apply_now = !change_agents || yes
         || if menus {
             pick("Apply these changes?", &["Apply", "Cancel"])? == Some(0)
         } else {
@@ -600,17 +711,59 @@ fn setup(selected: &[String], yes: bool, no_skill: bool, remove: bool) -> Result
         eprintln!("Nothing changed.");
         return Ok(1);
     }
+    let approve_warp = if warp.as_ref().is_some_and(WarpSetup::needs_registration) {
+        if accept_warp_terms {
+            true
+        } else {
+            let prompt = format!("Enable WARP for search and accept Cloudflare's terms ({TERMS_URL})?");
+            if menus {
+                use dialoguer::{Confirm, theme::ColorfulTheme};
+                Confirm::with_theme(&ColorfulTheme::default())
+                    .with_prompt(prompt)
+                    .default(false)
+                    .interact_opt()
+                    .map_err(std::io::Error::from)?
+                    .unwrap_or(false)
+            } else {
+                ask(&prompt, false)?
+            }
+        }
+    } else {
+        false
+    };
     let mut failed = false;
-    for change in &changes {
-        match apply(change) {
-            Ok(done) => eprintln!("  {done}"),
-            Err(error) => {
-                failed = true;
-                eprintln!("  {error}");
+    if change_agents {
+        for change in &changes {
+            match apply(change) {
+                Ok(done) => eprintln!("  {done}"),
+                Err(error) => {
+                    failed = true;
+                    eprintln!("  {error}");
+                }
             }
         }
     }
-    eprintln!("Restart each agent to load the change.");
+    let mut warp_ready = false;
+    if let Some(warp) = warp {
+        if approve_warp || !warp.needs_registration() {
+            eprintln!("Checking WARP through wireproxy...");
+            match Box::pin(warp.enable(approve_warp)).await {
+                Ok(()) => {
+                    warp_ready = true;
+                    eprintln!("WARP verified. Search profile saved at {}", warp.profile().display());
+                }
+                Err(error) => {
+                    failed = true;
+                    eprintln!("WARP setup failed. {error}");
+                }
+            }
+        } else {
+            eprintln!("WARP setup skipped.");
+        }
+    }
+    if change_agents || warp_ready {
+        eprintln!("Restart any running agents to load the change.");
+    }
     Ok(u8::from(failed))
 }
 

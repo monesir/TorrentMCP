@@ -58,6 +58,17 @@ support files and plugins are included under their original notices.
   `runtime/torrent/LICENSE`. Origin: https://github.com/ikatson/rqbit/releases/tag/v9.0.1 .
   The pinned executable digest is recorded in `package-info.json`.
 
+- Windows bundles include the unmodified wireproxy v1.1.3 Windows amd64
+  executable for the optional search-only WireGuard transport. Its ISC
+  license is retained at `runtime/search/LICENSE`. Release:
+  https://github.com/windtf/wireproxy/releases/tag/v1.1.3 .
+  Archive and installed binary digests are recorded in `package-info.json`.
+- Windows bundles include the unmodified wgcf v2.3.1 Windows amd64 executable
+  for optional WARP enrollment. Its MIT license is retained at
+  `runtime/search/wgcf-LICENSE`. Release:
+  https://github.com/ViRb3/wgcf/releases/tag/v2.3.1 .
+  The binary and license digests are recorded in `package-info.json`.
+
 The project's own implementation and third-party files have separate provenance;
 this notice does not replace the original license terms.
 

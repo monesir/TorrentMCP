@@ -21,6 +21,27 @@ pub(super) fn supports(id: &str) -> bool {
 }
 
 impl NativeSource {
+    pub(super) async fn nyaa_page(
+        &self,
+        request: &SearchRequest,
+        page: u32,
+    ) -> Result<crate::sources::SearchPage, SearchError> {
+        let category = nyaa_category(&self.descriptor.id, &request.category)?;
+        let query =
+            percent_encoding::utf8_percent_encode(&request.query, html::QUERY_SAFE).to_string();
+        let url = format!(
+            "{}/?f=0&s=seeders&o=desc&c={category}&q={query}&p={page}",
+            self.descriptor.site_url.trim_end_matches('/')
+        );
+        let html = self.fetch(&url, None).await?;
+        let results = parse_nyaa(&html, &self.descriptor, now())?;
+        let has_more = results.len() >= 75;
+        Ok(crate::sources::SearchPage {
+            results,
+            has_more,
+            search_route: None,
+        })
+    }
     pub(super) async fn collect_community(
         &self,
         request: &SearchRequest,
@@ -190,18 +211,13 @@ impl NativeSource {
                 Ok(append(results, parsed, limit))
             }
             "nyaasi" | "sukebeisi" => {
-                let category = nyaa_category(id, &request.category)?;
                 let mut page = 1;
                 loop {
-                    let url =
-                        format!("{base}/?f=0&s=seeders&o=desc&c={category}&q={query}&p={page}");
-                    let response = self.fetch(&url, None).await?;
-                    let parsed = parse_nyaa(&response, &self.descriptor, now())?;
-                    let count = parsed.len();
-                    if append(results, parsed, limit) {
+                    let batch = self.nyaa_page(request, page).await?;
+                    if append(results, batch.results, limit) {
                         return Ok(true);
                     }
-                    if count < 75 {
+                    if !batch.has_more {
                         return Ok(false);
                     }
                     page += 1;

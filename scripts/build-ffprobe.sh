@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Minimal static ffprobe for torrentx: http/tcp/file input, every native
+# Minimal static ffprobe for torrentx: http/tcp/file/pipe input, every native
 # demuxer (stream probing inside containers needs the raw ones; torrentx's
 # -format_whitelist limits the top level), parser, bsf and decoder, and
 # swresample for the Opus decoder; no filters, encoders, muxers, devices or
@@ -28,7 +28,7 @@ FLAGS=(
   --disable-autodetect --disable-everything
   --disable-programs --enable-ffprobe
   --disable-avdevice --disable-avfilter --disable-swscale
-  --enable-network --enable-protocol=http,tcp,file
+  --enable-network --enable-protocol=http,tcp,file,pipe
   --enable-demuxers
   --enable-parsers --enable-bsfs --enable-decoders
   --disable-x86asm

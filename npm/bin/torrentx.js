@@ -46,12 +46,8 @@ async function download(target) {
 
 async function install() {
   fs.mkdirSync(root, { recursive: true });
-  // Leftovers of an install that was killed midway.
-  for (const name of fs.readdirSync(root)) {
-    if (name.startsWith(`.${release.version}-`)) {
-      fs.rmSync(path.join(root, name), { recursive: true, force: true });
-    }
-  }
+  // A sibling staging directory may belong to another active installer.
+  // Each invocation cleans only the directory it creates below.
   const staging = fs.mkdtempSync(path.join(root, `.${release.version}-`));
   try {
     const zip = path.join(staging, "bundle.zip");
@@ -74,9 +70,9 @@ async function install() {
   }
 }
 
-async function main() {
+async function main(args) {
   if (!fs.existsSync(exe)) await install();
-  const child = spawn(exe, process.argv.slice(2), { stdio: "inherit", windowsHide: false });
+  const child = spawn(exe, args, { stdio: "inherit", windowsHide: false });
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => child.kill(signal));
   }
@@ -84,4 +80,9 @@ async function main() {
   child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
 }
 
-main().catch((error) => fail(error.message));
+function run(args) {
+  return main(args).catch((error) => fail(error.message));
+}
+
+if (require.main === module) run(process.argv.slice(2));
+module.exports = { run };

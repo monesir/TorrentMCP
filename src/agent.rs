@@ -1,3 +1,9 @@
+fn fast_metadata_limits() -> crate::torrent::TorrentServiceLimits {
+    crate::torrent::TorrentServiceLimits {
+        timeout_seconds: 15,
+    }
+}
+
 use crate::{
     SearchEngine, SearchError, SearchLimits, SearchReport, SearchRequest, SearchSource,
     TorrentReference,
@@ -37,12 +43,28 @@ pub enum AgentRequest {
         schema_version: u32,
         media: MediaInspectionRequest,
     },
+    TorrentSubtitleDownload {
+        schema_version: u32,
+        subtitle: crate::torrent::subtitles::TorrentSubtitleRequest,
+    },
+    CompareSubtitles {
+        schema_version: u32,
+        comparison: crate::media::subtitles::SubtitleComparisonRequest,
+    },
+    SubtitleTracks {
+        schema_version: u32,
+        tracks: crate::media::subtitles::SubtitleTracksRequest,
+    },
+    SubtitleExtract {
+        schema_version: u32,
+        extraction: crate::media::subtitles::SubtitleExtractRequest,
+    },
     TorrentFiles {
         schema_version: u32,
         reference: TorrentReference,
         #[serde(default = "default_resolve_http")]
         resolve_http: bool,
-        #[serde(default)]
+        #[serde(default = "fast_metadata_limits")]
         limits: TorrentServiceLimits,
     },
     InspectTorrentFile {
@@ -80,6 +102,9 @@ pub enum AgentRequest {
         /// 1 picks a typical (median-sized) video; more spread over the episodes (default 1).
         #[serde(default)]
         sample_files: Option<usize>,
+        /// An explicit episode selector. Fails when filename evidence is ambiguous.
+        #[serde(default)]
+        episode_filter: Option<crate::torrent::coverage::EpisodeFileFilter>,
         #[serde(default = "default_parallel")]
         parallel: usize,
         #[serde(default)]
@@ -172,7 +197,7 @@ impl Default for AgentLimits {
 }
 
 impl AgentLimits {
-    fn search_limits(&self) -> SearchLimits {
+    pub(crate) fn search_limits(&self) -> SearchLimits {
         SearchLimits {
             source_timeout: Duration::from_secs(self.timeout_seconds),
             parallel_sources: self.parallel_sources,
@@ -210,6 +235,9 @@ impl AgentRequest {
     /// Fill what the request implies but omits, before it runs.
     pub fn complete(&mut self) {
         match self {
+            Self::TorrentSubtitleDownload { subtitle, .. } => {
+                crate::torrent::complete_reference(&mut subtitle.reference)
+            }
             Self::TorrentFiles { reference, .. }
             | Self::InspectTorrent {
                 reference: Some(reference),
@@ -224,6 +252,10 @@ impl AgentRequest {
             Self::Search { schema_version, .. }
             | Self::Analyze { schema_version, .. }
             | Self::InspectMedia { schema_version, .. }
+            | Self::TorrentSubtitleDownload { schema_version, .. }
+            | Self::CompareSubtitles { schema_version, .. }
+            | Self::SubtitleTracks { schema_version, .. }
+            | Self::SubtitleExtract { schema_version, .. }
             | Self::TorrentFiles { schema_version, .. }
             | Self::InspectTorrentFile { schema_version, .. }
             | Self::InspectTorrent { schema_version, .. }
@@ -245,6 +277,10 @@ impl AgentRequest {
                 crate::comparison::validate_candidates(candidates)
             }
             Self::InspectMedia { media, .. } => media.validate(),
+            Self::TorrentSubtitleDownload { subtitle, .. } => subtitle.validate(),
+            Self::CompareSubtitles { comparison, .. } => comparison.validate(),
+            Self::SubtitleTracks { tracks, .. } => tracks.validate(),
+            Self::SubtitleExtract { extraction, .. } => extraction.validate(),
             Self::TorrentFiles {
                 reference, limits, ..
             } => {
@@ -280,6 +316,7 @@ impl AgentRequest {
                 torrent,
                 file_ids,
                 sample_files,
+                episode_filter,
                 parallel,
                 limits,
                 inspection_limits,
@@ -298,8 +335,10 @@ impl AgentRequest {
                     }
                     _ => return invalid("Give exactly one of reference or torrent"),
                 }
-                if !file_ids.is_empty() && sample_files.is_some() {
-                    return invalid("Give file_ids or sample_files, not both");
+                if usize::from(!file_ids.is_empty()) + usize::from(sample_files.is_some())
+                    + usize::from(episode_filter.is_some()) > 1
+                {
+                    return invalid("Give at most one of file_ids, sample_files, or episode_filter");
                 }
                 if crate::torrent::has_duplicates(file_ids) {
                     return invalid("file_ids must not repeat a file");
@@ -422,6 +461,7 @@ pub struct AgentFailure {
 pub enum AgentResult {
     Search(AnalyzedReport),
     Media(MediaInspectionReport),
+    Subtitle(serde_json::Value),
     Torrent(TorrentOperationReport),
     Comparison(MediaComparisonReport),
     Find(FindReport),
@@ -577,8 +617,10 @@ pub async fn execute_with_pool(
     pool: Option<&TorrentPool>,
 ) -> AgentResponse {
     let started = std::time::Instant::now();
+    // Request dispatch contains all inspection branches. Keep its retained
+    // state on the heap rather than embedding it through every caller frame.
     let mut response =
-        execute_request(request, sources, cancellation, ffprobe, runtime, pool).await;
+        Box::pin(execute_request(request, sources, cancellation, ffprobe, runtime, pool)).await;
     response.elapsed_ms = started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
     response
 }
@@ -597,6 +639,128 @@ async fn execute_request(
         return AgentResponse::failure(error);
     }
     let request = match request {
+        AgentRequest::SubtitleExtract { extraction, .. } => {
+            return match Box::pin(crate::media::subtitles::extract_subtitle(
+                extraction,
+                runtime,
+                pool,
+                cancellation,
+            ))
+            .await
+            {
+                Ok(value) => AgentResponse {
+                    schema_version: 1,
+                    elapsed_ms: 0,
+                    status: match value["state"].as_str() {
+                        Some("completed") => AgentStatus::Completed,
+                        Some("cancelled") => AgentStatus::Cancelled,
+                        Some("failed") => AgentStatus::Failed,
+                        _ => AgentStatus::Partial,
+                    },
+                    result: Some(AgentResult::Subtitle(value)),
+                    error: None,
+                },
+                Err(error) => AgentResponse::failure(error),
+            };
+        }
+        AgentRequest::SubtitleTracks { tracks, .. } => {
+            return match crate::media::subtitles::list_tracks(tracks, runtime, pool, cancellation)
+                .await
+            {
+                Ok(value) => AgentResponse {
+                    schema_version: 1,
+                    elapsed_ms: 0,
+                    status: match value["state"].as_str() {
+                        Some("completed") => AgentStatus::Completed,
+                        Some("cancelled") => AgentStatus::Cancelled,
+                        Some("failed") => AgentStatus::Failed,
+                        _ => AgentStatus::Partial,
+                    },
+                    result: Some(AgentResult::Subtitle(value)),
+                    error: None,
+                },
+                Err(error) => AgentResponse::failure(error),
+            };
+        }
+        AgentRequest::CompareSubtitles { comparison, .. } => {
+            let result =
+                crate::media::subtitles::compare(comparison, ffprobe, runtime, pool, cancellation)
+                    .await;
+            return match result {
+                Ok(value) => AgentResponse {
+                    schema_version: 1,
+                    elapsed_ms: 0,
+                    status: match value["state"].as_str() {
+                        Some("completed") => AgentStatus::Completed,
+                        Some("cancelled") => AgentStatus::Cancelled,
+                        Some("failed") => AgentStatus::Failed,
+                        _ => AgentStatus::Partial,
+                    },
+                    result: Some(AgentResult::Subtitle(value)),
+                    error: None,
+                },
+                Err(error) => AgentResponse::failure(error),
+            };
+        }
+        AgentRequest::TorrentSubtitleDownload { subtitle, .. } => {
+            use crate::torrent::{RqbitService, TorrentService};
+            let service = match pool {
+                Some(pool) => pool.acquire(&cancellation).await,
+                None => RqbitService::start(runtime, &subtitle.limits, &cancellation)
+                    .await
+                    .map(Arc::new),
+            };
+            let result = match service {
+                Err(error) => Err(error),
+                Ok(service) => {
+                    let mut result = crate::torrent::subtitles::download(
+                        &subtitle,
+                        service.as_ref(),
+                        &cancellation,
+                    )
+                    .await;
+                    if let Some(pool) = pool {
+                        pool.touch().await;
+                    } else {
+                        let cleanup = service.shutdown().await;
+                        if let Ok(value) = &mut result {
+                            value["service_stopped"] = serde_json::json!(cleanup.is_ok());
+                            if cleanup.is_err() {
+                                value["state"] = serde_json::json!("partial");
+                            }
+                        }
+                    }
+                    result
+                }
+            };
+            return match result {
+                Ok(value) => AgentResponse {
+                    schema_version: 1,
+                    elapsed_ms: 0,
+                    status: if value["state"] == "partial" {
+                        AgentStatus::Partial
+                    } else {
+                        AgentStatus::Completed
+                    },
+                    result: Some(AgentResult::Subtitle(value)),
+                    error: None,
+                },
+                Err(error) => AgentResponse {
+                    schema_version: 1,
+                    elapsed_ms: 0,
+                    status: if error.code == "cancelled" {
+                        AgentStatus::Cancelled
+                    } else {
+                        AgentStatus::Failed
+                    },
+                    result: None,
+                    error: Some(AgentFailure {
+                        code: error.code.into(),
+                        message: error.message,
+                    }),
+                },
+            };
+        }
         AgentRequest::CompareMedia {
             analysis,
             candidates,
@@ -712,6 +876,7 @@ async fn execute_request(
             resolve_http,
             file_ids,
             sample_files,
+            episode_filter,
             parallel,
             limits,
             inspection_limits,
@@ -727,7 +892,9 @@ async fn execute_request(
                 (None, Some(torrent)) => TorrentSource::Catalog(torrent),
                 (None, None) => unreachable!("validated"),
             };
-            let files = if file_ids.is_empty() {
+            let files = if let Some(filter) = episode_filter {
+                FileChoice::ExactEpisode(filter)
+            } else if file_ids.is_empty() {
                 FileChoice::Sample(sample_files.unwrap_or(1))
             } else {
                 FileChoice::Ids(file_ids)
@@ -781,10 +948,14 @@ async fn execute_request(
     let operation = async {
         match request {
             AgentRequest::InspectMedia { .. }
+            | AgentRequest::TorrentSubtitleDownload { .. }
+            | AgentRequest::CompareSubtitles { .. }
             | AgentRequest::Find { .. }
             | AgentRequest::InspectTorrent { .. }
             | AgentRequest::TorrentFiles { .. }
             | AgentRequest::InspectTorrentFile { .. }
+            | AgentRequest::SubtitleTracks { .. }
+            | AgentRequest::SubtitleExtract { .. }
             | AgentRequest::CompareMedia { .. } => {
                 unreachable!("Media inspection is handled separately")
             }

@@ -1,0 +1,27 @@
+{
+  "name": "torrentx",
+  "version": "0.8.7",
+  "private": true,
+  "description": "TorrentMCP source checkout and Windows installer entry point.",
+  "scripts": {
+    "setup": "node npm/bin/torrentx.js setup"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/monesir/TorrentMCP.git"
+  },
+  "keywords": [
+    "antigravity",
+    "skill",
+    "torrent",
+    "real-debrid",
+    "aria2",
+    "subtitles",
+    "mcp"
+  ],
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/monesir/TorrentMCP/issues"
+  },
+  "homepage": "https://github.com/monesir/TorrentMCP#readme"
+}
