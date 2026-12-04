@@ -186,6 +186,20 @@ This checks the catalog schedule rather than release availability. Anime
 follow-ups use the local snapshot in this version. The agent selects sources
 and releases before requesting any separate execution action.
 
+## Watch a folder for new videos
+
+Call `subtitle_folder_watch` with `action:"start"`, a stable `name`, and an
+absolute local `directory`. Existing files form the baseline. Use a harness
+timer when available to call `action:"check"` with the same name every 30
+seconds. A ready event means the size and modification time stayed stable over
+two scans; use a verified download receipt when available.
+
+Use the reported `video_path` to inspect tracks and choose a subtitle. After
+handling the event, call `action:"acknowledge"` with its `event_id`. Changed
+files get new events. `action:"stop"` clears the named watch. The watch covers
+the selected directory only and does not run searches, select subtitles, or
+modify media.
+
 ## Existing TorBox transfers
 
 Use provider_library with service torbox. It reads the existing account's
