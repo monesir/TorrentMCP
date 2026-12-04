@@ -836,7 +836,7 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "play",
-            "Open exactly the agent-selected local file, HTTPS URL or Torrentio stream_id, with explicitly selected local subtitles. Supply exactly one media/stream_id and subtitle_path or subtitle_paths (up to 8). Set default_subtitle_path to the user-requested file in that list; otherwise the first supplied subtitle is the default. MPV selects the exact external filename after loading; MPC-HC requests and confirms selection through its own process API; VLC/PotPlayer use explicit subtitle arguments. Returns launch acknowledgement, not proof of playback. No search, ranking, subtitle discovery, synchronization, downloader, installation or global preference changes.",
+            "Open the exact agent-selected media. Supply one of media (local file or HTTPS URL), Torrentio stream_id, or on Windows provider_file (an existing ready cloud file, resolved directly without Torrentio or starting a provider download). The agent checks and chooses subtitles before play. Pass subtitle_path or subtitle_paths (up to 8), and set default_subtitle_path to the chosen file in that list. The first supplied subtitle is the default if omitted. MPV selects the exact external filename after loading; MPC-HC requests and confirms selection through its own process API; VLC/PotPlayer use explicit subtitle arguments. Returns launch acknowledgement, not proof of playback. No search, ranking, subtitle discovery, synchronization, downloader, installation or global preference changes.",
             json!({"media":{"type":"string"},"stream_id":{"type":"string"},"player":{"type":"string","enum":["auto","mpc","mpv","potplayer","vlc"]},"subtitle_path":{"type":"string"},"subtitle_paths":{"type":"array","maxItems":8,"items":{"type":"string"}},"default_subtitle_path":{"type":"string","description":"Exact path from supplied subtitles to activate by default; first supplied subtitle if omitted. Agent chooses it from the user's request, never by inferred language."},"title":{"type":"string","minLength":1,"maxLength":200},"allow_provider_download":{"type":"boolean","default":false}}),
             vec![],
         ),
@@ -918,6 +918,11 @@ pub fn tools() -> Vec<Value> {
                     {"required":["stream_index"]},{"required":["tagged_language"]}
                 ]}]);
             }
+        } else if name == "play" && cfg!(windows) {
+            definition["inputSchema"]["properties"]["provider_file"] = provider_files::file_selector_schema();
+            definition["inputSchema"]["oneOf"] = json!([
+                {"required":["media"]},{"required":["stream_id"]},{"required":["provider_file"]}
+            ]);
         } else if name == "provider_files" {
             definition["inputSchema"]["oneOf"] = json!([{"required":["transfer_id"]},{"required":["info_hash_v1"]}]);
         } else if name == "download" && cfg!(windows) {
@@ -1229,6 +1234,14 @@ print(json.dumps(pending))
         for name in ["provider_files","inspect_stream","compare_stream_subtitles"] {
             let tool=definitions.iter().find(|tool|tool["name"]==name).unwrap();
             assert_eq!(tool["inputSchema"]["oneOf"].as_array().unwrap().len(),2);
+        }
+        if cfg!(windows) {
+            let play = definitions.iter().find(|tool| tool["name"] == "play").unwrap();
+            assert_eq!(play["inputSchema"]["oneOf"].as_array().unwrap().len(), 3);
+            assert_eq!(
+                play["inputSchema"]["properties"]["provider_file"],
+                provider_files::file_selector_schema()
+            );
         }
         assert_eq!(definitions.iter().find(|t|t["name"]=="provider_files").unwrap()["annotations"]["readOnlyHint"],true);
     }

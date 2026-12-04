@@ -75,7 +75,7 @@ Every request has `schema_version: 1` and exactly one `operation`:
 | operation | Input fields | Effect |
 | --- | --- | --- |
 | download | reference; optional selection, download, filename | Submit only the selected reference/files to a downloader |
-| play | exactly one of media or stream_id; optional player, subtitle_path **or** subtitle_paths, default_subtitle_path, title | Open the chosen media and activate the requested default subtitle |
+| play | exactly one of media, stream_id, or provider_file (Windows MCP); optional player, subtitle_path **or** subtitle_paths, default_subtitle_path, title | Open the chosen media and activate the requested default subtitle |
 | subtitle_search | query; optional imdb_id, season/episode, language, release_type, providers and one video identity source | Return candidates with release matching evidence |
 | subtitle_download | subtitle, output_dir; optional basename, archive_member | Fetch one chosen external subtitle; multi-file ZIP needs selection |
 | subtitle_sync | subtitle_path plus video_path or reference_subtitle_path; optional reference_stream, output_path, tool, timeout_seconds | Adjust timing against the chosen local reference, preserving originals |
@@ -195,11 +195,13 @@ is ready, resume that same transfer (do not re-add the magnet):
 {"schema_version":1,"operation":"play","media":"C:\\Downloads\\selected-release.mkv","player":"mpv"}
 ```
 
-Multiple selected subtitles can be sent in one `play` call, without searching,
-changing their text/encoding, synchronizing them, or starting a downloader:
+The agent checks and chooses subtitles before calling `play`. For an existing
+ready provider file, reuse the same selector from `inspect_stream` or
+`compare_stream_subtitles` in a single Windows MCP call. No Torrentio lookup or
+provider download is needed:
 
 ```json
-{"schema_version":1,"operation":"play","stream_id":"EXACT_SELECTED_STREAM_ID","player":"mpv","subtitle_paths":["D:\\Subs\\chosen.en.srt","D:\\Subs\\chosen.ar.ass"],"default_subtitle_path":"D:\\Subs\\chosen.ar.ass","title":"Chosen release"}
+{"provider_file":{"service":"torbox","transfer_id":"42","file_id":"2"},"player":"mpv","subtitle_paths":["D:\\Subs\\chosen.en.srt","D:\\Subs\\chosen.ar.ass"],"default_subtitle_path":"D:\\Subs\\chosen.ar.ass","title":"Chosen release"}
 ```
 
 `subtitle_paths` accepts at most eight existing local subtitle files; it cannot
