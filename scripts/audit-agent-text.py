@@ -13,6 +13,8 @@ RULE_NAMES = {"agents.md", "agents.override.md", "claude.md", "gemini.md",
 AGENT_DOCS = {"agent-contract.md", "agent-workflow.md", "mcp.md", "mcp.en.md",
               "torrent-workflow.md", "media-inspection.md", "media-comparison.md",
               "debrid-providers.md", "native-subtitle-shift.md", "daemon.md"}
+DOC_EXTENSIONS = {".md", ".mdc", ".rst"}
+RUNTIME_INSTRUCTION_FILES = {"src/mcp.rs"}
 JUDGMENT = re.compile(
     r"prefer|choose|ambigui|uncertain|interpret|judg|when useful|when needed|"
     r"trade.off|only when asked|sufficient evidence|اختر|غير مؤكد|أفضل|عند الحاجة|يفضّل",
@@ -37,6 +39,11 @@ def scope(path):
     if path.startswith("docs/") and name in AGENT_DOCS:
         return "mixed"
     return "human_or_historical"
+
+
+def is_document(path):
+    file = PurePosixPath(path)
+    return file.suffix.lower() in DOC_EXTENSIONS or file.name.lower() in RULE_NAMES
 
 
 def claims(text):
@@ -79,6 +86,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ref", help="Git ref for an immutable documentation snapshot")
     args = parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     output = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     output.writerow(["path", "bytes", "scope", "first_line", "last_line", "triage"])
     for entry in git("ls-tree", "-r", "-z", args.ref).split(b"\0"):
@@ -86,12 +94,23 @@ def main():
             continue
         header, raw_path = entry.split(b"\t", 1)
         path = raw_path.decode()
-        if not path.lower().endswith((".md", ".mdc", ".rst")) and scope(path) != "agent":
+        if not is_document(path) and path not in RUNTIME_INSTRUCTION_FILES:
             continue
         blob = header.split()[-1].decode()
         data = git("cat-file", "blob", blob)
-        audience = scope(path)
+        runtime = path in RUNTIME_INSTRUCTION_FILES
+        audience = "runtime_agent" if runtime else scope(path)
         output.writerow([path, len(data), audience, "", "", "file"])
+        if runtime:
+            active = False
+            for number, line in enumerate(data.decode().splitlines(), 1):
+                if line.startswith("const INSTRUCTIONS:"):
+                    active = True
+                if active and line.strip():
+                    output.writerow([path, len(data), audience, number, number, classify(line)])
+                if active and line.rstrip().endswith('";'):
+                    break
+            continue
         for start, end, text in claims(data.decode("utf-8", errors="replace")):
             output.writerow([path, len(data), audience, start, end, classify(text)])
 
