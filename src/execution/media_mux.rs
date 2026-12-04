@@ -1,7 +1,7 @@
 //! Lossless MKV assembly with a shared reservation and exclusive publication.
 use super::{
     local_job::{self, Job},
-    status, storage,
+    media_tools::locate, status, storage,
 };
 use serde_json::{Value, json};
 use std::{
@@ -333,12 +333,8 @@ async fn mux(
         return json!({"state":"insufficient_space","originals_preserved":true,"required_staging_bytes":estimated,
             "reason":"Need room for a verified output while keeping original video"});
     };
-    let runtime = skill
-        .ancestors()
-        .nth(2)
-        .map(|root| root.join("runtime/media"));
-    let probe = locate("ffprobe", Some(ffprobe), runtime.as_deref());
-    let encoder = locate("ffmpeg", None, runtime.as_deref());
+    let probe = locate("ffprobe", Some(ffprobe), skill);
+    let encoder = locate("ffmpeg", None, skill);
     let (Some(probe), Some(encoder)) = (probe, encoder) else {
         return json!({"state":"needs_dependency","error":{"code":"mux_tools_unavailable","message":"Install ffmpeg and ffprobe; no files changed"}});
     };
@@ -362,23 +358,6 @@ async fn mux(
         outcome["reservation_release_failed"] = json!(true);
     }
     outcome
-}
-
-fn locate(name: &str, explicit: Option<&Path>, runtime: Option<&Path>) -> Option<PathBuf> {
-    let basename = format!("{name}.exe");
-    explicit
-        .filter(|path| path.is_file())
-        .map(Path::to_path_buf)
-        .or_else(|| {
-            runtime
-                .map(|root| root.join(&basename))
-                .filter(|path| path.is_file())
-        })
-        .or_else(|| {
-            std::env::split_paths(&std::env::var_os("PATH")?)
-                .map(|path| path.join(&basename))
-                .find(|path| path.is_file())
-        })
 }
 
 async fn mux_reserved(
