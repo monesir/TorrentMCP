@@ -197,6 +197,8 @@ fn add_unique(list: &mut Vec<String>, value: &str) {
 
 /// Merge the quality markers of one title into the result's signals.
 pub(super) fn scan(metadata: &str, full_title: &str, signals: &mut QualitySignals) {
+    let mut dolby_vision = DOLBY_VISION_TAG.is_match(metadata);
+    let mut hdr10 = false;
     for found in HDR.find_iter(metadata) {
         if next_is_letter(metadata, found.end()) {
             continue; // HDRip, HDR-like prefixes of other words
@@ -214,11 +216,16 @@ pub(super) fn scan(metadata: &str, full_title: &str, signals: &mut QualitySignal
             "hlg" => "hlg",
             _ => "dolby_vision",
         };
+        hdr10 |= matches!(value, "hdr10" | "hdr10_plus");
+        dolby_vision |= value == "dolby_vision";
         add_unique(&mut signals.hdr, value);
     }
-    if DOLBY_VISION_TAG.is_match(metadata) {
+    if dolby_vision {
         add_unique(&mut signals.hdr, "dolby_vision");
     }
+    // Two different indexer names are not evidence that a file advertises a
+    // Dolby Vision release with an HDR10-family fallback in the same name.
+    signals.dv_with_hdr10 |= dolby_vision && hdr10;
     for found in BIT_DEPTH.captures_iter(metadata) {
         let depth: u8 = found[1].parse().unwrap();
         signals.bit_depth = Some(
@@ -251,7 +258,10 @@ pub(super) fn scan(metadata: &str, full_title: &str, signals: &mut QualitySignal
             _ => None, // atmos
         };
         match value {
-            Some(value) => add_unique(&mut signals.audio_codecs, value),
+            Some(value) => {
+                signals.lossless_audio |= matches!(value, "truehd" | "dts_hd_ma" | "flac");
+                add_unique(&mut signals.audio_codecs, value);
+            }
             None => signals.atmos = true,
         }
         if let Some(layout) = CHANNELS_AFTER_CODEC.captures(&metadata[found.end()..]) {
@@ -274,8 +284,7 @@ pub(super) fn scan(metadata: &str, full_title: &str, signals: &mut QualitySignal
     signals.multi_audio |= MULTI_AUDIO.is_match(metadata);
     signals.repack |= REPACK.is_match(metadata);
     signals.upscaled |= UPSCALE.is_match(metadata);
-    if signals.release_group.is_none()
-        && let Some(found) = RELEASE_GROUP.captures(full_title).or_else(|| PREFIX_GROUP.captures(full_title))
+    if let Some(found) = RELEASE_GROUP.captures(full_title).or_else(|| PREFIX_GROUP.captures(full_title))
     {
         let group = found[1].trim_end_matches('.');
         let group = group.rsplit_once('.').map_or(group, |(stem, extension)| {
@@ -294,7 +303,11 @@ pub(super) fn scan(metadata: &str, full_title: &str, signals: &mut QualitySignal
             ]
             .contains(&lower.as_str())
         {
-            signals.release_group = Some(group.to_owned());
+            if let Some(previous) = &signals.release_group {
+                signals.conflicting_release_groups |= !previous.eq_ignore_ascii_case(group);
+            } else {
+                signals.release_group = Some(group.to_owned());
+            }
         }
     }
 }
@@ -392,6 +405,20 @@ mod tests {
         let mut signals = QualitySignals::default();
         scan(title, title, &mut signals);
         signals
+    }
+
+    #[test]
+    fn audio_and_hdr_pair_require_explicit_title_evidence() {
+        let combined = signals("Film 2160p WEB-DL DV HDR10+ TrueHD 7.1-Group");
+        assert!(combined.dv_with_hdr10 && combined.lossless_audio);
+        let generic = signals("Film 2160p WEB-DL Dolby Vision HDR DDP Atmos-Group");
+        assert!(!generic.dv_with_hdr10 && !generic.lossless_audio);
+
+        let mut split = signals("Film 2160p WEB-DL DV-TeamOne");
+        let another = "Film 2160p WEB-DL HDR10-TeamTwo";
+        scan(another, another, &mut split);
+        assert!(!split.dv_with_hdr10);
+        assert!(split.conflicting_release_groups);
     }
 
     #[test]

@@ -445,6 +445,36 @@ pub fn analyze_report(
             40,
             &mut ranking,
         );
+        let preferences = &request.preferences;
+        let quality = &analysis.quality;
+        if analysis.source_format.claims.len() == 1
+            && !quality.conflicting_release_groups
+            && let Some(group) = &quality.release_group
+            && let Some(index) = preferences.release_groups.iter()
+                .position(|preferred| group.eq_ignore_ascii_case(preferred.trim()))
+        {
+            let count = preferences.release_groups.len();
+            let points = (20 * (count - index) / count) as u32;
+            ranking.preference_score += points;
+            ranking.factors.push(PreferenceFactor {
+                field: "release_group".into(),
+                points,
+                matched_preference_index: index,
+            });
+        }
+        for (field, matched) in [
+            ("dv_with_hdr10", preferences.prefer_dv_with_hdr10 && quality.dv_with_hdr10),
+            ("lossless_audio", preferences.prefer_lossless_audio && quality.lossless_audio),
+        ] {
+            if matched {
+                ranking.preference_score += 15;
+                ranking.factors.push(PreferenceFactor {
+                    field: field.into(),
+                    points: 15,
+                    matched_preference_index: 0,
+                });
+            }
+        }
         results.push(AnalyzedResult {
             result,
             analysis,
