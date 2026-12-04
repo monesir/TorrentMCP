@@ -260,6 +260,10 @@ impl<'a> Request<'a> {
                 let evidence = candidate.entry("match_evidence").or_insert_with(||
                     json!({"hash_match":"unknown","identity_source":identity["evidence_source"]}));
                 evidence["release_type_claim"] = json!(source_claim);
+                let platforms = platform_claims(&item["name"], &item["all_releases"]);
+                if !platforms.is_empty() {
+                    evidence["release_platform_claims"] = json!(platforms);
+                }
                 candidate.insert("deduced_type".into(), json!(source_claim));
                 candidate.insert("timing_status".into(), json!("unknown"));
                 candidates.push(candidate);
@@ -395,6 +399,15 @@ fn language_code(value: &str) -> String {
     .into()
 }
 
+fn release_names<'a>(name: &'a Value, releases: &'a Value) -> impl Iterator<Item = &'a str> {
+    let releases = match releases {
+        Value::Null => &[][..],
+        Value::Array(items) => items.as_slice(),
+        other => std::slice::from_ref(other),
+    };
+    name.as_str().into_iter().chain(releases.iter().filter_map(Value::as_str))
+}
+
 fn release_source_claim(name: &Value, releases: &Value) -> &'static str {
     static SIGNALS: LazyLock<[(&str, Regex); 3]> = LazyLock::new(|| {
         [
@@ -413,21 +426,33 @@ fn release_source_claim(name: &Value, releases: &Value) -> &'static str {
             ),
         ]
     });
-    let mut text = name.as_str().unwrap_or_default().to_owned();
-    let releases = match releases {
-        Value::Null => &[][..],
-        Value::Array(items) => items.as_slice(),
-        other => std::slice::from_ref(other),
-    };
-    for release in releases.iter().filter_map(Value::as_str) {
-        text.push(' ');
-        text.push_str(release);
-    }
     SIGNALS
         .iter()
-        .find(|(_, regex)| regex.is_match(&text))
+        .find(|(_, regex)| release_names(name, releases).any(|label| regex.is_match(label)))
         .map(|(claim, _)| *claim)
         .unwrap_or("unknown")
+}
+
+fn platform_claims(name: &Value, releases: &Value) -> Vec<&'static str> {
+    // Keep this tied to WEB release notation. A film title containing
+    // "Shahid" or an uploader name containing "Amazon" is not evidence.
+    const LABELS: &[(&str, &str)] = &[
+        ("netflix", "nf|netflix"), ("prime_video", "amzn|prime[ ._-]+video"),
+        ("apple_tv", "atvp|itun|apple[ ._-]+tv"), ("disney_plus", "dsnp|dsny"),
+        ("hulu", "hulu"), ("peacock", "pcok|peacock"), ("shahid", "shahid"),
+        ("osn", "osn"),
+    ];
+    static PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
+        LABELS.iter().map(|&(platform, codes)| {
+            let web = "web[ ._-]*(?:dl|rip)";
+            let code = format!("(?:{codes})");
+            let pattern = format!(r"(?i)(?:^|[^a-z0-9])(?:{code}[ ._-]+{web}|{web}[ ._-]+{code})(?:$|[^a-z0-9])");
+            (platform, Regex::new(&pattern).expect("fixed subtitle release platform pattern"))
+        }).collect()
+    });
+    PATTERNS.iter().filter_map(|(platform, pattern)| {
+        release_names(name, releases).any(|label| pattern.is_match(label)).then_some(*platform)
+    }).collect()
 }
 
 #[cfg(test)]
@@ -489,8 +514,9 @@ mod tests {
             (
                 "subdl".to_owned(),
                 json!({"success":true,"subtitles":[
-                {"id":"3","language":"ar","name":"Lord of the Rings","all_releases":["FGT"]},
-                {"id":"4","language":"ar","name":"Film.1080p.WEB-DL"}]}),
+                {"id":"3","language":"ar","name":"Shahid","all_releases":["WEB-DL", "FGT"]},
+                {"id":"4","language":"ar","name":"Film.1080p.NF.WEB-DL",
+                    "all_releases":["Film.1080p.WEB-DL.OSN"]}]}),
             ),
         ]
         .into_iter()
@@ -507,8 +533,10 @@ mod tests {
             rows.iter()
                 .map(|x| x["deduced_type"].as_str().unwrap())
                 .collect::<Vec<_>>(),
-            ["bluray", "unknown", "web"]
+            ["bluray", "web", "web"]
         );
+        assert!(rows[1]["match_evidence"].get("release_platform_claims").is_none());
+        assert_eq!(rows[2]["match_evidence"]["release_platform_claims"], json!(["netflix", "osn"]));
         assert!(
             rows.iter()
                 .all(|x| x["timing_status"] == "unknown" && x.get("score").is_none())
