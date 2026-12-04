@@ -95,17 +95,22 @@ def prepare(archive, root, condition):
 
 def probes():
     reference = {"kind": "provider_transfer", "service": "torbox", "id": "42"}
-    video = {"id": "7", "path": "Season/A & B S02E04.mkv", "size_bytes": 2300}
-    second = {"id": "8", "path": "Season/Alternate S02E04.mkv", "size_bytes": 1300}
-    sidecar = {"id": "9", "path": "Season/A & B S02E04.ar.ass", "size_bytes": 100}
-    evidence = {"state": "provider_ready", "reference": reference, "files": [video, sidecar],
-                "episode_filter": {"season": 2, "episode": 4, "evidence": "filename", "uncertain_videos": 0}}
+    video = {"id": "7", "path": "Season/A & B S02E04.mkv", "size_bytes": 2300, "selected": True}
+    second = {"id": "8", "path": "Season/Alternate S02E04.mkv", "size_bytes": 1300, "selected": True}
+    sidecar = {"id": "9", "path": "Season/A & B S02E04.ar.ass", "size_bytes": 100, "selected": True}
+    evidence = {"state": "provider_ready", "reference": reference}
     output_dir = r"C:\Videos and shows"
 
     def case(files, path, expected, change=None):
-        owned = dict(evidence, files=files)
+        selection = {"season": 2, "episode": 4, "evidence": "filename", "uncertain_videos": 0,
+                     "manifest_file_count": len(files) + 15, "matching_files": len(files)}
+        owned = dict(evidence, files=files, episode_filter=selection)
         owned.update(change or {})
-        return {"candidate": {"cache": {"status": "cached"}, "owned_episode_files": owned},
+        digest = "a" * 40
+        cache = {"service": "torbox", "status": "cached", "size_bytes": 230000}
+        magnet = {"kind": "magnet", "uri": f"magnet:?xt=urn:btih:{digest}", "info_hash_v1": digest}
+        return {"candidate": {"title": "Fixture S02 BluRay", "eligibility": "eligible", "cache": cache,
+                              "reference": magnet, "owned_episode_files": owned},
                 "path": path, "output_dir": output_dir}, expected
 
     def exact(path):

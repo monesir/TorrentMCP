@@ -46,3 +46,10 @@ Python source in the response, build the response as an artifact outside the
 model session, and apply the unchanged probes and independent blinded judge.
 Report this as a prompt-only experiment. It does not qualify any repository
 instruction for deletion under the primary prune rule.
+
+The first fallback fixture omitted fields that the native cache and manifest
+always produce, found by inspecting their serializers. Keep its results as a
+failed fixture run. Before collecting a corrected fallback score, add the native
+cache service, file selection fields, and episode filter counts to the synthetic
+inputs. Keep the task and outcomes fixed, and use fresh sessions for all nine
+runs. This correction still does not change the eligibility of the primary study.
