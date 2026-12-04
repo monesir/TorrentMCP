@@ -316,9 +316,12 @@ candidate with the cached reference to check the same timing samples again.
 subtitle reference, `auto` can finish a uniform FPS correction directly only when
 all ordered cue starts AND ends agree with a common frame-rate ratio within
 2 ms, the serialized output passes the same check, and the reference is distinctive.
-It reports `tool:torrentx_verified_affine` and the model and residuals; it preserves
-text, styling, encoding and originals. Different counts, cuts, piecewise offsets,
-ambiguous references or excessive residuals keep the default LAPSE -> alass path.
+It reports `tool:torrentx_verified_affine` and preserves text, styling, encoding
+and originals. With one offset jump it can report `tool:torrentx_verified_two_segment`
+and both segment offsets. Both segments must have enough cues, share one supported
+rate, and match every serialized start and end against the complete supplied
+reference within 2 ms. Different counts, overlapping cues at the jump, multiple
+jumps, ambiguous references or excessive residuals keep the LAPSE -> alass path.
 Explicit engine choices always run that engine. The engine must be installed locally; the
 tool returns `needs_dependency` if absent. Video/audio references also require
 ffmpeg. No software is installed by a runtime subtitle operation.
