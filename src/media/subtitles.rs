@@ -6,6 +6,7 @@ mod extract;
 mod indexed_text;
 mod matching;
 mod matroska;
+mod pgs;
 mod shift;
 mod sync_engines;
 mod synchronization;
