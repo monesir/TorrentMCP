@@ -750,15 +750,14 @@ async fn finish_inspection(
 }
 
 pub fn tools() -> Vec<Value> {
-    let reference = json!({"type":"object","properties":{"kind":{"type":"string","enum":["magnet","https","provider_transfer","torrentio_stream"]},"uri":{"type":"string"},"id":{"type":"string"},"service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"],"description":"Provider owning a provider_transfer ID; defaults to realdebrid only for legacy requests"}},"required":["kind"],"additionalProperties":false});
-    let reference = json!({"oneOf":[reference,{
-        "type":"object","properties":{
-            "kind":{"const":"torrent_file"},
-            "torrent":{"type":"object","description":"Original resolved torrent reference from file listing or inspection"},
-            "info_hash_v1":{"type":"string","pattern":"^[0-9a-f]{40}$"},
-            "file_id":{"type":"integer","minimum":0,"maximum":9999}
-        },"required":["kind","torrent","info_hash_v1","file_id"],"additionalProperties":false
-    }]});
+    let mut reference = json!({"type":"object","properties":{"kind":{"type":"string","enum":["magnet","https","provider_transfer","torrentio_stream"]},"uri":{"type":"string"},"id":{"type":"string"},"service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"],"description":"Provider owning a provider_transfer ID; defaults to realdebrid only for legacy requests"}},"required":["kind"],"additionalProperties":false});
+    if cfg!(windows) {
+        let properties = reference["properties"].as_object_mut().expect("reference properties");
+        properties["kind"]["enum"].as_array_mut().expect("reference kinds").push(json!("torrent_file"));
+        properties.insert("torrent".into(), json!({"type":"object","description":"Original resolved torrent reference from listing or inspection"}));
+        properties.insert("info_hash_v1".into(), json!({"type":"string","pattern":"^[0-9a-f]{40}$"}));
+        properties.insert("file_id".into(), json!({"type":"integer","minimum":0,"maximum":9999}));
+    }
     let mut definitions = vec![
         (
             "provider_files",
