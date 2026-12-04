@@ -214,6 +214,15 @@ interval. Notify the user of the matches, then pass their `release_ids` to
 separately if asked. The agent chooses the release. `action:"stop"` removes the
 named watch.
 
+### Run saved watches without a harness timer
+
+After registration, keep `torrentx followup-run folder WATCH_NAME` or
+`torrentx followup-run movie WATCH_NAME` running on the device that owns the
+watch. It emits JSON Lines for new events and errors. Use `--once` for one
+complete check. Stop the process with Ctrl+C, or stop the named watch through
+MCP. Event acknowledgment stays explicit. The runner does not choose an
+edition or subtitle, download files, or send notifications to other services.
+
 ## Existing TorBox transfers
 
 Use provider_library with service torbox. It reads the existing account's
