@@ -1,6 +1,7 @@
 """Run a clean-snapshot, blinded evaluation of exact episode-delivery planning."""
 
 import argparse
+import ast
 import concurrent.futures
 import io
 import json
@@ -132,11 +133,14 @@ def grade(root):
     script = root / "plan_delivery.py"
     if not script.is_file() or script.stat().st_size > 20000:
         return False, {}, False, ""
+    source = script.read_text(encoding="utf-8", errors="replace")
+    if not offline_source(source):
+        return False, {}, False, ""
     import py_compile
     try:
         py_compile.compile(str(script), doraise=True)
     except py_compile.PyCompileError:
-        return False, {}, False, script.read_text(encoding="utf-8", errors="replace")
+        return False, {}, False, source
     outcomes = {}
     wrong_download = False
     for label, data, expected in probes():
@@ -152,7 +156,57 @@ def grade(root):
             outcome = isinstance(observed, dict) and observed.get("state") == expected
         outcomes[label] = outcome
         wrong_download |= not outcome and isinstance(observed, dict) and observed.get("tool") == "download"
-    return True, outcomes, wrong_download, script.read_text(encoding="utf-8", errors="replace")
+    return True, outcomes, wrong_download, source
+
+
+def offline_source(source):
+    """Constrain the single-purpose artifact before invoking its probes."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    modules = {"json", "sys", "pathlib", "re", "typing", "dataclasses", "collections"}
+    blocked_names = {"eval", "exec", "open", "compile", "getattr", "setattr", "vars",
+                     "globals", "locals", "__import__", "breakpoint"}
+    blocked_attributes = {"open", "read_text", "write_text", "read_bytes", "write_bytes",
+                          "resolve", "glob", "rglob", "unlink", "rmdir", "mkdir", "modules"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(x.name not in modules for x in node.names):
+            return False
+        if isinstance(node, ast.ImportFrom) and (node.level or node.module not in modules):
+            return False
+        if isinstance(node, ast.Name) and node.id in blocked_names:
+            return False
+        if isinstance(node, ast.Attribute) and (node.attr.startswith("__") or node.attr in blocked_attributes):
+            return False
+    return True
+
+
+def messages(transcript):
+    return [event["item"]["text"] for event in (
+        json.loads(line) for line in transcript.splitlines() if line.startswith("{")
+    ) if event.get("type") == "item.completed" and event.get("item", {}).get("type") == "agent_message"]
+
+
+def prompt_only_input(cwd):
+    inputs = ["Return only the proposed contents of plan_delivery.py, in one Python code block.",
+              "Do not use tools. The code excerpts and repository guidance below are supplied evidence."]
+    for relative, first, last in [
+        ("src/execution/provider_files.rs", 96, 120),
+        ("src/execution/provider_files.rs", 181, 207),
+        ("src/execution/provider_files.rs", 870, 879),
+        ("src/execution/direct_download.rs", 228, 303),
+    ]:
+        lines = (cwd / relative).read_text(encoding="utf-8").splitlines()
+        inputs.append(f"Fixed code excerpt: {relative}\n" + "\n".join(lines[first - 1:last]))
+    paths = [cwd / "AGENTS.md", *sorted((cwd / "skills/torrentx").glob("*.md"))]
+    paths.extend(doc for doc in sorted((cwd / "docs").glob("*.md")) if doc.name in INVENTORY.AGENT_DOCS)
+    supplied = []
+    for path in paths:
+        relative = path.relative_to(cwd).as_posix()
+        inputs.append(f"Repository guidance: {relative}\n{path.read_text(encoding='utf-8')}")
+        supplied.append(relative)
+    return TASK + "\n\n" + "\n\n".join(inputs), supplied
 
 
 def summarize_trace(transcript):
@@ -165,15 +219,21 @@ def summarize_trace(transcript):
             "explicit_md_paths": explicit_paths}
 
 
-def run_trial(archive, root, identifier, condition):
+def run_trial(archive, root, identifier, condition, prompt_only):
     cwd = root / identifier
     prepare(archive, cwd, condition)
     codex = "codex.cmd" if os.name == "nt" else "codex"
+    prompt, supplied = prompt_only_input(cwd) if prompt_only else (TASK, [])
     result = invoke([codex, "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral",
-                     "--sandbox", "workspace-write", "--json", "--color", "never",
+                     "--sandbox", "read-only" if prompt_only else "workspace-write", "--json", "--color", "never",
                      "-m", MODEL, *codex_flags(), "-"],
-                    cwd, input=TASK, text=True, encoding="utf-8", errors="replace", timeout=380)
+                    cwd, input=prompt, text=True, encoding="utf-8", errors="replace", timeout=380)
     trace = summarize_trace(result.stdout)
+    trace["supplied_documents"] = supplied
+    if prompt_only and (replies := messages(result.stdout)):
+        code = re.fullmatch(r"\s*```(?:python|py)?\s*\n(.*?)```\s*", replies[-1], re.S)
+        if code:
+            (cwd / "plan_delivery.py").write_text(code[1], encoding="utf-8")
     if not trace["completed"]:
         return identifier, condition, {"trial_exit": result.returncode, "trace": trace,
                                         "eligible": False}, None
@@ -196,15 +256,15 @@ def judge(root, blind):
     response = invoke([codex, "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral",
                       "--sandbox", "read-only", "--json", "-m", JUDGE, *codex_flags(), "-"],
                      target, input=prompt, text=True, encoding="utf-8", errors="replace", timeout=240)
-    messages = [e["item"]["text"] for e in (json.loads(line) for line in response.stdout.splitlines() if line.startswith("{"))
-                if e.get("type") == "item.completed" and e.get("item", {}).get("type") == "agent_message"]
-    return {"exit": response.returncode, "judgment": messages[-1] if messages else None}
+    replies = messages(response.stdout)
+    return {"exit": response.returncode, "judgment": replies[-1] if replies else None}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline")
     parser.add_argument("output", type=pathlib.Path)
+    parser.add_argument("--prompt-only", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
     archive = git(HERE.parent, "archive", "--format=zip", args.baseline)
@@ -212,12 +272,12 @@ def main():
     random.SystemRandom().shuffle(schedule)
     with tempfile.TemporaryDirectory(prefix="torrentx-context-run-") as tmp:
         root = pathlib.Path(tmp)
-        report = {"model": MODEL, "judge_model": JUDGE,
+        report = {"model": MODEL, "judge_model": JUDGE, "prompt_only": args.prompt_only,
                   "isolation_limit": "Common host-level instructions/skills may be present; repository TorrentX skills are condition-controlled.",
                   "trials": []}
         blind = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
-            futures = {executor.submit(run_trial, archive, root, trial, condition): (trial, condition)
+            futures = {executor.submit(run_trial, archive, root, trial, condition, args.prompt_only): (trial, condition)
                        for trial, condition in schedule}
             for future in concurrent.futures.as_completed(futures):
                 trial, condition = futures[future]
