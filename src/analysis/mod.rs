@@ -8,6 +8,7 @@ use crate::{SearchError, SearchReport, SearchResult, SourceReport};
 pub use extraction::analyze_release;
 pub(crate) use extraction::inspection_name_claims;
 pub use matching::analyze_report;
+pub(crate) use matching::evaluate_movie_identity;
 pub use quality::quality_score;
 use serde::{Deserialize, Serialize};
 

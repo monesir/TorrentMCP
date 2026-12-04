@@ -42,6 +42,13 @@ one array contains OR alternatives. Filtering runs before `limit` or registering
 stream IDs. Cache labels remain claims and rounded sizes remain intervals.
 See the [complete filter reference](filters.md).
 
+For a movie with a known title, use `filters.movie_identity` with `title`,
+optional `aliases`, and `year` when known. The filter checks release names
+before the display limit. A missing year is allowed. An explicit conflicting
+year or an ambiguous title before the year keeps the result out of this strict
+list. Review alternate names or search more broadly if the match is uncertain.
+The agent still chooses the release.
+
 1. `torrentio_streams`: `{ "media_type":"anime", "id":"kitsu:123:2", "providers":["nyaasi"] }`.
    This is a shape example, not a recommended title or verified identity. Movies
    use `tt123`; series use `tt123:season:episode`; anime can use Kitsu identifiers.
