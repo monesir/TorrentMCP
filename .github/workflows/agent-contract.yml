@@ -1,0 +1,9 @@
+name: Agent contract
+on: [push, pull_request]
+jobs:
+  validate-examples:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate examples with runtime Rust types
+        run: cargo test --locked --test agent_examples
