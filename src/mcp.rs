@@ -336,6 +336,9 @@ impl Shared {
         if tool == "subtitle_folder_watch" {
             return native_result(crate::execution::followups::folder::call(arguments, cancel).await);
         }
+        if tool == "movie_radar" {
+            return native_result(crate::execution::followups::movie::call(arguments, &self.sources, cancel).await);
+        }
         if tool == "media_identity" {
             return native_result(crate::media_identity::call(arguments, cancel).await);
         }
@@ -764,7 +767,7 @@ fn read_batch_input(arguments: Value) -> Result<Vec<ReadCall>, &'static str> {
     Ok(input.calls)
 }
 
-const TOOL_NAMES: [&str; 26] = [
+const TOOL_NAMES: [&str; 27] = [
     "find",
     "read_batch",
     "search",
@@ -788,6 +791,7 @@ const TOOL_NAMES: [&str; 26] = [
     "monitor_list",
     "monitor_check",
     "subtitle_folder_watch",
+    "movie_radar",
     "provider_library",
     "torbox_cache",
     crate::mcp_dashboard::NAME,
@@ -1112,6 +1116,10 @@ fn build_tool_definitions() -> Value {
             "description":"Start a named watch on one local folder, check for new or changed videos that have settled, acknowledge a handled event, or stop. Existing files form the baseline. With the harness timer, repeat check at the returned interval. The agent inspects each video and chooses subtitles before acknowledgment. Does not fetch subtitles or change media files.",
             "inputSchema":crate::execution::followups::folder::schema(),
             "annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}}),
+        json!({"name":"movie_radar",
+            "description":"Start a named movie watch with an exact title/year, chosen search sources and alternative strict release filters. Poll check with the harness timer. Report unseen matches based on title claims and acknowledge their IDs after notifying the user. Stop clears the watch. The agent chooses whether to inspect or download.",
+            "inputSchema":crate::execution::followups::movie::schema(),
+            "annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true}}),
     ]);
     result.as_array_mut().unwrap().push(json!({
         "name":"provider_library",

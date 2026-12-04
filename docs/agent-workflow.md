@@ -200,6 +200,20 @@ files get new events. `action:"stop"` clears the named watch. The watch covers
 the selected directory only and does not run searches, select subtitles, or
 modify media.
 
+## Watch for a movie release
+
+Call `movie_radar` with `action:"start"`, a stable `name`, the exact movie
+`title` and `year`, and alternative `filters`. For WEB-DL **or** Blu-ray,
+pass `[{"formats":["webdl"]},{"release_sources":["bluray"]}]`. Optionally set
+`aliases` and explicit `sources`. A title/year match and at least one complete
+filter must match the release name or source evidence.
+
+Use a harness timer, when available, to call `action:"check"` at the returned
+interval. Notify the user of the matches, then pass their `release_ids` to
+`action:"acknowledge"` to avoid repeating the alert. Inspect actual media
+separately if asked. The agent chooses the release. `action:"stop"` removes the
+named watch.
+
 ## Existing TorBox transfers
 
 Use provider_library with service torbox. It reads the existing account's

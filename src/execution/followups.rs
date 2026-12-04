@@ -1,5 +1,6 @@
 //! Named local follow-ups, serialized per entry and published atomically.
 pub(crate) mod folder;
+pub(crate) mod movie;
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
