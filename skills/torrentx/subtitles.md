@@ -303,6 +303,9 @@ candidate with the cached reference to check the same timing samples again.
 
 - `reference_subtitle_path`: a local subtitle known to be synchronized to this
   exact video edition. Its language can differ; engines compare speech timings.
+  A selected Blu-ray PGS `.sup` file is also supported as a timing-only reference.
+  Pass an already extracted SUP from the same release. The engine uses complete
+  display intervals, and the receipt reports `pgs_visibility_timing_only`.
 - `video_path`: local video. ffsubsync defaults explicitly to audio `a:0`.
   `reference_stream:"a:1"` chooses the second audio, or `"s:0"` uses the first
   embedded subtitle directly. These are zero-based **within kind**, not global

@@ -1,6 +1,7 @@
 //! Match and transfer engine timings without rewriting the chosen subtitle.
 use super::{
     document::{self, Encoding, TextCue},
+    pgs,
     shift::{default_output, output_parent},
     sync_engines::{self, Engine, Installed, Process},
 };
@@ -39,7 +40,19 @@ pub(crate) async fn execute(
     prior: Duration,
 ) -> Value {
     let started = Instant::now();
-    let request = match tokio::task::spawn_blocking(move || Request::parse(&args)).await {
+    let (request, pgs_reference) = match tokio::task::spawn_blocking(move || {
+        let mut request = Request::parse(&args)?;
+        let pgs_reference = if !request.video && pgs::is_sup(&request.reference) {
+            let directory = tempfile::tempdir().map_err(|_| "Could not stage the PGS reference")?;
+            let staged = directory.path().join("pgs-reference.srt");
+            pgs::prepare(&request.reference, &staged)?;
+            request.reference = staged;
+            Some(directory)
+        } else {
+            None
+        };
+        Ok::<_, String>((request, pgs_reference))
+    }).await {
         Ok(Ok(request)) => request,
         Ok(Err(error)) => return local_job::failure(OPERATION, "ValueError", &error),
         Err(_) => {
@@ -69,7 +82,7 @@ pub(crate) async fn execute(
             }
         };
     let deadline = started + Duration::from_secs(request.seconds).saturating_sub(prior);
-    let result = synchronize(
+    let mut result = synchronize(
         Arc::new(request),
         skill,
         python,
@@ -78,6 +91,12 @@ pub(crate) async fn execute(
         &cancel,
     )
     .await;
+    if pgs_reference.is_some() {
+        result["reference_evidence"] = json!("pgs_visibility_timing_only");
+        if let Some(verification) = result.get_mut("verification").filter(|v| v.is_object()) {
+            verification["whole_track_verified"] = json!(false);
+        }
+    }
     tokio::task::spawn_blocking(move || job.finish(result))
         .await
         .unwrap_or_else(|_| {
