@@ -926,6 +926,8 @@ pub fn tools() -> Vec<Value> {
             }
         } else if name == "play" && cfg!(windows) {
             definition["inputSchema"]["properties"]["provider_file"] = provider_files::file_selector_schema();
+            definition["inputSchema"]["properties"]["network_buffer"] = json!({
+                "type":"boolean","default":true,"description":"Apply per-launch memory buffering and reconnect options to MPV/mpv.net for HTTPS. Set false to use the player's own network settings."});
             definition["inputSchema"]["oneOf"] = json!([
                 {"required":["media"]},{"required":["stream_id"]},{"required":["provider_file"]}
             ]);
