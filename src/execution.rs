@@ -13,6 +13,10 @@ pub use aria2_completion::run as run_aria2_worker;
 #[cfg(windows)]
 mod direct_download;
 #[cfg(windows)]
+pub(crate) mod selected_torrent;
+#[cfg(windows)]
+pub use selected_torrent::run as run_torrent_download_worker;
+#[cfg(windows)]
 mod playback;
 #[cfg(windows)]
 mod media_mux;
@@ -747,6 +751,14 @@ async fn finish_inspection(
 
 pub fn tools() -> Vec<Value> {
     let reference = json!({"type":"object","properties":{"kind":{"type":"string","enum":["magnet","https","provider_transfer","torrentio_stream"]},"uri":{"type":"string"},"id":{"type":"string"},"service":{"type":"string","enum":["realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"],"description":"Provider owning a provider_transfer ID; defaults to realdebrid only for legacy requests"}},"required":["kind"],"additionalProperties":false});
+    let reference = json!({"oneOf":[reference,{
+        "type":"object","properties":{
+            "kind":{"const":"torrent_file"},
+            "torrent":{"type":"object","description":"Original resolved torrent reference from file listing or inspection"},
+            "info_hash_v1":{"type":"string","pattern":"^[0-9a-f]{40}$"},
+            "file_id":{"type":"integer","minimum":0,"maximum":9999}
+        },"required":["kind","torrent","info_hash_v1","file_id"],"additionalProperties":false
+    }]});
     let mut definitions = vec![
         (
             "provider_files",
@@ -798,7 +810,7 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "download",
-            "Submit the explicitly chosen file. On Windows with local aria2, use on_completion for a requested download verification and subtitle plan. Supply expected_size_bytes, an embedded_reference for the selected dialogue track, and sync_jobs for the chosen external subtitle. The same call can wait up to 20 seconds. With an existing provider transfer use its reference and one exact selection.paths entry. A torrentio_stream reference may enqueue at the provider. A submitted receipt still needs completion evidence.",
+            "On Windows, an exact P2P file uses reference.kind=torrent_file, the catalog torrent reference and info_hash_v1, and the chosen file_id. Supply only download.output_dir. Follow the job ID until execution_status returns completed with target_path. Otherwise submit the explicitly chosen file. With local aria2, use on_completion for a requested download verification and subtitle plan. Supply expected_size_bytes, an embedded_reference for the selected dialogue track, and sync_jobs for the chosen external subtitle. The same call can wait up to 20 seconds. With an existing provider transfer use its reference and one exact selection.paths entry. A torrentio_stream reference may enqueue at the provider. A submitted receipt still needs completion evidence.",
             json!({"reference":reference,"selection":{"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"}},"all_media":{"type":"boolean"}},"additionalProperties":false},"download":{"type":"object","properties":{"service":{"type":"string","enum":["auto","none","realdebrid","alldebrid","offcloud","torbox","premiumize","debridlink","easydebrid"]},"client":{"type":"string","enum":["auto","aria2","qbittorrent","idm","fdm"]},"output_dir":{"type":"string"},"remote_host":{"type":"string","description":"Trusted Windows SSH alias, for example pc. Supply an absolute output_dir on that device. TorBox resolution stays local; remote downloader is automatic."},"remote_wait_ms":{"type":"integer","minimum":0,"maximum":20000,"description":"Optional completion wait. Waits on the SSH submission connection or the existing TorBox coordinator if still pending."},"remote_expected_sha256":{"type":"string","pattern":"^[0-9a-fA-F]{64}$","description":"Optional SHA-256 for one selected remote file. Verified before publishing that file."},"remote_subtitle_path":{"type":"string","description":"Optional absolute local path to a prepared subtitle, delivered beside one selected remote file."}},"additionalProperties":false},"filename":{"type":"string"},"allow_provider_download":{"type":"boolean","default":false}}),
             vec!["reference"],
         ),

@@ -391,6 +391,12 @@ impl Shared {
             let failed = matches!(value["state"].as_str(), Some("failed" | "cancelled"));
             return ToolReply::json(value, failed, true);
         }
+        #[cfg(windows)]
+        if tool == "download" && arguments["reference"]["kind"] == "torrent_file" {
+            return native_result(
+                Box::pin(crate::execution::selected_torrent::submit(arguments, &self.runtime, cancel)).await,
+            );
+        }
         if crate::execution::TOOLS.contains(&tool) {
             let value = self
                 .execution
