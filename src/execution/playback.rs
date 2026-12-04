@@ -2,6 +2,7 @@
 mod mpc;
 use super::{
     local_job::{self, Job},
+    provider_files,
     status,
     storage::display_path,
     torrentio_registry,
@@ -115,6 +116,7 @@ impl Player {
 enum Input {
     Media(Media),
     Stream(String),
+    ProviderFile(Value),
 }
 
 #[derive(Clone)]
@@ -137,6 +139,7 @@ impl Request {
         let fields = [
             "media",
             "stream_id",
+            "provider_file",
             "player",
             "subtitle_path",
             "subtitle_paths",
@@ -166,9 +169,13 @@ impl Request {
                     .ok_or(invalid("Invalid player"))?,
             ),
         };
-        let input = match (args.get("media"), args.get("stream_id")) {
-            (Some(media), None) => Input::Media(Media::parse(media)?),
-            (None, Some(token)) => Input::Stream(
+        let input = match (
+            args.get("media"),
+            args.get("stream_id"),
+            args.get("provider_file"),
+        ) {
+            (Some(media), None, None) => Input::Media(Media::parse(media)?),
+            (None, Some(token), None) => Input::Stream(
                 token
                     .as_str()
                     .filter(|value| {
@@ -178,7 +185,18 @@ impl Request {
                     .ok_or(invalid("Invalid stream_id"))?
                     .to_owned(),
             ),
-            _ => return Err(invalid("Supply exactly one of media or stream_id")),
+            (None, None, Some(file)) => {
+                if allow_provider_download {
+                    return Err(invalid("provider_file requires an existing ready cloud file"));
+                }
+                provider_files::validate_resolution(file).map_err(invalid)?;
+                Input::ProviderFile(file.clone())
+            }
+            _ => {
+                return Err(invalid(
+                    "Supply exactly one of media, stream_id or provider_file",
+                ));
+            }
         };
         let single = args.get("subtitle_path").filter(|value| !value.is_null());
         if single.is_some() && args.get("subtitle_paths").is_some() {
@@ -269,20 +287,22 @@ impl Request {
         profile: Option<&Path>,
         cancel: &CancellationToken,
     ) -> std::result::Result<Media, Value> {
-        let Input::Stream(token) = &self.input else {
-            let Input::Media(media) = &self.input else {
-                unreachable!()
-            };
-            return Ok(media.clone());
+        let mut value = match &self.input {
+            Input::Media(media) => return Ok(media.clone()),
+            Input::Stream(token) => {
+                torrentio_registry::resolve(
+                    token,
+                    self.allow_provider_download,
+                    cancel.clone(),
+                    50,
+                    profile,
+                )
+                .await
+            }
+            Input::ProviderFile(file) => {
+                provider_files::resolve(file.clone(), cancel.clone(), profile).await
+            }
         };
-        let mut value = torrentio_registry::resolve(
-            token,
-            self.allow_provider_download,
-            cancel.clone(),
-            50,
-            profile,
-        )
-        .await;
         let object = value.as_object_mut().expect("resolver returns an object");
         let url = object.remove("url");
         object.remove("schema_version");
@@ -766,6 +786,29 @@ mod tests {
             fs::write(path, b"original fixture").unwrap();
         }
         (root, media, english, arabic)
+    }
+
+    #[test]
+    fn provider_playback_requires_an_exact_file_and_keeps_the_chosen_default() {
+        let (_root, media, english, arabic) = selected();
+        let file = json!({"service":"torbox","transfer_id":"42","file_id":"2"});
+        let request = Request::parse(&json!({
+            "provider_file":file,"subtitle_paths":[english,arabic],
+            "default_subtitle_path":arabic
+        }))
+        .unwrap();
+        assert!(matches!(request.input, Input::ProviderFile(ref selected) if selected == &file));
+        assert_eq!(request.subtitles.len(), 2);
+        assert_eq!(request.default_subtitle.as_ref(), request.subtitles.get(1));
+
+        for invalid_request in [
+            json!({"provider_file":file,"media":media}),
+            json!({"provider_file":file,"stream_id":"a".repeat(32)}),
+            json!({"provider_file":file,"allow_provider_download":true}),
+            json!({"provider_file":{"service":"torbox","transfer_id":"42"}}),
+        ] {
+            assert!(Request::parse(&invalid_request).is_err());
+        }
     }
 
     #[test]
