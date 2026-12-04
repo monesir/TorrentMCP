@@ -1,6 +1,7 @@
 //! Execute only the operations explicitly selected by the agent.
 pub(crate) mod local_job;
 pub(crate) mod followups;
+pub use followups::{FollowupKind, run_followup};
 pub(crate) mod media_tools;
 mod status;
 mod torrentio_registry;

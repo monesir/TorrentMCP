@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_ACKNOWLEDGED: usize = 4096;
 const MAX_RESULTS: usize = 20;
-const INTERVAL_SECONDS: u64 = 3600;
+pub(super) const INTERVAL_SECONDS: u64 = 3600;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]

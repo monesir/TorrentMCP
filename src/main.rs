@@ -153,6 +153,14 @@ enum Action {
         #[command(subcommand)]
         command: torrent_search::execution::episode_monitor::MonitorCommand,
     },
+    /// Poll an existing named folder or movie watch and emit JSON Lines.
+    FollowupRun {
+        #[arg(value_enum)]
+        kind: torrent_search::execution::FollowupKind,
+        name: String,
+        #[arg(long)]
+        once: bool,
+    },
     /// Inspect or stop the running daemon.
     Daemon {
         #[command(subcommand)]
@@ -435,12 +443,13 @@ async fn execute(cli: Cli) -> Result<u8, SearchError> {
         eprintln!("Daemon stopped");
         return Ok(0);
     }
-    let sources = configured_sources(
-        &assets,
-        &python,
-        cli.source_backend,
-        cli.limetorrents_backend,
-    )?;
+    let sources = if matches!(&cli.command, Action::FollowupRun {
+        kind: torrent_search::execution::FollowupKind::Folder, ..
+    }) {
+        Vec::new()
+    } else {
+        configured_sources(&assets, &python, cli.source_backend, cli.limetorrents_backend)?
+    };
     let cancellation = CancellationToken::new();
     let signal = cancellation.clone();
     let interrupt = tokio::spawn(async move {
@@ -449,6 +458,18 @@ async fn execute(cli: Cli) -> Result<u8, SearchError> {
         }
     });
     let result = match cli.command {
+        Action::FollowupRun { kind, name, once } => {
+            let completed = torrent_search::execution::run_followup(
+                kind, &name, once, &sources, cancellation, |result| {
+                    use std::io::Write;
+                    let mut stdout = std::io::stdout().lock();
+                    serde_json::to_writer(&mut stdout, &result)?;
+                    stdout.write_all(b"\n")?;
+                    stdout.flush()
+                }
+            ).await.map_err(SearchError::Runtime)?;
+            Ok(if completed { 0 } else { 1 })
+        }
         Action::Agent { .. }
         | Action::ExportMarkdown { .. }
         | Action::Serve { .. }
