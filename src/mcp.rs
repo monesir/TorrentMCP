@@ -849,7 +849,10 @@ fn build_tool_definitions() -> Value {
                     "codecs": {"type": "array", "items": {"type": "string"}},
                     "audio_languages": {"type": "array", "items": {"type": "string"}},
                     "coverage": {"type": "array", "items": {"type": "string"}},
-                    "formats": {"type": "array", "items": {"type": "string"}}
+                    "formats": {"type": "array", "items": {"type": "string"}},
+                    "release_groups": {"type":"array","maxItems":20,"items":{"type":"string"},"description":"User-selected release groups, best first."},
+                    "prefer_dv_with_hdr10": {"type":"boolean","description":"Prefer titles explicitly naming both Dolby Vision and HDR10 or HDR10+. This is not playback verification."},
+                    "prefer_lossless_audio": {"type":"boolean","description":"Prefer titles explicitly naming TrueHD, DTS-HD MA or FLAC."}
                 }
             }
         },

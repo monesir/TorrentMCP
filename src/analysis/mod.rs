@@ -167,6 +167,13 @@ pub struct ReleasePreferences {
     /// Source formats in preference order, e.g. ["remux", "bluray", "webdl"].
     #[serde(default)]
     pub formats: Vec<String>,
+    /// Explicit user-supplied release groups, best first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release_groups: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prefer_dv_with_hdr10: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prefer_lossless_audio: bool,
 }
 
 impl AnalysisRequest {
@@ -215,6 +222,16 @@ impl AnalysisRequest {
         }
         if self.preferences.coverage.len() > 4 {
             return Err(invalid("At most four coverage preferences are supported"));
+        }
+        let groups = &self.preferences.release_groups;
+        let mut names = std::collections::HashSet::new();
+        if groups.len() > 20 || groups.iter().any(|group| {
+            let name = group.trim();
+            !(2..=25).contains(&name.len())
+                || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b". _-".contains(&byte))
+                || !names.insert(name.to_ascii_lowercase())
+        }) {
+            return Err(invalid("release_groups accepts up to 20 distinct release group names"));
         }
         for resolutions in [&self.constraints.resolutions, &self.preferences.resolutions]
             .into_iter()
@@ -392,11 +409,17 @@ pub struct QualitySignals {
     /// dolby_vision, hdr10_plus, hdr10, hdr, hlg
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hdr: Vec<String>,
+    /// An observed name advertises both Dolby Vision and HDR10 or HDR10+.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dv_with_hdr10: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bit_depth: Option<u8>,
     /// truehd, dts_hd_ma, dts_x, dts, flac, eac3, ac3, opus, aac
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub audio_codecs: Vec<String>,
+    /// An observed name explicitly lists a known lossless codec.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lossless_audio: bool,
     /// Highest channel layout named, e.g. "7.1", "5.1", "2.0".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_channels: Option<String>,
@@ -412,6 +435,8 @@ pub struct QualitySignals {
     pub upscaled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub release_group: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub conflicting_release_groups: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

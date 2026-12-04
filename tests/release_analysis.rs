@@ -289,6 +289,25 @@ fn preferences_rank_without_excluding_and_unknown_size_is_uncertain() {
 }
 
 #[test]
+fn quality_preferences_only_rank_matching_releases() {
+    let request: AnalysisRequest = serde_json::from_value(serde_json::json!({
+        "target":{"title":"Nirvana in Fire"},
+        "filters":{"resolutions":[2160],"formats":["remux"]},
+        "preferences":{"release_groups":["Studio","alt"],"prefer_dv_with_hdr10":true,
+                       "prefer_lossless_audio":true}
+    })).unwrap();
+    let result = analyze_report(report(vec![
+        release("Nirvana in Fire 1080p BluRay REMUX DV HDR10 TrueHD-Studio"),
+        release("Nirvana in Fire 2160p BluRay REMUX DV DDP-Alt"),
+        release("Nirvana in Fire 2160p BluRay REMUX DV HDR10 TrueHD-STUDIO"),
+    ]), request).unwrap();
+    assert_eq!(result.results[0].ranking.preference_score, 50);
+    assert_eq!(result.results[1].ranking.preference_score, 10);
+    assert_eq!(result.results.len(), 2);
+    assert_eq!(result.summary.excluded, 1);
+}
+
+#[test]
 fn real_nirvana_report_separates_original_and_sequel_and_keeps_all_references() {
     let report: SearchReport = serde_json::from_str(
         include_str!("fixtures/nirvana-in-fire-search.json").trim_start_matches('\u{feff}'),
