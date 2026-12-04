@@ -183,7 +183,14 @@ pub async fn run(id: &str) -> Result<(), String> {
         Ok(service) => {
             let result = tokio::time::timeout(
                 TRANSFER_DEADLINE,
-                transfer(&plan.request, &service, &directory, id, base.clone()),
+                transfer(
+                    &plan.request,
+                    &service,
+                    &runtime.cache_directory,
+                    &directory,
+                    id,
+                    base.clone(),
+                ),
             )
             .await
             .unwrap_or_else(|_| {
@@ -219,6 +226,7 @@ pub async fn run(id: &str) -> Result<(), String> {
 async fn transfer(
     request: &Request,
     service: &dyn TorrentService,
+    cache_directory: &Path,
     directory: &Path,
     id: &str,
     mut receipt: Value,
@@ -261,8 +269,21 @@ async fn transfer(
             ));
         }
     }
-    let input = service.open_file_on_demand(&torrent, file).await?;
     let size = file.size_bytes;
+    let output_space = storage::volume_and_free(&output_dir).map_err(|_| {
+        TorrentFailure::new("storage_unavailable", "Could not check the destination volume")
+    })?;
+    let cache_space = storage::volume_and_free(&cache_directory.canonicalize()?).map_err(|_| {
+        TorrentFailure::new("storage_unavailable", "Could not check the torrent cache volume")
+    })?;
+    receipt["storage"] = download_storage(size, &output_space, &cache_space);
+    if receipt["storage"]["fits"] != true {
+        receipt["state"] = json!("failed");
+        receipt["error"] = json!({"code":"insufficient_space",
+            "message":"There is not enough space for the selected file and the torrent cache"});
+        return Ok(receipt);
+    }
+    let input = service.open_file_on_demand(&torrent, file).await?;
     MediaInspectionRequest {
         input: input.clone(),
         limits: Default::default(),
@@ -354,6 +375,36 @@ async fn transfer(
     receipt["target_path"] = json!(storage::display_path(&target));
     receipt["evidence_source"] = json!("verified_torrent_pieces_and_exact_file_size");
     Ok(receipt)
+}
+
+fn download_storage(size: u64, output: &(String, u64), cache: &(String, u64)) -> Value {
+    let volumes = if output.0 == cache.0 {
+        vec![json!({"volume":output.0,"available_bytes":output.1.min(cache.1),
+            "required_bytes":size.saturating_mul(2)})]
+    } else {
+        vec![
+            json!({"volume":output.0,"available_bytes":output.1,"required_bytes":size}),
+            json!({"volume":cache.0,"available_bytes":cache.1,"required_bytes":size}),
+        ]
+    };
+    let fits = if output.0 == cache.0 {
+        size <= output.1.min(cache.1) / 2
+    } else {
+        size <= output.1 && size <= cache.1
+    };
+    json!({"fits":fits,"volumes":volumes,"reserved":false})
+}
+
+#[cfg(test)]
+#[test]
+fn download_preflight_checks_both_copies_per_volume() {
+    let output = ("d:".into(), 100);
+    let cache = ("d:".into(), 102);
+    assert_eq!(download_storage(50, &output, &cache)["fits"], true);
+    assert_eq!(download_storage(51, &output, &cache)["fits"], false);
+    let cache = ("e:".into(), 49);
+    assert_eq!(download_storage(50, &output, &cache)["fits"], false);
+    assert_eq!(download_storage(49, &output, &cache)["fits"], true);
 }
 
 fn read_error(_: reqwest::Error) -> TorrentFailure {
