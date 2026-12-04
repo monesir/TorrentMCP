@@ -153,6 +153,9 @@ bonuses or a hidden best-choice rule. `ranked_subtitles` is a compatibility alia
 for that same list, not a synchronization ranking. Source-type labels are name
 claims, never verification. The agent assesses edition, release, language, FPS,
 hearing-impaired/signs-only/full-dialogue needs from available evidence.
+`match_evidence.release_platform_claims` lists recognizable service labels
+next to WEB-DL or WEBRip in reported release names. Treat them as release
+matching clues; they do not establish authorship, translation quality, or timing.
 
 `subtitle_download` fetches the chosen external record, preserving raw bytes and
 SRT/ASS/SSA/VTT format. A ZIP with multiple subtitles returns `needs_selection`
