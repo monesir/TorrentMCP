@@ -247,7 +247,7 @@ pub(super) enum Process {
     Cancelled,
 }
 
-async fn invoke(
+pub(super) async fn invoke(
     executable: &Path,
     args: &[OsString],
     deadline: Instant,

@@ -1,7 +1,7 @@
 //! Read visibility intervals from an explicitly selected Blu-ray SUP file.
 use std::{fs::File, io::Read, path::Path};
 
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub(super) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CUES: usize = 10_000;
 
 pub(super) fn is_sup(path: &Path) -> bool {

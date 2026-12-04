@@ -310,6 +310,12 @@ candidate with the cached reference to check the same timing samples again.
   `reference_stream:"a:1"` chooses the second audio, or `"s:0"` uses the first
   embedded subtitle directly. These are zero-based **within kind**, not global
   ffprobe stream indexes. Choosing a reference stream uses ffsubsync, never alass.
+- For a local embedded PGS reference, send `video_path` and
+  `reference_pgs_stream_index` with the exact **global** index from inspection.
+  The tool verifies the codec, copies the selected subtitle track into private
+  temporary files, and synchronizes the chosen text subtitle against its timings.
+  Do not also send `reference_stream`. This reads the local video container and
+  returns `pgs_visibility_timing_only` as the reference evidence.
 
 ```json
 {"video_path":"C:\\Downloads\\chosen.mkv","reference_stream":"s:0","subtitle_path":"C:\\Downloads\\chosen.ar.ass","output_path":"C:\\Downloads\\chosen.ar.synced.ass","tool":"ffsubsync","timeout_seconds":540}

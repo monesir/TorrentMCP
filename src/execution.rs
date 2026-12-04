@@ -1,6 +1,7 @@
 //! Execute only the operations explicitly selected by the agent.
 pub(crate) mod local_job;
 pub(crate) mod followups;
+pub(crate) mod media_tools;
 mod status;
 mod torrentio_registry;
 mod torrentio_discovery;
@@ -367,7 +368,7 @@ impl ExecutionBridge {
             }
             let profile = stream_profile.map(Path::to_path_buf).or_else(status::config_directory);
             return Box::pin(crate::media::subtitles::execute_sync(
-                arguments, &self.skill_directory, &self.python, profile, cancel, started.elapsed(),
+                arguments, &self.skill_directory, &self.python, ffprobe, profile, cancel, started.elapsed(),
             )).await;
         }
         #[cfg(not(windows))]
@@ -935,6 +936,11 @@ pub fn tools() -> Vec<Value> {
             definition["inputSchema"]["oneOf"] = json!([{"required":["transfer_id"]},{"required":["info_hash_v1"]}]);
         } else if name == "download" && cfg!(windows) {
             definition["inputSchema"]["properties"]["on_completion"] = completion.clone();
+        } else if name == "subtitle_sync" {
+            definition["inputSchema"]["properties"]["reference_pgs_stream_index"] = json!({
+                "type":"integer","minimum":0,"maximum":65535,
+                "description":"Exact global PGS subtitle index from a local video's inspection. Requires video_path. Mutually exclusive with reference_stream. Uses visibility timing only."
+            });
         }
         definition
     }).collect()
