@@ -204,6 +204,10 @@ provider download is needed:
 {"provider_file":{"service":"torbox","transfer_id":"42","file_id":"2"},"player":"mpv","subtitle_paths":["D:\\Subs\\chosen.en.srt","D:\\Subs\\chosen.ar.ass"],"default_subtitle_path":"D:\\Subs\\chosen.ar.ass","title":"Chosen release"}
 ```
 
+On HTTPS playback through MPV or mpv.net, `play` applies a memory buffer and
+short network reconnect options for that launch. Set `network_buffer:false`
+to use the player's network settings. This does not change media quality.
+
 `subtitle_paths` accepts at most eight existing local subtitle files; it cannot
 be combined with `subtitle_path`. Exact duplicate paths are removed while their
 order is preserved. Set `default_subtitle_path` to the user-requested subtitle;

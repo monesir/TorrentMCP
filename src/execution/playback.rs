@@ -132,6 +132,7 @@ struct Request {
     default_subtitle: Option<String>,
     title: Option<String>,
     allow_provider_download: bool,
+    network_buffer: bool,
 }
 
 impl Request {
@@ -146,6 +147,7 @@ impl Request {
             "default_subtitle_path",
             "title",
             "allow_provider_download",
+            "network_buffer",
         ];
         if !args
             .as_object()
@@ -158,6 +160,10 @@ impl Request {
             Some(value) => value
                 .as_bool()
                 .ok_or(invalid("allow_provider_download must be boolean"))?,
+        };
+        let network_buffer = match args.get("network_buffer") {
+            None => true,
+            Some(value) => value.as_bool().ok_or(invalid("network_buffer must be boolean"))?,
         };
         let player = match args.get("player") {
             None => None,
@@ -279,6 +285,7 @@ impl Request {
             default_subtitle,
             title,
             allow_provider_download,
+            network_buffer,
         })
     }
 
@@ -620,6 +627,9 @@ fn launch(
         "evidence_source":"player_process_started","playback_confirmed":false,"submitted_subtitle_paths":request.subtitles,
         "subtitle_count":request.subtitles.len(),"default_subtitle_path":request.default_subtitle,
         "default_subtitle_confirmed":default_confirmed,"media_kind":if media.network {"https"} else {"local_file"}});
+    if choice.player == Player::Mpv && media.network {
+        result["network_buffer_applied"] = json!(request.network_buffer);
+    }
     if let Some(file) = playlist {
         result["playlist_file"] = json!(file);
     }
@@ -666,6 +676,18 @@ fn arguments(
     let arguments = match player {
         Player::Mpv => {
             let mut args = vec!["--force-window=yes".to_owned(), "--sub-auto=no".to_owned()];
+            if media.network && request.network_buffer {
+                args.extend([
+                    "--cache=yes",
+                    "--cache-on-disk=no",
+                    "--cache-pause-initial=no",
+                    "--cache-secs=20",
+                    "--demuxer-max-bytes=256MiB",
+                    "--demuxer-max-back-bytes=64MiB",
+                    "--network-timeout=15",
+                    "--stream-lavf-o-append=reconnect=1,reconnect_on_network_error=1,reconnect_delay_max=3",
+                ].into_iter().map(str::to_owned));
+            }
             if let Some(title) = &request.title {
                 args.push(format!("--title={title}"));
             }
@@ -786,6 +808,22 @@ mod tests {
             fs::write(path, b"original fixture").unwrap();
         }
         (root, media, english, arabic)
+    }
+
+    #[test]
+    fn https_mpv_can_buffer_without_waiting_at_start_or_touching_local_playback() {
+        let (root, local, _, _) = selected();
+        for (media, buffer, expected) in [
+            (json!("https://example.invalid/movie.mkv"), true, true),
+            (json!("https://example.invalid/movie.mkv"), false, false),
+            (json!(local), true, false),
+        ] {
+            let request = Request::parse(&json!({"media":media,"network_buffer":buffer})).unwrap();
+            let Input::Media(media) = &request.input else { panic!("media input") };
+            let (args, _) = arguments(&request, Player::Mpv, root.path(), media).unwrap();
+            assert_eq!(args.iter().any(|arg| arg == "--cache-pause-initial=no"), expected);
+            assert_eq!(args.last().unwrap(), media.target.as_str());
+        }
     }
 
     #[test]
