@@ -59,7 +59,7 @@ struct Sidecar {
     restricted: bool,
 }
 
-fn valid_directory(path: &Path) -> bool {
+pub(crate) fn valid_directory(path: &Path) -> bool {
     let path_text = path.to_string_lossy();
     path.is_absolute()
         && path_text.len() <= 4096
@@ -90,7 +90,7 @@ fn validate(request: &Request) -> Result<(), String> {
     Ok(())
 }
 
-fn is_link(metadata: &fs::Metadata) -> bool {
+pub(crate) fn is_link(metadata: &fs::Metadata) -> bool {
     if metadata.is_symlink() {
         return true;
     }
@@ -103,7 +103,7 @@ fn is_link(metadata: &fs::Metadata) -> bool {
     false
 }
 
-fn path_within_root(root: &Path) -> Result<(), String> {
+pub(crate) fn path_within_root(root: &Path) -> Result<(), String> {
     for ancestor in root.ancestors() {
         let metadata = fs::symlink_metadata(ancestor)
             .map_err(|error| format!("Cannot open season directory: {error}"))?;

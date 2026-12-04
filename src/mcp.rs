@@ -333,6 +333,9 @@ impl Shared {
         if matches!(tool, "monitor_list" | "monitor_check") {
             return native_result(crate::episode_monitor_query::call(arguments, tool == "monitor_check", cancel).await);
         }
+        if tool == "subtitle_folder_watch" {
+            return native_result(crate::execution::followups::folder::call(arguments, cancel).await);
+        }
         if tool == "media_identity" {
             return native_result(crate::media_identity::call(arguments, cancel).await);
         }
@@ -761,7 +764,7 @@ fn read_batch_input(arguments: Value) -> Result<Vec<ReadCall>, &'static str> {
     Ok(input.calls)
 }
 
-const TOOL_NAMES: [&str; 25] = [
+const TOOL_NAMES: [&str; 26] = [
     "find",
     "read_batch",
     "search",
@@ -784,6 +787,7 @@ const TOOL_NAMES: [&str; 25] = [
     "media_identity",
     "monitor_list",
     "monitor_check",
+    "subtitle_folder_watch",
     "provider_library",
     "torbox_cache",
     crate::mcp_dashboard::NAME,
@@ -1104,6 +1108,10 @@ fn build_tool_definitions() -> Value {
             "description":"Read active episode follow-ups. Checks existing local watcher receipts without saving changes and shows next episodes to investigate, avoiding pending or already completed episodes. Optional exact TVmaze show ID checks scheduled air times for one tracked TV season. Aired listings do not verify release availability. The agent chooses sources and releases; the tool never downloads.",
             "inputSchema":crate::episode_monitor_query::schema(true),
             "annotations":{"readOnlyHint":true,"openWorldHint":true}}),
+        json!({"name":"subtitle_folder_watch",
+            "description":"Start a named watch on one local folder, check for new or changed videos that have settled, acknowledge a handled event, or stop. Existing files form the baseline. With the harness timer, repeat check at the returned interval. The agent inspects each video and chooses subtitles before acknowledgment. Does not fetch subtitles or change media files.",
+            "inputSchema":crate::execution::followups::folder::schema(),
+            "annotations":{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}}),
     ]);
     result.as_array_mut().unwrap().push(json!({
         "name":"provider_library",

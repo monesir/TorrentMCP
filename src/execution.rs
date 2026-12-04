@@ -1,5 +1,6 @@
 //! Execute only the operations explicitly selected by the agent.
 pub(crate) mod local_job;
+pub(crate) mod followups;
 mod status;
 mod torrentio_registry;
 mod torrentio_discovery;
