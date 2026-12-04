@@ -35,6 +35,64 @@ def port():
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
 
+def verify_selected_download(args, output, seed, catalog, selected):
+    destination = output / "download"
+    destination.mkdir()
+    environment = dict(os.environ, TORRENTX_CONFIG_DIR=str(output / "download-profile"))
+    command = [str(args.program.resolve()), "--assets", str(args.assets.resolve()),
+               "--python", "missing-python", "--torrent-cache", str(output / "sessions")]
+    if not args.bundled_runtime:
+        command += ["--rqbit", str(args.rqbit.resolve()), "--ffprobe", str(args.ffprobe.resolve())]
+    command.append("mcp")
+
+    def call(tool, arguments):
+        with subprocess.Popen(command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              encoding="utf-8", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
+            deadline = threading.Timer(35, proc.kill)
+            deadline.start()
+            try:
+                def exchange(i, method, params):
+                    proc.stdin.write(json.dumps({"jsonrpc":"2.0","id":i,"method":method,"params":params})+"\n")
+                    proc.stdin.flush()
+                    reply = json.loads(proc.stdout.readline())
+                    assert reply["id"] == i, reply
+                    return reply["result"]
+                exchange(1,"initialize",{"protocolVersion":"2025-06-18","capabilities":{},
+                                        "clientInfo":{"name":"selected-download-test","version":"1"}})
+                reply = exchange(2,"tools/call",{"name":tool,"arguments":arguments})
+                return reply.get("structuredContent") or json.loads(reply["content"][0]["text"])
+            finally:
+                deadline.cancel()
+                proc.stdin.close()
+                proc.wait(timeout=8)
+
+    request = {"reference":{"kind":"torrent_file","torrent":catalog["resolved_reference"],
+                            "info_hash_v1":catalog["info_hash_v1"],"file_id":selected["id"]},
+               "download":{"output_dir":str(destination)}}
+    def wait(submitted):
+        assert submitted["state"] == "scheduled", submitted
+        end = time.monotonic() + 40
+        while True:
+            receipt = call("execution_status", {"job_id":submitted["job_id"],"wait_ms":1000})
+            if receipt["state"] not in ("scheduled", "running", "downloading"):
+                return receipt
+            assert time.monotonic() < end, receipt
+
+    completed = wait(call("download", request))
+    assert completed["state"] == "completed" and completed["completion_confirmed"], completed
+    actual = Path(completed["target_path"])
+    assert actual.read_bytes() == (seed / "E01.mkv").read_bytes()
+    assert completed["sha256"] == hashlib.sha256(actual.read_bytes()).hexdigest()
+    assert completed["bytes_downloaded"] == selected["size_bytes"]
+    assert [path.name for path in destination.glob("*.mkv")] == [actual.name]
+    collision = wait(call("download", request))
+    assert collision["state"] == "failed" and collision["error"]["code"] == "destination_exists", collision
+    wrong = {**request,"reference":{**request["reference"],"info_hash_v1":"0"*40}}
+    rejected = wait(call("download", wrong))
+    assert rejected["state"] == "failed" and rejected["error"]["code"] == "torrent_identity_mismatch", rejected
+    return {"file_id":selected["id"],"byte_identical":True,"no_other_media":True,
+            "survived_mcp_restart":True,"wrong_hash_rejected":True,"overwrite_rejected":True}
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -43,6 +101,8 @@ def main():
     parser.add_argument("--bundled-runtime", action="store_true", help="Exercise the executable's default bundled runtime discovery")
     parser.add_argument("--subtitles", action="store_true", help="Also verify selective sidecar download and overwrite protection")
     parser.add_argument("--exact-episode", action="store_true", help="Compare the one-call episode selector with explicit file inspection")
+    parser.add_argument("--selected-download", action="store_true", help="Download a single selected file through the native Windows MCP worker")
+    parser.add_argument("--assets", type=Path, default=Path(__file__).resolve().parents[1] / "resources")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -209,6 +269,8 @@ def main():
         assert {s["language"] for s in streams if s["kind"] == "subtitle"} == {"en", "ar"}
         assert not response["result"]["media"]["selection"]["missing_audio_languages"]
         assert response["result"]["assessment"]["eligibility"] == "eligible"
+        if args.selected_download:
+            summary["selected_download"] = verify_selected_download(args, output, seed, catalog, first)
         if args.exact_episode:
             exact_request = {
                 **request,
