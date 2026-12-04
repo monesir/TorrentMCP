@@ -336,8 +336,8 @@ impl<'a> Request<'a> {
         if cancel.is_cancelled() {
             return json!({"state":"cancelled"});
         }
-        let (url, is_magnet, filename) = match self.reference {
-            Reference::Https(url) => (url.to_owned(), false, self.filename.map(safe_filename)),
+        let (url, is_magnet, filename, torbox) = match self.reference {
+            Reference::Https(url) => (url.to_owned(), false, self.filename.map(safe_filename), false),
             Reference::Magnet(uri) => {
                 if service != "none" {
                     return local_job::failure(
@@ -354,7 +354,7 @@ impl<'a> Request<'a> {
                     return json!({"state":"needs_selection",
                         "reason":"Explicit selection.all_media is required before submitting a whole P2P torrent"});
                 }
-                (uri.to_owned(), true, None)
+                (uri.to_owned(), true, None, false)
             }
             Reference::Torrentio(token) => {
                 let mut result = torrentio_registry::resolve(
@@ -382,7 +382,7 @@ impl<'a> Request<'a> {
                         "The provider returned no HTTPS download link",
                     );
                 };
-                (url.to_owned(), false, self.filename.map(safe_filename))
+                (url.to_owned(), false, self.filename.map(safe_filename), result["stream"]["service"] == "torbox")
             }
             Reference::Cloud { .. } => unreachable!("cloud mutations use the provider adapter"),
         };
@@ -401,6 +401,7 @@ impl<'a> Request<'a> {
             filename.as_deref(),
             config,
             is_magnet,
+            torbox,
             cancel,
         )
         .await;
@@ -462,6 +463,7 @@ impl<'a> Request<'a> {
                     Some(&filename),
                     config,
                     false,
+                    service == "torbox",
                     cancel,
                 ),
             )

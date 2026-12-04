@@ -95,6 +95,13 @@ Real-Debrid regressions remain in `test_execution.py`. Paid-account end-to-end
 availability, quota and subscription behavior require a real user account;
 passing fixture tests does not establish those live properties.
 
+### TorBox downloads
+
+The local aria2 adapter caps connections at four when a selected link comes
+from a known TorBox transfer or TorBox Torrentio result. The SSH worker
+already uses one connection. Direct HTTPS transfers to local aria2 save the
+selected response as a file rather than following torrent or Metalink data.
+
 ### Checking TorBox cache for search results
 
 Search the relevant sources first, then pass the matching result indices and
