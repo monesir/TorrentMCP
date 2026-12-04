@@ -315,6 +315,9 @@ impl ExecutionBridge {
             return Box::pin(self.remote_download_with_wait(arguments, stream_profile, cancel)).await;
         }
         if tool == "monitor_manage" {
+            #[cfg(windows)]
+            return Box::pin(episode_monitor::manage(arguments, stream_profile, cancel)).await;
+            #[cfg(not(windows))]
             return Box::pin(self.run_compatible_operation(tool, arguments, cancel, stream_profile)).await;
         }
         #[cfg(windows)]

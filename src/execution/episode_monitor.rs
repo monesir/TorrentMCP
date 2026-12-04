@@ -119,6 +119,391 @@ pub fn execute(command: MonitorCommand) -> Result<Value, String> {
     execute_in(&config, command)
 }
 
+#[derive(Deserialize)]
+struct Manage {
+    title: String,
+    season: u16,
+    #[serde(flatten)]
+    action: ManageAction,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum ManageAction {
+    Add {
+        #[serde(default)]
+        current_episode: u16,
+        #[serde(flatten)]
+        policy: Policy,
+    },
+    Update {
+        #[serde(flatten)]
+        policy: Policy,
+    },
+    Pause,
+    Resume,
+    Refresh,
+    Record {
+        episode: u16,
+        download_job_id: String,
+        watch_job_id: Option<String>,
+        #[serde(default)]
+        replace_failed: bool,
+    },
+}
+
+#[derive(Deserialize)]
+struct Policy {
+    quality: Option<String>,
+    source_type: Option<String>,
+    tracker_name: Option<String>,
+    episodes_per_drop: Option<u16>,
+    air_day: Option<String>,
+    release_window: Option<String>,
+}
+
+fn valid_text(value: &str) -> bool {
+    (1..=200).contains(&value.trim().chars().count())
+        && !value.chars().any(|character| character < ' ')
+}
+
+impl Policy {
+    fn apply(self, show: &mut Value) -> Result<(), String> {
+        for (key, field) in [
+            ("quality", self.quality),
+            ("source_type", self.source_type),
+            ("tracker_name", self.tracker_name),
+            ("air_day", self.air_day),
+            ("release_window", self.release_window),
+        ] {
+            if let Some(value) = field {
+                if !valid_text(&value)
+                    || key == "source_type"
+                        && !matches!(
+                            value.as_str(),
+                            "debrid" | "public" | "private" | "private_tracker"
+                        )
+                {
+                    return Err(format!("Invalid {key}"));
+                }
+                show[key] = json!(value);
+            }
+        }
+        if let Some(count) = self.episodes_per_drop {
+            if !(1..=50).contains(&count) {
+                return Err("Invalid episodes_per_drop".into());
+            }
+            show["episodes_per_drop"] = json!(count);
+        }
+        if !matches!(
+            show["source_type"].as_str(),
+            Some("private" | "private_tracker")
+        ) {
+            show.as_object_mut()
+                .expect("validated show")
+                .remove("tracker_name");
+        }
+        Ok(())
+    }
+}
+
+pub(super) async fn manage(
+    arguments: Value,
+    profile: Option<&Path>,
+    cancel: CancellationToken,
+) -> Value {
+    let fields_match = arguments.as_object().is_some_and(|fields| {
+        let action = fields.get("action").and_then(Value::as_str);
+        fields.iter().all(|(key, value)| {
+            !value.is_null()
+                && match key.as_str() {
+                    "action" | "title" | "season" => true,
+                    "current_episode" => action == Some("add"),
+                    "quality" | "source_type" | "tracker_name" | "air_day" | "release_window"
+                    | "episodes_per_drop" => matches!(action, Some("add" | "update")),
+                    "episode" | "download_job_id" | "watch_job_id" | "replace_failed" => {
+                        action == Some("record")
+                    }
+                    _ => false,
+                }
+        })
+    });
+    let Some(request) = fields_match
+        .then(|| serde_json::from_value::<Manage>(arguments).ok())
+        .flatten()
+    else {
+        return local_job::failure(
+            "monitor_manage",
+            "ValueError",
+            "Fields must match the monitor action",
+        );
+    };
+    let Some(directory) = profile
+        .map(Path::to_path_buf)
+        .or_else(status::config_directory)
+    else {
+        return local_job::failure(
+            "monitor_manage",
+            "OSError",
+            "Could not resolve tracking configuration",
+        );
+    };
+    tokio::task::spawn_blocking(move || manage_in(&directory, request, &cancel))
+        .await
+        .unwrap_or_else(|_| Err("Tracking operation failed".into()))
+        .unwrap_or_else(|message| local_job::failure("monitor_manage", "ValueError", &message))
+}
+
+fn manage_in(
+    directory: &Path,
+    request: Manage,
+    cancel: &CancellationToken,
+) -> Result<Value, String> {
+    if !valid_text(&request.title) {
+        return Err("Invalid title".into());
+    }
+    let path = directory.join("tracked_series.json");
+    let Some(_guard) = storage::acquire(&path.with_extension("lock"), cancel)? else {
+        return Ok(json!({"state":"cancelled"}));
+    };
+    let mut config = load(&path)?;
+    let shows = config["tracked_shows"]
+        .as_array_mut()
+        .expect("validated tracking array");
+    let title = request.title.trim();
+    let season = u32::from(request.season);
+    let result = match request.action {
+        ManageAction::Add {
+            current_episode,
+            policy,
+        } => {
+            if find_show(shows, title, season)?.is_some() {
+                return Err("Title and season are already tracked".into());
+            }
+            let mut show = json!({"title":title,"season":season,"active":true,"source_type":"debrid",
+                "last_downloaded_episode":current_episode,"next_expected_episode":u32::from(current_episode)+1,
+                "episodes_per_drop":1});
+            policy.apply(&mut show)?;
+            let result = manage_summary("add", &show);
+            shows.push(show);
+            result
+        }
+        ManageAction::Record {
+            episode,
+            download_job_id,
+            watch_job_id: None,
+            ..
+        } => record_completed(
+            directory,
+            shows,
+            title,
+            season,
+            u32::from(episode),
+            &download_job_id,
+        )?,
+        action => {
+            let show = find_show(shows, title, season)?
+                .ok_or("Choose exactly one registered show and season")?;
+            let action = match action {
+                ManageAction::Update { policy } => {
+                    policy.apply(show)?;
+                    "update"
+                }
+                ManageAction::Pause => {
+                    show["active"] = json!(false);
+                    "pause"
+                }
+                ManageAction::Resume => {
+                    show["active"] = json!(true);
+                    "resume"
+                }
+                ManageAction::Refresh => {
+                    check_show(directory, show)?;
+                    "refresh"
+                }
+                ManageAction::Record {
+                    episode,
+                    download_job_id,
+                    watch_job_id: Some(watch_job_id),
+                    replace_failed,
+                } => {
+                    let (result, changed) = record(
+                        directory,
+                        show,
+                        Pending {
+                            episode: u32::from(episode),
+                            download_job_id,
+                            watch_job_id,
+                            extra: Map::new(),
+                        },
+                        replace_failed,
+                    )?;
+                    if changed {
+                        local_job::write_record(&path, &Value::Object(config))
+                            .map_err(|_| "Could not save tracking records; original preserved")?;
+                    }
+                    return Ok(result);
+                }
+                _ => unreachable!("add and completed downloads handled separately"),
+            };
+            manage_summary(action, show)
+        }
+    };
+    local_job::write_record(&path, &Value::Object(config))
+        .map_err(|_| "Could not save tracking records; original preserved")?;
+    Ok(result)
+}
+
+fn manage_summary(action: &str, show: &Value) -> Value {
+    let keys = [
+        "title",
+        "season",
+        "active",
+        "last_downloaded_episode",
+        "next_expected_episode",
+        "episodes_per_drop",
+        "quality",
+        "source_type",
+    ];
+    let summary: Map<String, Value> = keys
+        .into_iter()
+        .filter_map(|key| show.get(key).map(|value| (key.to_owned(), value.clone())))
+        .collect();
+    json!({"state":"completed","action":action,"show":summary})
+}
+
+fn record_completed(
+    directory: &Path,
+    shows: &mut [Value],
+    title: &str,
+    season: u32,
+    episode: u32,
+    id: &str,
+) -> Result<Value, String> {
+    let receipt = job(directory, id, "download")?;
+    let remote = receipt.get("remote_host").and_then(Value::as_str).is_some();
+    if !remote && receipt.get("monitoring").and_then(Value::as_str) != Some("torrent_worker") {
+        return Err(
+            "Local downloads require a matching watcher or a verified torrent-file receipt".into(),
+        );
+    }
+    if receipt.get("state").and_then(Value::as_str) != Some("completed")
+        || receipt.get("completion_confirmed").and_then(Value::as_bool) != Some(true)
+    {
+        return Err("Download completion has not been confirmed".into());
+    }
+    let already_used = shows.iter().any(|show| {
+        ["remote_episode_jobs", "verified_episode_jobs"]
+            .into_iter()
+            .any(|key| {
+                show[key]
+                    .as_object()
+                    .is_some_and(|jobs| jobs.values().any(|value| value == id))
+            })
+    });
+    let show =
+        find_show(shows, title, season)?.ok_or("Choose exactly one registered show and season")?;
+    let mut progress = Progress::read(show)?;
+    if episode <= progress.last_downloaded_episode || progress.completed_episodes.contains(&episode)
+    {
+        return Ok(json!({"state":"already_recorded","episode":episode}));
+    }
+    if !progress.range().contains(&episode) {
+        return Err("Episode is outside the currently requested release range".into());
+    }
+    if already_used
+        || progress
+            .pending_downloads
+            .iter()
+            .any(|pending| pending.episode == episode)
+    {
+        return Err("This download or episode already belongs to a follow-up".into());
+    }
+    let key = if remote {
+        "remote_episode_jobs"
+    } else {
+        "verified_episode_jobs"
+    };
+    let jobs = show
+        .as_object_mut()
+        .expect("validated show")
+        .entry(key)
+        .or_insert_with(|| json!({}));
+    jobs.as_object_mut()
+        .ok_or("Invalid recorded job history")?
+        .insert(episode.to_string(), json!(id));
+    progress.completed_episodes.insert(episode);
+    progress.save(show);
+    check_show(directory, show)?;
+    Ok(json!({"state":"completed","episode":episode,
+        "next_expected_episode":show["next_expected_episode"],"completion_confirmed":true}))
+}
+
+#[cfg(test)]
+mod native_manage_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn edits_existing_state_and_records_only_verified_downloads() {
+        let profile = tempfile::tempdir().unwrap();
+        let path = profile.path();
+        let id = "a".repeat(32);
+        local_job::write_record(
+            &path.join("tracked_series.json"),
+            &json!({
+                "unknown_setting":"kept","tracked_shows":[],
+                "private_trackers":[{"name":"fixture","rss_url":"https://example.invalid/private"}]
+            }),
+        )
+        .unwrap();
+        let call = |args| manage(args, Some(path), CancellationToken::new());
+        let added = call(
+            json!({"action":"add","title":"Fixture","season":2,"current_episode":7,
+            "source_type":"private","tracker_name":"fixture","quality":"1080p"}),
+        )
+        .await;
+        assert_eq!(added["show"]["next_expected_episode"], 8, "{added}");
+        let updated = call(json!({"action":"update","title":"fixture","season":2,"source_type":"public","episodes_per_drop":2})).await;
+        assert_eq!(updated["show"]["episodes_per_drop"], 2, "{updated}");
+        assert_eq!(
+            call(json!({"action":"pause","title":"Fixture","season":2})).await["show"]["active"],
+            false
+        );
+        assert_eq!(
+            call(json!({"action":"resume","title":"Fixture","season":2})).await["show"]["active"],
+            true
+        );
+        assert_eq!(
+            call(json!({"action":"pause","title":"Fixture","season":2,"quality":"bad"})).await["state"],
+            "failed"
+        );
+        let record_path = path.join("torrentx-execution").join(format!("{id}.json"));
+        let attempt = json!({"action":"record","title":"Fixture","season":2,"episode":8,"download_job_id":id});
+        local_job::write_record(
+            &record_path,
+            &json!({"operation":"download","result":{
+                "state":"submitted","remote_host":"pc","completion_confirmed":false
+            }}),
+        )
+        .unwrap();
+        assert_eq!(call(attempt.clone()).await["state"], "failed");
+        local_job::write_record(
+            &record_path,
+            &json!({"operation":"download","result":{
+                "state":"completed","monitoring":"torrent_worker","completion_confirmed":true
+            }}),
+        )
+        .unwrap();
+        let verified = call(attempt.clone()).await;
+        assert_eq!(verified["next_expected_episode"], 9, "{verified}");
+        assert_eq!(call(attempt).await["state"], "already_recorded");
+        let saved = load(&path.join("tracked_series.json")).unwrap();
+        assert_eq!(saved["unknown_setting"], "kept");
+        assert_eq!(saved["private_trackers"][0]["name"], "fixture");
+        assert!(saved["tracked_shows"][0].get("tracker_name").is_none());
+    }
+}
+
 fn execute_in(directory: &Path, command: MonitorCommand) -> Result<Value, String> {
     let path = directory.join("tracked_series.json");
     let cancel = CancellationToken::new();
