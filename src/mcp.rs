@@ -970,7 +970,7 @@ fn build_tool_definitions() -> Value {
         {
             "name": "torrent_files",
             "title": "List a torrent's files",
-            "description": "Read a torrent's file list from peers (no file data). An optional episode_filter lists matching video and subtitle filenames before the display limit, with counts for uncertain filenames. The default compact view lists video and audio files with their ids; pass ids to inspect_torrent.",
+            "description": "Read a torrent's file list from peers (no file data). Compact video rows label episodes, specials, extras, samples or unknown from filenames. An optional episode_filter lists matching video and subtitle filenames before the display limit, with counts for uncertain filenames. Choose the intended file by id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1458,6 +1458,14 @@ fn flatten_measurements(value: &mut Value) {
     if !bases.is_empty() { fields.insert("measurement_basis".into(), Value::Object(bases)); }
 }
 
+fn compact_catalog_file(file: &Value) -> Value {
+    let mut entry = file.clone();
+    if file["media_kind"] == "video" && let Some(path) = file["path"].as_str() {
+        entry["role"] = crate::torrent::coverage::video_role(path);
+    }
+    entry
+}
+
 fn compact_episode_files(
     torrent: &Value,
     filter: crate::torrent::coverage::EpisodeFileFilter,
@@ -1475,6 +1483,9 @@ fn compact_episode_files(
             continue;
         }
         let Some(path) = file["path"].as_str() else { continue; };
+        if video && crate::torrent::coverage::is_video_extra(path) {
+            continue;
+        }
         match filter.classify(path) {
             Exact | Range if video => videos.push(file),
             Exact | Range => subtitles.push(file),
@@ -1486,7 +1497,7 @@ fn compact_episode_files(
         "matching_videos":videos.len(),"matching_subtitles":subtitles.len(),"uncertain_videos":uncertain_videos,
         "files_omitted":videos.len().saturating_sub(max_files),
         "subtitles_omitted":subtitles.len().saturating_sub(max_files)});
-    report["files"] = json!(videos.into_iter().take(max_files).collect::<Vec<_>>());
+    report["files"] = json!(videos.into_iter().take(max_files).map(compact_catalog_file).collect::<Vec<_>>());
     report["sidecar_subtitles"] = json!(subtitles.into_iter().take(max_files).collect::<Vec<_>>());
     report
 }
@@ -1504,7 +1515,7 @@ fn compact_torrent(torrent: &Value, max_files: usize) -> Value {
             Some("video" | "audio") => {
                 media_count += 1;
                 if media.len() < max_files {
-                    media.push(file);
+                    media.push(compact_catalog_file(file));
                 }
             }
             Some("subtitle") => {
@@ -1618,14 +1629,23 @@ mod tests {
             json!({"id":202,"path":"Show/Show S01E195.mkv","media_kind":"video"}),
             json!({"id":203,"path":"Show/Show - 195.mkv","media_kind":"video"}),
             json!({"id":204,"path":"Show/Show S02E195.ar.srt","media_kind":"subtitle"}),
+            json!({"id":205,"path":"Show/Samples/Show S02E195.mkv","media_kind":"video"}),
+            json!({"id":206,"path":"Show/Show NCED01.mkv","media_kind":"video"}),
+            json!({"id":207,"path":"Show/Show SP01.mkv","media_kind":"video"}),
         ]);
         let catalog = json!({"name":"Show pack","files":files});
         let full = compact_torrent(&catalog, 250);
         let filtered = compact_episode_files(&catalog, EpisodeFileFilter { season:Some(2), episode:195 }, 2);
         assert_eq!(filtered["file_count"], full["file_count"]);
-        assert_eq!(filtered["files"], json!([files[194],files[200]]));
+        assert_eq!(filtered["files"][0]["id"], 195);
+        assert_eq!(filtered["files"][1]["id"], 201);
+        assert_eq!(filtered["files"][1]["role"], json!({"kind":"episode","evidence":"filename_number",
+            "season":2,"episode_start":195,"episode_end":196}));
+        assert_eq!(full["files"][203]["role"]["kind"], "sample");
+        assert_eq!(full["files"][204]["role"]["kind"], "extra");
+        assert_eq!(full["files"][205]["role"]["kind"], "special");
         assert_eq!(filtered["sidecar_subtitles"][0]["id"], 204);
-        assert_eq!(filtered["episode_filter"]["uncertain_videos"], 1);
+        assert_eq!(filtered["episode_filter"]["uncertain_videos"], 2);
         assert_eq!(filtered["episode_filter"]["evidence"], "filename");
         assert!(filtered.get("selected_file").is_none());
         assert!(filtered.to_string().len()*10 < full.to_string().len());

@@ -142,6 +142,53 @@ pub(crate) fn local_episode_numbers(path: &str) -> (Option<u16>, Option<(u16, u1
     (parsed.season, parsed.episodes.or_else(numeric_stem))
 }
 
+fn named_video_role(path: &str) -> Option<(&'static str, &'static str)> {
+    let mut components = path.rsplit(['/', '\\']);
+    let name = components.next().unwrap_or(path);
+    let filename = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    for directory in components {
+        match directory.to_ascii_lowercase().as_str() {
+            "sample" | "samples" => return Some(("sample", "sample_directory")),
+            "extras" | "trailers" | "featurettes" | "menus" => {
+                return Some(("extra", "extra_directory"));
+            }
+            _ => {}
+        }
+    }
+    let filename = filename.to_ascii_lowercase();
+    match filename.as_str() {
+        "sample" => return Some(("sample", "sample_filename")),
+        "trailer" | "menu" => return Some(("extra", "extra_filename")),
+        _ => {}
+    }
+    for token in filename.split(|c: char| !c.is_ascii_alphanumeric()) {
+        let label = token.trim_end_matches(|c: char| c.is_ascii_digit());
+        match label {
+            "ncop" | "nced" => return Some(("extra", "creditless_opening_or_ending")),
+            "sp" if token != label => return Some(("special", "special_episode_label")),
+            _ => {}
+        }
+    }
+    None
+}
+
+pub(crate) fn is_video_extra(path: &str) -> bool {
+    matches!(named_video_role(path), Some(("extra" | "sample", _)))
+}
+
+pub(crate) fn video_role(path: &str) -> serde_json::Value {
+    use serde_json::json;
+    if let Some((kind, evidence)) = named_video_role(path) {
+        return json!({"kind":kind,"evidence":evidence});
+    }
+    let (season, episodes) = local_episode_numbers(path);
+    if let Some((start, end)) = episodes {
+        return json!({"kind":"episode","evidence":"filename_number","season":season,
+            "episode_start":start,"episode_end":end});
+    }
+    json!({"kind":"unknown"})
+}
+
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "EpisodeFileSelector")]
 pub struct EpisodeFileFilter {
