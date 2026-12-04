@@ -31,6 +31,7 @@ pub(in crate::execution) struct PreparedDownload {
 pub(in crate::execution) struct DownloadFile {
     pub name: String,
     pub url: String,
+    pub size_bytes: Option<u64>,
 }
 
 impl PreparedDownload {
@@ -443,6 +444,7 @@ fn download_file(file: &Value, link: &Value) -> ProviderResult<DownloadFile> {
     Ok(DownloadFile {
         name: name.to_owned(),
         url: https_link(link)?.to_owned(),
+        size_bytes: file["size_bytes"].as_u64(),
     })
 }
 
