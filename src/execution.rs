@@ -17,6 +17,10 @@ pub(crate) mod selected_torrent;
 #[cfg(windows)]
 pub use selected_torrent::run as run_torrent_download_worker;
 #[cfg(windows)]
+mod remote_download;
+#[cfg(windows)]
+pub use remote_download::run as run_remote_download_worker;
+#[cfg(windows)]
 mod playback;
 #[cfg(windows)]
 mod media_mux;
@@ -254,10 +258,20 @@ impl ExecutionBridge {
             if status::requires_remote_poll(&receipt) {
                 let remaining = std::time::Duration::from_millis(wait_ms)
                     .saturating_sub(started.elapsed()).as_millis() as u64;
-                if remaining > 0 {
-                    fields.insert("wait_ms".into(), json!(remaining));
+                #[cfg(windows)]
+                {
+                    return Box::pin(remote_download::poll(
+                        stream_profile, fields["job_id"].as_str().unwrap_or_default(),
+                        fields.get("view").unwrap_or(&Value::Null), remaining,
+                    )).await;
                 }
-                return Box::pin(self.run_compatible_operation("status", Value::Object(fields), cancel, stream_profile)).await;
+                #[cfg(not(windows))]
+                {
+                    if remaining > 0 {
+                        fields.insert("wait_ms".into(), json!(remaining));
+                    }
+                    return Box::pin(self.run_compatible_operation("status", Value::Object(fields), cancel, stream_profile)).await;
+                }
             }
             return receipt;
         }
@@ -295,6 +309,9 @@ impl ExecutionBridge {
                 .await;
         }
         if tool == "download" && arguments["download"].get("remote_host").is_some() {
+            #[cfg(windows)]
+            return Box::pin(remote_download::submit(arguments, stream_profile, cancel)).await;
+            #[cfg(not(windows))]
             return Box::pin(self.remote_download_with_wait(arguments, stream_profile, cancel)).await;
         }
         if tool == "monitor_manage" {
@@ -357,6 +374,7 @@ impl ExecutionBridge {
         failure("invalid_request", "Choose one supported operation")
     }
 
+    #[cfg(not(windows))]
     async fn remote_download_with_wait(
         &self,
         args: Value,
@@ -973,8 +991,9 @@ mod tests {
         );
     }
 
+    #[cfg(not(windows))]
     #[tokio::test]
-    async fn remote_download_live_status_and_monitor_use_the_configured_executor() {
+    async fn compatibility_executor_receives_remote_and_monitor_requests() {
         let (directory, bridge) = fixture(
             "ai_assistant.py",
             "import json,os,sys\nr=json.load(sys.stdin)\nprint(json.dumps({'state':'completed','request':r,'profile':os.environ['TORRENTX_CONFIG_DIR']}))\n",
@@ -1001,8 +1020,9 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     #[tokio::test]
-    async fn remote_download_can_wait_for_the_same_pending_provider_job() {
+    async fn compatibility_download_can_wait_for_the_same_pending_provider_job() {
         let script = r#"
 import json, os, sys
 from pathlib import Path

@@ -152,26 +152,26 @@ pub(super) async fn download(
         })
 }
 
-enum Reference<'a> {
+pub(super) enum Reference<'a> {
     Https(&'a str),
     Magnet(&'a str),
     Torrentio(&'a str),
     Cloud { service: &'a str, id: &'a str },
 }
 
-struct Request<'a> {
-    reference: Reference<'a>,
-    service: &'a str,
-    client: &'a str,
+pub(super) struct Request<'a> {
+    pub(super) reference: Reference<'a>,
+    pub(super) service: &'a str,
+    pub(super) client: &'a str,
     directory: Option<&'a Path>,
-    filename: Option<&'a str>,
-    paths: Option<&'a [Value]>,
-    all_media: bool,
-    allow_provider_download: bool,
+    pub(super) filename: Option<&'a str>,
+    pub(super) paths: Option<&'a [Value]>,
+    pub(super) all_media: bool,
+    pub(super) allow_provider_download: bool,
 }
 
 impl<'a> Request<'a> {
-    fn parse(value: &'a Value) -> Result<Self, &'static str> {
+    pub(super) fn parse(value: &'a Value) -> Result<Self, &'static str> {
         let keys = [
             "reference",
             "selection",
@@ -524,7 +524,7 @@ fn optional_path(value: Option<&Value>) -> Option<Option<&str>> {
     }
 }
 
-fn validate_https(uri: &str) -> Result<(), &'static str> {
+pub(super) fn validate_https(uri: &str) -> Result<(), &'static str> {
     let error = "Expected an HTTPS URL without userinfo";
     let url = Url::parse(uri).map_err(|_| error)?;
     if !uri
