@@ -191,8 +191,8 @@ and releases before requesting any separate execution action.
 Call `subtitle_folder_watch` with `action:"start"`, a stable `name`, and an
 absolute local `directory`. Existing files form the baseline. Use a harness
 timer when available to call `action:"check"` with the same name every 30
-seconds. A ready event means the size and modification time stayed stable over
-two scans; use a verified download receipt when available.
+seconds. A ready event requires the same size and modification time across
+scans at least 30 seconds apart. Use a verified download receipt when available.
 
 Use the reported `video_path` to inspect tracks and choose a subtitle. After
 handling the event, call `action:"acknowledge"` with its `event_id`. Changed

@@ -38,6 +38,8 @@ struct Stamp {
 struct FileState {
     stamp: Stamp,
     acknowledged: bool,
+    #[serde(default)]
+    unchanged_since: Option<SystemTime>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -109,8 +111,14 @@ fn check(
     for (file, stamp) in current {
         let unchanged = watch.files.get(&file).filter(|saved| saved.stamp == stamp);
         let acknowledged = unchanged.is_some_and(|saved| saved.acknowledged);
+        let unchanged_since = unchanged
+            .and_then(|state| state.unchanged_since)
+            .filter(|since| *since <= now)
+            .unwrap_or(now);
         if !acknowledged {
-            if unchanged.is_some()
+            if now
+                .duration_since(unchanged_since)
+                .is_ok_and(|age| age >= QUIET_PERIOD)
                 && now
                     .duration_since(stamp.modified)
                     .is_ok_and(|age| age >= QUIET_PERIOD)
@@ -129,13 +137,14 @@ fn check(
             FileState {
                 stamp,
                 acknowledged,
+                unchanged_since: Some(unchanged_since),
             },
         );
     }
     watch.files = next;
     json!({"state":"completed","directory":watch.directory,"ready":ready,
         "ready_count":ready_count,"settling_count":settling,"poll_interval_seconds":30,
-        "evidence":"unchanged_size_and_mtime_across_checks"})
+        "evidence":"unchanged_size_and_mtime_for_30_seconds"})
 }
 
 fn run(input: Value, cancel: &CancellationToken) -> Result<Value, String> {
@@ -170,6 +179,7 @@ fn run(input: Value, cancel: &CancellationToken) -> Result<Value, String> {
                         FileState {
                             stamp,
                             acknowledged: true,
+                            unchanged_since: None,
                         },
                     )
                 })
@@ -248,6 +258,11 @@ fn waits_for_stability_and_surfaces_a_changed_file_again() {
     );
     assert_eq!(
         check(&mut watch, "shows", current(100), now)["ready_count"],
+        0
+    );
+    let now = now + QUIET_PERIOD;
+    assert_eq!(
+        check(&mut watch, "shows", current(100), now)["ready_count"],
         1
     );
     watch.files.get_mut("episode.mkv").unwrap().acknowledged = true;
@@ -260,7 +275,7 @@ fn waits_for_stability_and_surfaces_a_changed_file_again() {
         1
     );
     assert_eq!(
-        check(&mut watch, "shows", current(200), now)["ready_count"],
+        check(&mut watch, "shows", current(200), now + QUIET_PERIOD)["ready_count"],
         1
     );
 }
