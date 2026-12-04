@@ -344,6 +344,11 @@ impl ExecutionBridge {
                 Ok(value) => value,
                 Err(error) => return failure("invalid_request", &error.to_string()),
             };
+            if filters.as_ref().is_some_and(crate::torrentio::TorrentioFilters::requires_movie)
+                && arguments["media_type"] != "movie"
+            {
+                return failure("invalid_request", "movie_identity requires media_type=movie");
+            }
             let limit = match torrentio_discovery::limit(&arguments) {
                 Ok(limit) => limit,
                 Err((_, message)) if filters.is_some() => return failure("invalid_request", message),

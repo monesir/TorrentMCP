@@ -1,4 +1,8 @@
-use super::{extraction::extract_release, title::TitlePrefixes, *};
+use super::{
+    extraction::{YEAR, extract_release},
+    title::{TitlePrefixes, canonical_words},
+    *,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -71,6 +75,35 @@ fn covers(ranges: &[EpisodeRange], expected: EpisodeRange) -> bool {
         }
     }
     false
+}
+
+pub(crate) fn evaluate_movie_identity(
+    result: &SearchResult,
+    request: &AnalysisRequest,
+) -> Vec<CriterionEvaluation> {
+    let prefixes = TitlePrefixes::new(&request.target);
+    let (analysis, matched_titles) = extract_release(result, Some(&prefixes));
+    evaluate(result, &analysis, request, matched_titles)
+        .into_iter()
+        .filter(|criterion| matches!(criterion.field.as_str(), "title" | "year"))
+        .map(|mut criterion| {
+            if criterion.field == "title"
+                && criterion.state == CriterionState::Match
+                && analysis.titles.iter().any(|title| {
+                    prefixes.end(&title.normalized).is_some_and(|end| {
+                        let tail = &title.normalized[end..];
+                        YEAR.find(tail).is_some_and(|year| {
+                            !canonical_words(&tail[..year.start()]).is_empty()
+                        })
+                    })
+                })
+            {
+                criterion.state = CriterionState::Unknown;
+                criterion.reason_code = "ambiguous_title_before_year".into();
+            }
+            criterion
+        })
+        .collect()
 }
 
 fn evaluate(

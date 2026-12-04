@@ -5,7 +5,7 @@ use super::{
 use regex::Regex;
 use std::sync::LazyLock;
 
-static YEAR: LazyLock<Regex> =
+pub(super) static YEAR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(?:18[89][0-9]|19[0-9]{2}|20[0-9]{2}|2100)\b").unwrap());
 static SEASON: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:s|season[ ._-]*)([0-9]{1,3})(?:\b|e)").unwrap());
