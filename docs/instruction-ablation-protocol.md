@@ -36,3 +36,13 @@ behavior. Keep condition mapping beyond the judge's workspace. Audit prompt inpu
 separately for root/auto-injected docs and the tool trace for actual file reads.
 Ambiguous shell commands are not proof a file was never opened; report observed
 opens and audit limits. Preserve human documentation and installer contracts.
+
+## Fallback experiment registered before fallback scoring
+
+If the executor rejects repository writes, the primary study is blocked.
+Run a separate read-only experiment. Give each trial the same Rust contract
+excerpts, plus the condition's documentation supplied as input. Ask for the
+Python source in the response, build the response as an artifact outside the
+model session, and apply the unchanged probes and independent blinded judge.
+Report this as a prompt-only experiment. It does not qualify any repository
+instruction for deletion under the primary prune rule.
