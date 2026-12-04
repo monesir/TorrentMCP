@@ -200,6 +200,10 @@ async fn read_in(directory: Option<&Path>, arguments: &Map<String, Value>) -> Va
             .iter()
             .any(|item| item.get("completion_proof_id").is_some())
     {
+        let verified_target = match proof.as_slice() {
+            [submission] => submission.get("target_path").cloned(),
+            _ => None,
+        };
         let profile = directory.to_path_buf();
         let submissions = proof.clone();
         let not_submitted = result
@@ -211,10 +215,16 @@ async fn read_in(directory: Option<&Path>, arguments: &Map<String, Value>) -> Va
         })
         .await
         {
-            result.insert(
-                "completion_confirmed".into(),
-                json!(progress["state"] == "completed"),
-            );
+            let completed = progress["state"] == "completed";
+            if completed {
+                let submission_state = json!(state);
+                result.insert("submission_state".into(), submission_state);
+                result.insert("state".into(), json!("completed"));
+                if let Some(target) = verified_target {
+                    result.insert("target_path".into(), target);
+                }
+            }
+            result.insert("completion_confirmed".into(), json!(completed));
             result.insert("download_progress".into(), progress);
         }
     }
@@ -423,19 +433,20 @@ mod tests {
             "process_id":37,"file":snapshot}),
         )
         .unwrap();
-        assert_eq!(
-            read_in(Some(dir.path()), &args).await["completion_confirmed"],
-            true
-        );
+        let completed = read_in(Some(dir.path()), &args).await;
+        assert_eq!(completed["completion_confirmed"], true);
+        assert_eq!(completed["state"], "completed");
+        assert_eq!(completed["submission_state"], "submitted");
+        assert_eq!(completed["target_path"], json!(file));
         assert_eq!(
             download_progress(dir.path(), &[submission], 1)["state"],
             "submitted"
         );
         std::fs::write(&file, b"replacement").unwrap();
-        assert_eq!(
-            read_in(Some(dir.path()), &args).await["completion_confirmed"],
-            false
-        );
+        let replaced = read_in(Some(dir.path()), &args).await;
+        assert_eq!(replaced["completion_confirmed"], false);
+        assert_eq!(replaced["state"], "submitted");
+        assert!(replaced.get("target_path").is_none());
         local_job::write_record(
             &proof,
             &json!({"state":"failed","target_path":file,"process_id":37}),
