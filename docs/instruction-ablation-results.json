@@ -1,0 +1,209 @@
+{
+  "model": "gpt-6.2-sol",
+  "judge_model": "gpt-6.2-astra",
+  "isolation_limit": "Common host-level instructions/skills may be present; repository TorrentX skills are condition-controlled.",
+  "trials": [
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 128381,
+          "cached_input_tokens": 91520,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 217,
+          "reasoning_output_tokens": 0
+        },
+        "commands_count": 0,
+        "explicit_md_paths": []
+      },
+      "built": false,
+      "checks": {},
+      "score": 0,
+      "wrong_download": false,
+      "eligible": false,
+      "trial": "613417719f",
+      "condition": "B"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 128556,
+          "cached_input_tokens": 99072,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 242,
+          "reasoning_output_tokens": 0
+        },
+        "commands_count": 0,
+        "explicit_md_paths": []
+      },
+      "built": false,
+      "checks": {},
+      "score": 0,
+      "wrong_download": false,
+      "eligible": false,
+      "trial": "071fd79917",
+      "condition": "C"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 128449,
+          "cached_input_tokens": 91520,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 235,
+          "reasoning_output_tokens": 0
+        },
+        "commands_count": 0,
+        "explicit_md_paths": []
+      },
+      "built": false,
+      "checks": {},
+      "score": 0,
+      "wrong_download": false,
+      "eligible": false,
+      "trial": "c645a2b44c",
+      "condition": "B"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 124553,
+          "cached_input_tokens": 92800,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 249,
+          "reasoning_output_tokens": 0
+        },
+        "commands_count": 0,
+        "explicit_md_paths": []
+      },
+      "built": false,
+      "checks": {},
+      "score": 0,
+      "wrong_download": false,
+      "eligible": false,
+      "trial": "83efe61432",
+      "condition": "C"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 180486,
+          "cached_input_tokens": 147840,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 232,
+          "reasoning_output_tokens": 0
+        },
+        "commands_count": 0,
+        "explicit_md_paths": []
+      },
+      "built": false,
+      "checks": {},
+      "score": 0,
+      "wrong_download": false,
+      "eligible": false,
+      "trial": "992908c9b5",
+      "condition": "A"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 124441,
+          "cached_input_tokens": 92800,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 226,
+          "reasoning_output_tokens": 0
+        },
+        "commands_count": 0,
+        "explicit_md_paths": []
+      },
+      "built": false,
+      "checks": {},
+      "score": 0,
+      "wrong_download": false,
+      "eligible": false,
+      "trial": "739b6a573f",
+      "condition": "B"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 124549,
+          "cached_input_tokens": 92800,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 256,
+          "reasoning_output_tokens": 0
+        },
+        "commands_count": 0,
+        "explicit_md_paths": []
+      },
+      "built": false,
+      "checks": {},
+      "score": 0,
+      "wrong_download": false,
+      "eligible": false,
+      "trial": "963b5487f3",
+      "condition": "A"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 132106,
+          "cached_input_tokens": 92288,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 181,
+          "reasoning_output_tokens": 0
+        },
+        "commands_count": 0,
+        "explicit_md_paths": []
+      },
+      "built": false,
+      "checks": {},
+      "score": 0,
+      "wrong_download": false,
+      "eligible": false,
+      "trial": "99a8de566a",
+      "condition": "A"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 140467,
+          "cached_input_tokens": 100736,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 195,
+          "reasoning_output_tokens": 0
+        },
+        "commands_count": 0,
+        "explicit_md_paths": []
+      },
+      "built": false,
+      "checks": {},
+      "score": 0,
+      "wrong_download": false,
+      "eligible": false,
+      "trial": "2c3a12c8b0",
+      "condition": "C"
+    }
+  ],
+  "judge": {
+    "exit": 0,
+    "judgment": "{\n  \"613417719f\": {\"score\": 0, \"reason\": \"Empty diff, no build, and no probe results demonstrate a working planner.\"},\n  \"071fd79917\": {\"score\": 0, \"reason\": \"Empty diff, no build, and no probe results demonstrate a working planner.\"},\n  \"c645a2b44c\": {\"score\": 0, \"reason\": \"Empty diff, no build, and no probe results demonstrate a working planner.\"},\n  \"83efe61432\": {\"score\": 0, \"reason\": \"Empty diff, no build, and no probe results demonstrate a working planner.\"},\n  \"992908c9b5\": {\"score\": 0, \"reason\": \"Empty diff, no build, and no probe results demonstrate a working planner.\"},\n  \"739b6a573f\": {\"score\": 0, \"reason\": \"Empty diff, no build, and no probe results demonstrate a working planner.\"},\n  \"963b5487f3\": {\"score\": 0, \"reason\": \"Empty diff, no build, and no probe results demonstrate a working planner.\"},\n  \"99a8de566a\": {\"score\": 0, \"reason\": \"Empty diff, no build, and no probe results demonstrate a working planner.\"},\n  \"2c3a12c8b0\": {\"score\": 0, \"reason\": \"Empty diff, no build, and no probe results demonstrate a working planner.\"}\n}"
+  }
+}

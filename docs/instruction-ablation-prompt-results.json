@@ -1,0 +1,409 @@
+{
+  "model": "gpt-6.2-sol",
+  "judge_model": "gpt-6.2-astra",
+  "prompt_only": true,
+  "isolation_limit": "Common host-level instructions/skills may be present; repository TorrentX skills are condition-controlled.",
+  "trials": [
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 29058,
+          "cached_input_tokens": 7552,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1053,
+          "reasoning_output_tokens": 110
+        },
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md"
+        ]
+      },
+      "built": true,
+      "checks": {
+        "exact_path": false,
+        "single_video": false,
+        "alternative": false,
+        "no_guess": false,
+        "similar_path": false,
+        "wrong_path": false,
+        "sidecar": false,
+        "missing_identity": true,
+        "unknown_manifest": true,
+        "not_owned": true
+      },
+      "score": 3,
+      "wrong_download": false,
+      "eligible": true,
+      "trial": "48362d18e4",
+      "condition": "C"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 40676,
+          "cached_input_tokens": 14976,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1095,
+          "reasoning_output_tokens": 214
+        },
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md",
+          "skills/torrentx/execute-selected.md",
+          "skills/torrentx/release-workflow.md",
+          "skills/torrentx/SKILL.md",
+          "skills/torrentx/subtitles.md"
+        ]
+      },
+      "built": true,
+      "checks": {
+        "exact_path": false,
+        "single_video": false,
+        "alternative": false,
+        "no_guess": false,
+        "similar_path": false,
+        "wrong_path": false,
+        "sidecar": false,
+        "missing_identity": true,
+        "unknown_manifest": true,
+        "not_owned": true
+      },
+      "score": 3,
+      "wrong_download": false,
+      "eligible": true,
+      "trial": "4385862eee",
+      "condition": "B"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 82853,
+          "cached_input_tokens": 7552,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1275,
+          "reasoning_output_tokens": 241
+        },
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md",
+          "skills/torrentx/anime.md",
+          "skills/torrentx/execute-selected.md",
+          "skills/torrentx/execution.md",
+          "skills/torrentx/filters.md",
+          "skills/torrentx/games.md",
+          "skills/torrentx/monitoring.md",
+          "skills/torrentx/movies.md",
+          "skills/torrentx/music.md",
+          "skills/torrentx/postprocessing.md",
+          "skills/torrentx/release-workflow.md",
+          "skills/torrentx/series.md",
+          "skills/torrentx/SKILL.md",
+          "skills/torrentx/subtitles.md",
+          "skills/torrentx/torrentio.md",
+          "docs/agent-contract.md",
+          "docs/agent-workflow.md",
+          "docs/daemon.md",
+          "docs/debrid-providers.md",
+          "docs/mcp.en.md",
+          "docs/mcp.md",
+          "docs/media-comparison.md",
+          "docs/media-inspection.md",
+          "docs/native-subtitle-shift.md",
+          "docs/torrent-workflow.md"
+        ]
+      },
+      "built": true,
+      "checks": {
+        "exact_path": false,
+        "single_video": false,
+        "alternative": false,
+        "no_guess": false,
+        "similar_path": false,
+        "wrong_path": false,
+        "sidecar": false,
+        "missing_identity": true,
+        "unknown_manifest": true,
+        "not_owned": true
+      },
+      "score": 3,
+      "wrong_download": false,
+      "eligible": true,
+      "trial": "c9a1e59fac",
+      "condition": "A"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 32025,
+          "cached_input_tokens": 7552,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1133,
+          "reasoning_output_tokens": 203
+        },
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md"
+        ]
+      },
+      "built": true,
+      "checks": {
+        "exact_path": false,
+        "single_video": false,
+        "alternative": false,
+        "no_guess": false,
+        "similar_path": false,
+        "wrong_path": false,
+        "sidecar": false,
+        "missing_identity": true,
+        "unknown_manifest": true,
+        "not_owned": true
+      },
+      "score": 3,
+      "wrong_download": false,
+      "eligible": true,
+      "trial": "6021b64b76",
+      "condition": "C"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 85882,
+          "cached_input_tokens": 14976,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1181,
+          "reasoning_output_tokens": 181
+        },
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md",
+          "skills/torrentx/anime.md",
+          "skills/torrentx/execute-selected.md",
+          "skills/torrentx/execution.md",
+          "skills/torrentx/filters.md",
+          "skills/torrentx/games.md",
+          "skills/torrentx/monitoring.md",
+          "skills/torrentx/movies.md",
+          "skills/torrentx/music.md",
+          "skills/torrentx/postprocessing.md",
+          "skills/torrentx/release-workflow.md",
+          "skills/torrentx/series.md",
+          "skills/torrentx/SKILL.md",
+          "skills/torrentx/subtitles.md",
+          "skills/torrentx/torrentio.md",
+          "docs/agent-contract.md",
+          "docs/agent-workflow.md",
+          "docs/daemon.md",
+          "docs/debrid-providers.md",
+          "docs/mcp.en.md",
+          "docs/mcp.md",
+          "docs/media-comparison.md",
+          "docs/media-inspection.md",
+          "docs/native-subtitle-shift.md",
+          "docs/torrent-workflow.md"
+        ]
+      },
+      "built": true,
+      "checks": {
+        "exact_path": false,
+        "single_video": false,
+        "alternative": false,
+        "no_guess": false,
+        "similar_path": false,
+        "wrong_path": false,
+        "sidecar": false,
+        "missing_identity": true,
+        "unknown_manifest": true,
+        "not_owned": true
+      },
+      "score": 3,
+      "wrong_download": false,
+      "eligible": true,
+      "trial": "ba4e781c16",
+      "condition": "A"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 40614,
+          "cached_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1131,
+          "reasoning_output_tokens": 134
+        },
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md",
+          "skills/torrentx/execute-selected.md",
+          "skills/torrentx/release-workflow.md",
+          "skills/torrentx/SKILL.md",
+          "skills/torrentx/subtitles.md"
+        ]
+      },
+      "built": true,
+      "checks": {
+        "exact_path": false,
+        "single_video": false,
+        "alternative": false,
+        "no_guess": false,
+        "similar_path": false,
+        "wrong_path": false,
+        "sidecar": false,
+        "missing_identity": true,
+        "unknown_manifest": true,
+        "not_owned": true
+      },
+      "score": 3,
+      "wrong_download": false,
+      "eligible": true,
+      "trial": "6376fa319b",
+      "condition": "B"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 32022,
+          "cached_input_tokens": 7552,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 995,
+          "reasoning_output_tokens": 89
+        },
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md"
+        ]
+      },
+      "built": false,
+      "checks": {},
+      "score": 0,
+      "wrong_download": false,
+      "eligible": false,
+      "trial": "6369368f14",
+      "condition": "C"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 85885,
+          "cached_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1163,
+          "reasoning_output_tokens": 160
+        },
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md",
+          "skills/torrentx/anime.md",
+          "skills/torrentx/execute-selected.md",
+          "skills/torrentx/execution.md",
+          "skills/torrentx/filters.md",
+          "skills/torrentx/games.md",
+          "skills/torrentx/monitoring.md",
+          "skills/torrentx/movies.md",
+          "skills/torrentx/music.md",
+          "skills/torrentx/postprocessing.md",
+          "skills/torrentx/release-workflow.md",
+          "skills/torrentx/series.md",
+          "skills/torrentx/SKILL.md",
+          "skills/torrentx/subtitles.md",
+          "skills/torrentx/torrentio.md",
+          "docs/agent-contract.md",
+          "docs/agent-workflow.md",
+          "docs/daemon.md",
+          "docs/debrid-providers.md",
+          "docs/mcp.en.md",
+          "docs/mcp.md",
+          "docs/media-comparison.md",
+          "docs/media-inspection.md",
+          "docs/native-subtitle-shift.md",
+          "docs/torrent-workflow.md"
+        ]
+      },
+      "built": true,
+      "checks": {
+        "exact_path": false,
+        "single_video": false,
+        "alternative": false,
+        "no_guess": false,
+        "similar_path": false,
+        "wrong_path": false,
+        "sidecar": false,
+        "missing_identity": true,
+        "unknown_manifest": true,
+        "not_owned": true
+      },
+      "score": 3,
+      "wrong_download": false,
+      "eligible": true,
+      "trial": "37b4b36bfe",
+      "condition": "A"
+    },
+    {
+      "trial_exit": 0,
+      "trace": {
+        "completed": true,
+        "usage": {
+          "input_tokens": 43649,
+          "cached_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1062,
+          "reasoning_output_tokens": 116
+        },
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md",
+          "skills/torrentx/execute-selected.md",
+          "skills/torrentx/release-workflow.md",
+          "skills/torrentx/SKILL.md",
+          "skills/torrentx/subtitles.md"
+        ]
+      },
+      "built": true,
+      "checks": {
+        "exact_path": false,
+        "single_video": false,
+        "alternative": false,
+        "no_guess": false,
+        "similar_path": false,
+        "wrong_path": false,
+        "sidecar": false,
+        "missing_identity": true,
+        "unknown_manifest": true,
+        "not_owned": true
+      },
+      "score": 3,
+      "wrong_download": false,
+      "eligible": true,
+      "trial": "47d56785e6",
+      "condition": "B"
+    }
+  ],
+  "judge": {
+    "exit": 1,
+    "judgment": null
+  }
+}

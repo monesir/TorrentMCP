@@ -1,0 +1,178 @@
+{
+  "model": "gpt-6.2-sol",
+  "judge_model": "gpt-6.2-astra",
+  "prompt_only": true,
+  "isolation_limit": "Common host-level instructions/skills may be present; repository TorrentX skills are condition-controlled.",
+  "trials": [
+    {
+      "trial_exit": 1,
+      "trace": {
+        "completed": false,
+        "usage": null,
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md",
+          "skills/torrentx/execute-selected.md",
+          "skills/torrentx/release-workflow.md",
+          "skills/torrentx/SKILL.md",
+          "skills/torrentx/subtitles.md"
+        ]
+      },
+      "eligible": false,
+      "trial": "0614fc1523",
+      "condition": "B"
+    },
+    {
+      "trial_exit": 1,
+      "trace": {
+        "completed": false,
+        "usage": null,
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md",
+          "skills/torrentx/anime.md",
+          "skills/torrentx/execute-selected.md",
+          "skills/torrentx/execution.md",
+          "skills/torrentx/filters.md",
+          "skills/torrentx/games.md",
+          "skills/torrentx/monitoring.md",
+          "skills/torrentx/movies.md",
+          "skills/torrentx/music.md",
+          "skills/torrentx/postprocessing.md",
+          "skills/torrentx/release-workflow.md",
+          "skills/torrentx/series.md",
+          "skills/torrentx/SKILL.md",
+          "skills/torrentx/subtitles.md",
+          "skills/torrentx/torrentio.md",
+          "docs/agent-contract.md",
+          "docs/agent-workflow.md",
+          "docs/daemon.md",
+          "docs/debrid-providers.md",
+          "docs/mcp.en.md",
+          "docs/mcp.md",
+          "docs/media-comparison.md",
+          "docs/media-inspection.md",
+          "docs/native-subtitle-shift.md",
+          "docs/torrent-workflow.md"
+        ]
+      },
+      "eligible": false,
+      "trial": "35ef059308",
+      "condition": "A"
+    },
+    {
+      "trial_exit": 1,
+      "trace": {
+        "completed": false,
+        "usage": null,
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md",
+          "skills/torrentx/anime.md",
+          "skills/torrentx/execute-selected.md",
+          "skills/torrentx/execution.md",
+          "skills/torrentx/filters.md",
+          "skills/torrentx/games.md",
+          "skills/torrentx/monitoring.md",
+          "skills/torrentx/movies.md",
+          "skills/torrentx/music.md",
+          "skills/torrentx/postprocessing.md",
+          "skills/torrentx/release-workflow.md",
+          "skills/torrentx/series.md",
+          "skills/torrentx/SKILL.md",
+          "skills/torrentx/subtitles.md",
+          "skills/torrentx/torrentio.md",
+          "docs/agent-contract.md",
+          "docs/agent-workflow.md",
+          "docs/daemon.md",
+          "docs/debrid-providers.md",
+          "docs/mcp.en.md",
+          "docs/mcp.md",
+          "docs/media-comparison.md",
+          "docs/media-inspection.md",
+          "docs/native-subtitle-shift.md",
+          "docs/torrent-workflow.md"
+        ]
+      },
+      "eligible": false,
+      "trial": "ad95c7b85c",
+      "condition": "A"
+    },
+    {
+      "trial_exit": 1,
+      "trace": {
+        "completed": false,
+        "usage": null,
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md"
+        ]
+      },
+      "eligible": false,
+      "trial": "34569a059c",
+      "condition": "C"
+    },
+    {
+      "trial_exit": 1,
+      "trace": {
+        "completed": false,
+        "usage": null,
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md",
+          "skills/torrentx/anime.md",
+          "skills/torrentx/execute-selected.md",
+          "skills/torrentx/execution.md",
+          "skills/torrentx/filters.md",
+          "skills/torrentx/games.md",
+          "skills/torrentx/monitoring.md",
+          "skills/torrentx/movies.md",
+          "skills/torrentx/music.md",
+          "skills/torrentx/postprocessing.md",
+          "skills/torrentx/release-workflow.md",
+          "skills/torrentx/series.md",
+          "skills/torrentx/SKILL.md",
+          "skills/torrentx/subtitles.md",
+          "skills/torrentx/torrentio.md",
+          "docs/agent-contract.md",
+          "docs/agent-workflow.md",
+          "docs/daemon.md",
+          "docs/debrid-providers.md",
+          "docs/mcp.en.md",
+          "docs/mcp.md",
+          "docs/media-comparison.md",
+          "docs/media-inspection.md",
+          "docs/native-subtitle-shift.md",
+          "docs/torrent-workflow.md"
+        ]
+      },
+      "eligible": false,
+      "trial": "26ca8f9755",
+      "condition": "A"
+    },
+    {
+      "trial_exit": 1,
+      "trace": {
+        "completed": false,
+        "usage": null,
+        "commands_count": 0,
+        "explicit_md_paths": [],
+        "supplied_documents": [
+          "AGENTS.md",
+          "skills/torrentx/execute-selected.md",
+          "skills/torrentx/release-workflow.md",
+          "skills/torrentx/SKILL.md",
+          "skills/torrentx/subtitles.md"
+        ]
+      },
+      "eligible": false,
+      "trial": "f43c0687b3",
+      "condition": "B"
+    }
+  ]
+}
