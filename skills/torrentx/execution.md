@@ -119,8 +119,8 @@ provider identity when ready. `needs_selection` returns the exact file manifest.
 Real-Debrid currently fetch the whole cloud torrent before local file selection.
 EasyDebrid's documented API supports cached sources only: a cache miss returns
 `cache_miss` with `asynchronous_transfer:false`, never invented progress. Its
-transfer ID is a local opaque source identity. See
-[provider contracts](../../docs/debrid-providers.md) for API references and limits.
+transfer ID is a local opaque source identity. The project repository's
+`docs/debrid-providers.md` lists API references and limits.
 
 `download.client` is `auto`, `aria2`, `qbittorrent`, `idm`, or `fdm`.
 `auto` delegates a P2P magnet to qBittorrent, and a direct URL to the configured
