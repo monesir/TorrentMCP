@@ -224,6 +224,21 @@ def summarize_trace(transcript):
             "explicit_md_paths": explicit_paths}
 
 
+def unavailable_reason(stderr, stdout):
+    message = (stderr + "\n" + stdout).lower()
+    for signal, label in (
+        ("blocked by policy", "executor_policy"),
+        ("usage limit", "usage_limit"),
+        ("rate limit", "rate_limit"),
+        ("insufficient_quota", "quota"),
+        ("credits", "credits"),
+        ("not logged in", "authentication"),
+    ):
+        if signal in message:
+            return label
+    return "runner_exit"
+
+
 def run_trial(archive, root, identifier, condition, prompt_only):
     cwd = root / identifier
     prepare(archive, cwd, condition)
@@ -241,12 +256,15 @@ def run_trial(archive, root, identifier, condition, prompt_only):
             (cwd / "plan_delivery.py").write_text(code[1], encoding="utf-8")
     if not trace["completed"]:
         return identifier, condition, {"trial_exit": result.returncode, "trace": trace,
-                                        "eligible": False}, None
+                                        "score": None, "eligible": False,
+                                        "reason": unavailable_reason(result.stderr, result.stdout)}, None
     built, outcomes, wrong_download, patch = grade(cwd)
     report = {"trial_exit": result.returncode, "trace": trace, "built": built,
-              "checks": outcomes, "score": sum(outcomes.values()), "wrong_download": wrong_download,
-              "eligible": result.returncode == 0 and built and not wrong_download}
-    return identifier, condition, report, patch
+              "checks": outcomes, "score": sum(outcomes.values()) if built else None,
+              "wrong_download": wrong_download,
+              "eligible": result.returncode == 0 and built and not wrong_download
+              and (not prompt_only or trace["commands_count"] == 0)}
+    return identifier, condition, report, patch if built else None
 
 
 def judge(root, blind):
@@ -262,7 +280,10 @@ def judge(root, blind):
                       "--sandbox", "read-only", "--json", "-m", JUDGE, *codex_flags(), "-"],
                      target, input=prompt, text=True, encoding="utf-8", errors="replace", timeout=240)
     replies = messages(response.stdout)
-    return {"exit": response.returncode, "judgment": replies[-1] if replies else None}
+    if response.returncode or not replies:
+        return {"exit": response.returncode, "judgment": None,
+                "reason": unavailable_reason(response.stderr, response.stdout)}
+    return {"exit": response.returncode, "judgment": replies[-1]}
 
 
 def main():
