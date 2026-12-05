@@ -7,3 +7,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate request examples and packaged guide links
         run: cargo test --locked --test agent_examples --test agent_guides
+      - name: Verify the search-to-download handoff
+        run: cargo test --locked --lib searches_one_read_only_snapshot_and_attaches_only_exact_candidate_evidence

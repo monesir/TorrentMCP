@@ -1130,6 +1130,23 @@ mod tests {
         assert_eq!(evidence["files"], json!([{"id":"2","path":"Show/S02E02.mkv","size_bytes":200,"selected":true}]));
         assert_eq!(evidence["episode_filter"]["uncertain_videos"], 1);
         assert!(!evidence.to_string().contains("private"));
+        #[cfg(windows)]
+        {
+            use super::super::direct_download::{Reference, Request};
+            let mut search = json!({"results":[{"eligibility":"eligible",
+                "reference":{"kind":"magnet","uri":format!("magnet:?xt=urn:btih:{hash}"),"info_hash_v1":hash}
+            }]});
+            attach_owned_episode_files(&mut search, filter, Ok(snapshot.clone()));
+            let owned = &search["results"][0]["owned_episode_files"];
+            let arguments = json!({"reference":owned["reference"],
+                "selection":{"paths":[owned["files"][0]["path"]]},
+                "download":{"output_dir":r"C:\Videos"}
+            });
+            let direct = Request::parse(&arguments).expect("native download accepts the search receipt");
+            assert!(matches!(direct.reference, Reference::Cloud { service: "torbox", id: "22" }));
+            assert_eq!(direct.paths.unwrap()[0], "Show/S02E02.mkv");
+            assert_eq!(direct.client, "auto");
+        }
         assert_eq!(search_episode_files(&snapshot, other_hash, filter), json!({"state":"use_provider_files"}));
         assert_eq!(search_episode_files(&snapshot, "unknown", filter), json!({"state":"not_observed"}));
 
