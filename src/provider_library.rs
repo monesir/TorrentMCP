@@ -73,9 +73,14 @@ pub(crate) fn is_v1_hash(hash: &str) -> bool {
 }
 
 pub(crate) async fn authorization() -> Result<HeaderValue, Error> {
-    let dir = std::env::var_os("TORRENTX_CONFIG_DIR")
+    authorization_in(None).await
+}
+
+pub(crate) async fn authorization_in(profile: Option<&std::path::Path>) -> Result<HeaderValue, Error> {
+    let dir = profile.map(std::path::Path::to_path_buf)
+        .or_else(|| std::env::var_os("TORRENTX_CONFIG_DIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::home_dir().map(|home| home.join(".gemini/config")))
+        .or_else(|| std::env::home_dir().map(|home| home.join(".gemini/config"))))
         .ok_or("torbox_not_configured")?;
     let file = tokio::fs::File::open(dir.join("debrid.json"))
         .await

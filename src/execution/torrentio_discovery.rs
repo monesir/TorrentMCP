@@ -5,7 +5,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_perc
 use regex::Regex;
 use reqwest::Url;
 use serde_json::{Value, json};
-use std::{io::Read, path::Path, sync::LazyLock};
+use std::{collections::HashMap, io::Read, path::Path, sync::LazyLock};
 use tokio_util::sync::CancellationToken;
 
 const OPERATION: &str = "torrentio_streams";
@@ -25,6 +25,160 @@ static CACHE_LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[[^\]]+\+\
 static SIZE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"💾\s*([0-9]+)(?:\.([0-9]{1,2}))?\s*(B|kB|MB|GB|TB)\b").unwrap());
 static SEEDERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"👤\s*([0-9]+)\b").unwrap());
+
+pub(super) async fn discover_indexers(
+    mut args: Value,
+    profile: Option<&Path>,
+    cancel: &CancellationToken,
+) -> Value {
+    let indexers = args.as_object_mut().expect("validated arguments").remove("indexers");
+    let Some(indexers) = indexers else {
+        unreachable!("combined discovery requires indexers");
+    };
+    let Some(names) = indexers.as_array().filter(|items| {
+        (1..=2).contains(&items.len()) && items.iter().all(|item| {
+            matches!(item.as_str(), Some("torrentio" | "torrentsdb"))
+        }) && (items.len() == 1 || items[0] != items[1])
+    }) else {
+        return registry::response(OPERATION, Err(registry::invalid("Choose distinct indexers: torrentio, torrentsdb")));
+    };
+    let (Ok((media_type, id)), Ok(limit)) = (catalog_identity(&args), limit(&args)) else {
+        return registry::response(OPERATION, Err(registry::invalid("Supply a valid catalog ID and limit")));
+    };
+    let selected = |name: &str| names.iter().any(|value| value == name);
+    if !selected("torrentio") && !args["providers"].is_null() {
+        return registry::response(OPERATION, Err(registry::invalid("providers only applies to Torrentio")));
+    }
+    let torrentsdb = async {
+        if !selected("torrentsdb") {
+            return None;
+        }
+        Some(discover_public_db(media_type, id, limit, cancel).await)
+    };
+    let torrentio = async {
+        if !selected("torrentio") {
+            return None;
+        }
+        Some(discover(args.clone(), true, profile, cancel).await)
+    };
+    let (torrentio, torrentsdb) = tokio::join!(torrentio, torrentsdb);
+    if cancel.is_cancelled() {
+        return json!({"state":"cancelled"});
+    }
+    merge_indexers(media_type, id, [("torrentio", torrentio), ("torrentsdb", torrentsdb)])
+}
+
+async fn discover_public_db(
+    media_type: &str, id: &str, limit: usize, cancel: &CancellationToken,
+) -> Value {
+    let route = if media_type == "anime" { "series" } else { media_type };
+    let mut url = Url::parse("https://torrentsdb.com/").expect("fixed indexer");
+    url.set_path(&format!("/stream/{route}/{id}.json"));
+    let plan = Discovery { url, media_type: media_type.into(), identifier: id.into(), limit };
+    let result = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return json!({"state":"cancelled"}),
+        result = fetch(plan.url.clone()) => result,
+    };
+    match result {
+        Ok((200, bytes)) => {
+            let token = cancel.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut body: Value = serde_json::from_slice(&bytes)
+                    .map_err(|_| registry::network("Invalid TorrentsDB response"))?;
+                if let Some(rows) = body["streams"].as_array_mut() {
+                    for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+                        // Public TorrentsDB only supplies P2P. Never register its resolver URLs.
+                        if row.get("url").is_some_and(|url| !url.is_null() && url != "") {
+                            row.remove("url");
+                            row.remove("infoHash");
+                        } else if !row.contains_key("fileIdx") && let Some(index) = row.remove("fileIndex") {
+                            row.insert("fileIdx".into(), index);
+                        }
+                    }
+                }
+                plan.parse(body, true, &token)
+            }).await.ok().and_then(Result::ok)
+                .unwrap_or_else(|| json!({"state":"failed","error":{"code":"invalid_catalog"}}))
+        }
+        Ok((status, _)) => json!({"state":"failed","error":{"code":"indexer_http_error","http_status":status}}),
+        Err(_) => json!({"state":"failed","error":{"code":"indexer_unavailable"}}),
+    }
+}
+
+fn merge_indexers(
+    media_type: &str,
+    id: &str,
+    inputs: [(&str, Option<Value>); 2],
+) -> Value {
+    let mut indexers = serde_json::Map::new();
+    let mut observations = HashMap::<(String, u64), Vec<Value>>::new();
+    let mut rows = Vec::new();
+    let mut skipped = 0;
+    let mut total = 0;
+    let mut completed = 0;
+    for (indexer, response) in inputs {
+        let Some(mut response) = response else { continue };
+        total += response["total"].as_u64().unwrap_or(0);
+        skipped += response["skipped"].as_u64().unwrap_or(0);
+        indexers.insert(indexer.into(), json!({
+            "state":response["state"],"total":response["total"],"skipped":response["skipped"],
+            "error":response["error"]
+        }));
+        if response["state"] != "completed" {
+            continue;
+        }
+        completed += 1;
+        let Value::Array(candidates) = response["streams"].take() else { continue };
+        for (position, candidate) in candidates.into_iter().enumerate() {
+            let stream = &candidate["stream"];
+            let source = json!({"indexer":indexer,"transport":stream["transport"],
+                "service":stream["service"],"cache_status":stream["cache_status"]});
+            let key = exact_file(stream);
+            if let Some(key) = key.as_ref() {
+                let sources = observations.entry(key.clone()).or_default();
+                if !sources.contains(&source) {
+                    sources.push(source.clone());
+                }
+            }
+            rows.push((position, candidate, key, source));
+        }
+    }
+    // Keep distinct delivery methods for the same exact file. Collapse repeated
+    // public listings only when their hash and file index both agree.
+    let mut public_files = std::collections::HashSet::new();
+    // Interleave the indexers' original ordering before the display limit.
+    rows.sort_by_key(|row| row.0);
+    let streams = rows.into_iter().filter_map(|(_, mut candidate, key, source)| {
+        let stream = &mut candidate["stream"];
+        if let Some(key) = key {
+            if stream["transport"] == "p2p" && !public_files.insert(key.clone()) {
+                return None;
+            }
+            stream["sources"] = json!(observations[&key]);
+        } else {
+            stream["sources"] = json!([source]);
+        }
+        Some(candidate)
+    }).collect::<Vec<_>>();
+    let partial = completed > 0 && completed < indexers.len();
+    json!({"state":if completed > 0 {"completed"} else {"failed"},"partial":partial,
+        "media_type":media_type,"id":id,"total":total,"skipped":skipped,"indexers":indexers,
+        "merged_count":streams.len(),"streams":streams,
+        "error":if completed == 0 {json!({"code":"all_indexers_failed"})} else {Value::Null}})
+}
+
+pub(super) fn combined_metadata(data: &Value, metadata: &mut Value) {
+    if let Some(indexers) = data.get("indexers") {
+        metadata["indexers"] = indexers.clone();
+        metadata["partial"] = data["partial"].clone();
+        metadata["merged_count"] = data["merged_count"].clone();
+    }
+}
+
+fn exact_file(stream: &Value) -> Option<(String, u64)> {
+    Some((stream["info_hash_v1"].as_str()?.to_owned(), stream["file_index"].as_u64()?))
+}
 
 pub(super) async fn discover(
     arguments: Value,
@@ -111,24 +265,7 @@ impl Discovery {
         {
             return Err(registry::invalid("Unknown torrentio_streams fields"));
         }
-        let media_type = args["media_type"]
-            .as_str()
-            .filter(|kind| ["movie", "series", "anime"].contains(kind));
-        let (Some(media_type), Some(identifier)) = (media_type, args["id"].as_str()) else {
-            return Err(registry::invalid(
-                "Supply media_type and an exact IMDb or Kitsu id",
-            ));
-        };
-        let pattern = if media_type == "movie" {
-            &*MOVIE_ID
-        } else {
-            &*SERIES_ID
-        };
-        if !pattern.is_match(identifier) || identifier.len() > 1024 {
-            return Err(registry::invalid(
-                "Use tt123 for a movie, tt123:season:episode for a series, or kitsu:123[:episode] for anime",
-            ));
-        }
+        let (media_type, identifier) = catalog_identity(args)?;
         let limit = limit(args)?;
         let url = discovery_url(
             &manifest(profile)?,
@@ -180,6 +317,18 @@ impl Discovery {
             "streams": records, "verified_streams":false
         }))
     }
+}
+
+fn catalog_identity(args: &Value) -> registry::RegistryResult<(&str, &str)> {
+    let kind = args["media_type"].as_str().filter(|kind| ["movie", "series", "anime"].contains(kind));
+    let (Some(kind), Some(id)) = (kind, args["id"].as_str()) else {
+        return Err(registry::invalid("Supply media_type and an exact IMDb or Kitsu id"));
+    };
+    let pattern = if kind == "movie" { &*MOVIE_ID } else { &*SERIES_ID };
+    if !pattern.is_match(id) || id.len() > 1024 {
+        return Err(registry::invalid("Use tt123 for a movie, tt123:season:episode for a series, or kitsu:123[:episode] for anime"));
+    }
+    Ok((kind, id))
 }
 
 fn read_config(path: &Path) -> registry::RegistryResult<Value> {
@@ -491,6 +640,42 @@ fn sidecars(raw: &Value, video_hash: &str) -> Vec<Value> {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn combined_catalog_preserves_exact_provenance_and_separate_files() {
+        let profile = tempfile::tempdir().unwrap();
+        let plan = Discovery::prepare(&json!({"media_type":"movie","id":"tt123","limit":1}), profile.path()).unwrap();
+        let hash = "a".repeat(40);
+        let parse = |streams| plan.parse(json!({"streams":streams}), true, &CancellationToken::new()).unwrap();
+        let first = parse(json!([
+            {"title":"First","infoHash":hash,"fileIdx":0},
+            {"title":"Pack without index","infoHash":hash}
+        ]));
+        let second = parse(json!([
+            {"title":"Same file","infoHash":hash,"fileIdx":0},
+            {"title":"Different file","infoHash":hash,"fileIdx":1},
+            {"title":"Other unindexed listing","infoHash":hash}
+        ]));
+        let combined = merge_indexers("movie","tt123",[("torrentio",Some(first)),("torrentsdb",Some(second))]);
+        let rows = combined["streams"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0]["stream"]["sources"][0]["indexer"], "torrentio");
+        assert_eq!(rows[0]["stream"]["sources"][1]["indexer"], "torrentsdb");
+        assert_eq!(rows[0]["stream"]["sources"][1]["cache_status"], "unknown");
+        assert_eq!(rows[2]["stream"]["file_index"], 1);
+        assert_eq!(rows[2]["stream"]["sources"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_indexer_error_preserves_the_other_catalog() {
+        let combined = merge_indexers("movie","tt123",[
+            ("torrentio",Some(json!({"state":"failed","error":{"code":"fixture"}}))),
+            ("torrentsdb",Some(json!({"state":"completed","streams":[]})))
+        ]);
+        assert_eq!(combined["state"], "completed");
+        assert_eq!(combined["partial"], true);
+        assert_eq!(combined["indexers"]["torrentio"]["error"]["code"], "fixture");
+    }
 
     #[test]
     fn matches_python_stream_records() {
