@@ -331,6 +331,54 @@ pub(crate) async fn call(args: Value, cancel: CancellationToken) -> Value {
     report(&request, &hashes, matches)
 }
 
+pub(crate) async fn annotate_streams(
+    registration: &mut Value,
+    profile: Option<&std::path::Path>,
+    cancel: CancellationToken,
+) {
+    let Some(rows) = registration["streams"].as_array_mut() else { return };
+    if rows.is_empty() {
+        return;
+    }
+    let mut hashes = HashSet::new();
+    for hash in rows.iter().filter_map(|row| row["stream"]["info_hash_v1"].as_str()) {
+        if hashes.len() == MAX_CANDIDATES {
+            break;
+        }
+        hashes.insert(hash.to_owned());
+    }
+    let unique = hashes.iter().map(String::as_str).collect();
+    let matches = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err("cancelled"),
+        result = async {
+            let auth = crate::provider_library::authorization_in(profile).await?;
+            get_sizes(http_client()?, ENDPOINT, auth, &unique).await
+        } => result,
+    };
+    let mut checked = 0;
+    for row in rows {
+        let hash = row["stream"]["info_hash_v1"].as_str().unwrap_or_default();
+        let status = if hashes.contains(hash) {
+            match &matches {
+                Ok(cached) => {
+                    checked += 1;
+                    if cached.contains_key(hash) { "cached" } else { "not_cached" }
+                }
+                Err(_) => "unknown",
+            }
+        } else {
+            "not_checked"
+        };
+        row["stream"]["torbox_cache"] = json!({
+            "status":status,"scope":"torrent","evidence_source":"torbox_checkcached"
+        });
+    }
+    registration["metadata"]["torbox_cache_check"] = json!({
+        "checked_streams":checked,"requested_hashes":hashes.len(),"error":matches.err()
+    });
+}
+
 pub(crate) fn schema() -> Value {
     let index = json!({"type":"integer","minimum":0,"maximum":u32::MAX});
     json!({"type":"object","properties":{

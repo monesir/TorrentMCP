@@ -79,6 +79,10 @@ fn register_in(
                     "skipped",
                     "limited",
                     "filter_summary",
+                    "indexers",
+                    "partial",
+                    "merged_count",
+                    "torbox_cache_check",
                 ]
                 .contains(&key.as_str())
             })

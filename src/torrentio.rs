@@ -252,10 +252,14 @@ pub(crate) fn filter_candidates(
         selected.push(json!({"stream":stream,"url":candidate["url"]}));
     }
     summary.returned = selected.len();
-    Ok(
-        json!({"schema_version":1,"operation":"register_streams","streams":selected,
-        "metadata":{"media_type":data["media_type"],"id":data["id"],"total":data["total"],"skipped":data["skipped"],"limited":summary.matched>summary.returned,"filter_summary":summary}}),
-    )
+    let mut registration = json!({"schema_version":1,"operation":"register_streams","streams":selected,
+        "metadata":{"media_type":data["media_type"],"id":data["id"],"total":data["total"],"skipped":data["skipped"],"limited":summary.matched>summary.returned,"filter_summary":summary}});
+    if let Some(indexers) = data.get("indexers") {
+        registration["metadata"]["indexers"] = indexers.clone();
+        registration["metadata"]["partial"] = data["partial"].clone();
+        registration["metadata"]["merged_count"] = data["merged_count"].clone();
+    }
+    Ok(registration)
 }
 
 #[cfg(test)]

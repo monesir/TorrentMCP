@@ -343,6 +343,11 @@ impl ExecutionBridge {
         }
         let object = arguments.as_object_mut().expect("validated arguments object");
         if tool == "torrentio_streams" {
+            let verify_cache = match object.remove("verify_torbox_cache") {
+                None => false,
+                Some(Value::Bool(value)) => value,
+                _ => return failure("invalid_request", "verify_torbox_cache must be boolean"),
+            };
             let filters = match object.remove("filters").map(crate::torrentio::TorrentioFilters::parse).transpose() {
                 Ok(value) => value,
                 Err(error) => return failure("invalid_request", &error.to_string()),
@@ -357,8 +362,12 @@ impl ExecutionBridge {
                 Err((_, message)) if filters.is_some() => return failure("invalid_request", message),
                 Err(error) => return torrentio_registry::response(tool, Err(error)),
             };
-            let data = Box::pin(torrentio_discovery::discover(arguments, filters.is_some(), stream_profile, &cancel)).await;
-            return self.finish_torrentio_discovery(data, filters, limit, cancel, stream_profile).await;
+            let data = if arguments.get("indexers").is_some() {
+                Box::pin(torrentio_discovery::discover_indexers(arguments, stream_profile, &cancel)).await
+            } else {
+                Box::pin(torrentio_discovery::discover(arguments, filters.is_some(), stream_profile, &cancel)).await
+            };
+            return self.finish_torrentio_discovery(data, filters, limit, cancel, stream_profile, verify_cache).await;
         }
         if tool == "subtitle_sync" {
             let started = Instant::now();
@@ -509,11 +518,12 @@ impl ExecutionBridge {
         limit: usize,
         cancel: CancellationToken,
         profile: Option<&Path>,
+        verify_cache: bool,
     ) -> Value {
         if data["state"] != "completed" {
             return data;
         }
-        let registration = if let Some(filters) = filters {
+        let mut registration = if let Some(filters) = filters {
             let signal = cancel.clone();
             match tokio::task::spawn_blocking(move || crate::torrentio::filter_candidates(data, filters, limit, signal)).await {
                 Ok(Ok(value)) => value,
@@ -522,12 +532,25 @@ impl ExecutionBridge {
             }
         } else {
             let mut data = data;
-            let streams = data["streams"].take();
-            json!({"streams":streams, "metadata":{
+            let mut streams = data["streams"].take();
+            let limited = if data.get("indexers").is_some() {
+                let rows = streams.as_array_mut().expect("combined discovery yields an array");
+                let capped = rows.len() > limit;
+                rows.truncate(limit);
+                json!(capped)
+            } else {
+                data["limited"].clone()
+            };
+            let mut registration = json!({"streams":streams, "metadata":{
                 "media_type":data["media_type"],"id":data["id"],"total":data["total"],
-                "skipped":data["skipped"],"limited":data["limited"]
-            }})
+                "skipped":data["skipped"],"limited":limited
+            }});
+            torrentio_discovery::combined_metadata(&data, &mut registration["metadata"]);
+            registration
         };
+        if verify_cache {
+            crate::torbox_cache::annotate_streams(&mut registration, profile, cancel.clone()).await;
+        }
         Box::pin(torrentio_registry::register(registration, cancel, profile.map(Path::to_path_buf))).await
     }
 
@@ -874,8 +897,8 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "torrentio_streams",
-            "List Torrentio releases for an exact IMDb/Kitsu identity. Optional local torrentio.json supplies the configured manifest with selected sources/debrid. Returns opaque stream IDs, P2P references and cache claims, never verified media tracks. Does not resolve stream URLs or enqueue downloads.",
-            json!({"media_type":{"type":"string","enum":["movie","series","anime"]},"id":{"type":"string","description":"tt123 for a movie; tt123:season:episode for a series; kitsu:123[:episode] for anime"},"limit":{"type":"integer","minimum":1,"maximum":200,"default":30},"providers":{"type":"array","items":{"type":"string"},"description":"Optional Torrentio source IDs; narrows the sources enabled in your local manifest"},"filters":crate::torrentio::filter_schema()}),
+            "List releases for an exact IMDb/Kitsu identity. Set indexers to [torrentio,torrentsdb] for a combined list with source provenance and cache claims per exact file. Torrentio uses its local manifest; TorrentsDB uses its public P2P catalog. Optionally verify TorBox cache directly by torrent hash. Choose the exact release yourself. No stream resolution, provider additions, or downloads.",
+            json!({"media_type":{"type":"string","enum":["movie","series","anime"]},"id":{"type":"string","description":"tt123 for a movie; tt123:season:episode for a series; kitsu:123[:episode] for anime"},"limit":{"type":"integer","minimum":1,"maximum":200,"default":30},"providers":{"type":"array","items":{"type":"string"},"description":"Optional Torrentio source IDs; narrows the sources enabled in your local manifest"},"indexers":{"type":"array","minItems":1,"maxItems":2,"uniqueItems":true,"items":{"enum":["torrentio","torrentsdb"]},"default":["torrentio"]},"verify_torbox_cache":{"type":"boolean","default":false,"description":"Direct read-only lookup of up to 80 distinct returned torrent hashes using the local TorBox configuration. Separate from addon cache claims and cached_only."},"filters":crate::torrentio::filter_schema()}),
             vec!["media_type", "id"],
         ),
         (
@@ -1201,7 +1224,7 @@ print(json.dumps(pending))
         let cancel = CancellationToken::new();
         let data = torrentio_discovery::Discovery::prepare(&request, &config).unwrap().parse(body, true, &cancel).unwrap();
         let filters = crate::torrentio::TorrentioFilters::parse(json!({"cached_only":true,"services":["torbox"],"formats":["remux"],"release_sources":["bluray"],"size":{"gt":"20GB"}})).unwrap();
-        let value = bridge.finish_torrentio_discovery(data, Some(filters), 1, cancel, Some(&config)).await;
+        let value = bridge.finish_torrentio_discovery(data, Some(filters), 1, cancel, Some(&config), false).await;
         assert_eq!(value["state"], "completed", "{value}");
         assert_eq!(value["operation"], "torrentio_streams");
         assert_eq!(value["streams"][0]["file_index"], 3);
