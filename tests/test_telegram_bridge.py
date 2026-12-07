@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/torrentx"))
-from telegram_agent import AgentError, Antigravity, TOKEN_ENV
+from telegram_agent import AgentError, Antigravity, CliHarness, TOKEN_ENV
 from telegram_bridge import AgentWorker, Cursor, ReplyWorker, Telegram, TelegramError, handle, listen
 from telegram_inbox import Inbox, InboxInUse, PER_ACCOUNT_LIMIT, QUEUE_TTL
 
@@ -43,6 +43,56 @@ class BridgeTests(unittest.TestCase):
         self.agent.ask.assert_called_once_with(9, message["message"]["text"], self.cursor)
         self.out.send.assert_called_once_with(9, 2, "أُرسل الطلب إلى المحمّل")
         self.assertEqual(self.cursor.offset(), 42)
+
+    def test_headless_harness_round_trip_records_and_resumes_each_session(self):
+        samples = {
+            "codex": [{"type":"thread.started","thread_id":"codex-session"},
+                      {"type":"item.completed","item":{"type":"agent_message","text":"نعم"}},
+                      {"type":"turn.completed"}],
+            "claude": [{"type":"result","subtype":"success","session_id":"claude-session","result":"نعم"}],
+            "opencode": [{"type":"text","sessionID":"opencode-session","part":{"text":"نعم"}}],
+            "runner": [{"version":1,"status":"completed","session_id":"runner-session","reply":"نعم"}],
+        }
+        for kind, events in samples.items():
+            with self.subTest(kind=kind):
+                harness = CliHarness(kind, Path("agent.exe"), self.database.parent, 30, "sample-model")
+
+                def run(command, *, input, stdout, env, **kwargs):
+                    self.assertNotIn(TOKEN_ENV, env)
+                    self.assertNotIn("TORRENTX_TMDB_TOKEN", env)
+                    stdout.write(b"\n".join(json.dumps(event, ensure_ascii=False).encode() for event in events))
+                    return Mock(returncode=0)
+
+                with patch.dict(os.environ, {TOKEN_ENV:"fixture", "TORRENTX_TMDB_TOKEN":"fixture"}):
+                    with patch("telegram_agent.subprocess.run", side_effect=run) as process:
+                        prompt = "--model ; نص المستخدم"
+                        self.assertEqual(harness.ask(9, prompt, self.cursor), "نعم")
+                        self.assertEqual(harness.ask(9, prompt, Cursor(self.database)), "نعم")
+                        call = process.call_args
+                        if kind == "runner":
+                            request = json.loads(call.kwargs["input"])
+                            self.assertEqual(request["session_id"], "runner-session")
+                            self.assertEqual(request["prompt"], prompt)
+                        else:
+                            self.assertIn(kind + "-session", call.args[0])
+                            if kind == "opencode":
+                                self.assertEqual(call.args[0][-2:], ["--", prompt])
+                            else:
+                                self.assertEqual(call.kwargs["input"], prompt.encode())
+                self.assertIsNone(self.cursor.session(10, harness.scope))
+                self.assertIsNone(self.cursor.session(9))
+                self.assertEqual(self.cursor.session(9, harness.scope), kind + "-session")
+        self.assertTrue(handle(update(text="/new"), {9}, self.cursor, self.agent, self.out))
+        self.assertIsNone(self.cursor.session(9, harness.scope))
+
+    def test_attachment_notice_does_not_open_file_or_run_agent(self):
+        message = update()
+        del message["message"]["text"]
+        message["message"]["document"] = {"file_id": "fixture"}
+        self.assertTrue(handle(message, {9}, self.cursor, self.agent, self.out))
+        self.assertFalse(handle(message, {9}, self.cursor, self.agent, self.out))
+        self.assertIn("المرفقات", self.out.send.call_args.args[2])
+        self.agent.ask.assert_not_called()
 
     def test_rejects_unknown_sender_and_group_even_for_owner(self):
         self.assertFalse(handle(update(sender=7), {9}, self.cursor, self.agent, self.out))

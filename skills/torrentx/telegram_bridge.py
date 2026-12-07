@@ -1,4 +1,4 @@
-"""Run the private TorrentX Telegram bridge using the Antigravity CLI."""
+"""Run the private TorrentX Telegram bridge."""
 import argparse
 from contextlib import closing
 import hashlib
@@ -19,7 +19,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from telegram_agent import AgentError, Antigravity, TOKEN_ENV
+from telegram_agent import AgentError, Antigravity, CliHarness, HARNESSES, TOKEN_ENV
 from telegram_inbox import Inbox, InboxInUse
 
 
@@ -141,6 +141,9 @@ class Cursor:
             db.execute("INSERT OR IGNORE INTO cursor VALUES (1, 0, 0)")
             db.execute("CREATE TABLE IF NOT EXISTS sessions "
                        "(user_id INTEGER PRIMARY KEY, session_id TEXT NOT NULL UNIQUE)")
+            db.execute("CREATE TABLE IF NOT EXISTS harness_sessions "
+                       "(user_id INTEGER NOT NULL, scope TEXT NOT NULL, session_id TEXT NOT NULL, "
+                       "PRIMARY KEY(user_id,scope), UNIQUE(scope,session_id))")
 
     def open(self):
         db = sqlite3.connect(self.path)
@@ -164,20 +167,29 @@ class Cursor:
         with closing(self.open()) as db, db:
             claimed = self.claim_in(db, update_id, int(time.time()))
             if claimed and reset_user is not None:
-                db.execute("DELETE FROM sessions WHERE user_id = ?", (reset_user,))
+                self.reset_sessions(db, reset_user)
             return claimed
 
-    def session(self, user_id):
+    def reset_sessions(self, db, user_id):
+        db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+        db.execute("DELETE FROM harness_sessions WHERE user_id=?", (user_id,))
+
+    def session(self, user_id, scope=None):
         with closing(self.open()) as db:
-            row = db.execute("SELECT session_id FROM sessions WHERE user_id = ?", (user_id,)).fetchone()
+            query = ("SELECT session_id FROM sessions WHERE user_id = ?", (user_id,)) if scope is None else (
+                "SELECT session_id FROM harness_sessions WHERE user_id=? AND scope=?", (user_id, scope))
+            row = db.execute(*query).fetchone()
             return row[0] if row else None
 
-    def save_session(self, user_id, session_id):
+    def save_session(self, user_id, session_id, scope=None):
         with closing(self.open()) as db, db:
-            db.execute("INSERT INTO sessions (user_id, session_id) VALUES (?, ?)", (user_id, session_id))
+            if scope is None:
+                db.execute("INSERT INTO sessions (user_id, session_id) VALUES (?, ?)", (user_id, session_id))
+            else:
+                db.execute("INSERT INTO harness_sessions VALUES (?, ?, ?)", (user_id, scope, session_id))
 
 
-def private_request(update, allowed=None):
+def private_request(update, allowed=None, *, attachments=False):
     message = update.get("message")
     if not isinstance(message, dict):
         return None
@@ -191,6 +203,10 @@ def private_request(update, allowed=None):
             or chat.get("type") != "private" or type(chat_id) is not int or chat_id != sender_id):
         return None
     text, message_id = message.get("text"), message.get("message_id")
+    if attachments:
+        if not any(message.get(key) for key in ("document", "photo", "video", "voice", "audio", "animation")):
+            return None
+        text = "المرفقات غير مدعومة في هذا الجسر. اكتب طلبك في رسالة نصية."
     if (type(message_id) is not int or message_id <= 0 or not isinstance(text, str)
             or not text.strip() or len(text) > 4096):
         return None
@@ -224,7 +240,8 @@ def handle(update, allowed, cursor, agent, telegram, pairing=None, work=None):
         request = None
     command = request[2].strip() if request else ""
     reset = command == "/new"
-    control = work is not None and command in ("/status", "/cancel", "/help")
+    attachment = private_request(update, allowed, attachments=True) if request is None else None
+    control = command in ("/help", "/harness") or (work is not None and command in ("/status", "/cancel"))
     if work is not None and request is not None and match is None and not downloads and not control:
         chat, message_id, text = request
         accepted = work.submit(update["update_id"], chat, message_id, text)
@@ -233,6 +250,9 @@ def handle(update, allowed, cursor, agent, telegram, pairing=None, work=None):
         return accepted != "duplicate"
     if not cursor.claim(update["update_id"], reset_user=request[0] if reset else None):
         return False
+    if attachment is not None:
+        telegram.send(*attachment)
+        return True
     if pairing is not None and callback is not None:
         identifier, link, user = callback
         code, result = pairing.link("approve", link, user)
@@ -266,17 +286,22 @@ def handle(update, allowed, cursor, agent, telegram, pairing=None, work=None):
                       downloads_url=pairing.origin + "/?view=downloads")
         return True
     if control:
-        reply = control_reply(work.inbox, chat, command)
+        reply = control_reply(work.inbox if work is not None else None, chat, command, agent)
         telegram.send(chat, message_id, reply)
         return True
     reply_to_request(agent, cursor, telegram, chat, message_id, text)
     return True
 
 
-def control_reply(inbox, chat, command):
+def control_reply(inbox, chat, command, agent=None):
+    if command == "/harness":
+        harness = getattr(agent, "kind", "antigravity")
+        model = getattr(agent, "model", None)
+        return f"الإيجنت: {harness}\nالموديل: {model or 'الافتراضي في إعدادات الإيجنت'}"
     if command == "/help":
         return ("أرسل طلبك في الخاص للإيجنت. /status يعرض الطابور، و/cancel يلغي آخر طلب منتظر، "
-                "و/new يبدأ محادثة جديدة بعد الطلبات السابقة. افتح الميني آب من قائمة البوت.")
+                "و/new يبدأ محادثة جديدة بعد الطلبات السابقة. /harness يعرض الإيجنت والموديل. "
+                "افتح الميني آب من قائمة البوت.")
     if command == "/cancel":
         return ("ألغيت آخر طلب منتظر." if inbox.cancel_latest(chat)
                 else "ما فيه طلب منتظر. الطلب الجاري يستمر.")
@@ -294,12 +319,12 @@ def control_reply(inbox, chat, command):
 
 def prepare_reply(agent, cursor, chat, text):
     if text.strip() == "/new":
-        return "done", ["تم. رسالتك الجاية بتبدأ محادثة جديدة مع Antigravity."]
+        return "done", ["تم. رسالتك الجاية بتبدأ محادثة جديدة."]
     state = "done"
     try:
         answer = agent.ask(chat, text, cursor)
     except AgentError as error:
-        print(f"Antigravity did not confirm its result ({type(error).__name__})", file=sys.stderr)
+        print(f"Agent did not confirm its result ({type(error).__name__})", file=sys.stderr)
         answer = ("ما قدرت أتحقق من نتيجة الطلب. إذا كان تنزيلًا، تحقّق من حالته "
                   "قبل إعادة الطلب.")
         state = "uncertain"
@@ -444,22 +469,32 @@ def listen(telegram, allowed, cursor, agent, pairing=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--agy", required=True, type=Path, help="Absolute path to the Antigravity CLI")
-    parser.add_argument("--workspace", required=True, type=Path, help="Dedicated Antigravity working directory")
+    parser.add_argument("--agy", type=Path, help="Legacy absolute path to Antigravity CLI")
+    parser.add_argument("--harness", choices=HARNESSES, default="antigravity")
+    parser.add_argument("--agent-exe", type=Path, help="Absolute executable path configured by the operator")
+    parser.add_argument("--workspace", required=True, type=Path, help="Dedicated agent working directory")
     parser.add_argument("--state", required=True, type=Path, help="SQLite state file for this bot")
     parser.add_argument("--user-id", required=True, action="append", type=int, help="Allowed Telegram user ID")
     parser.add_argument("--timeout", default=180, type=int, help="Agent deadline in seconds")
-    parser.add_argument("--model", help="Optional Antigravity model identifier")
+    parser.add_argument("--model", help="Optional harness-specific model identifier")
     parser.add_argument("--pairing-origin", help="Shared HTTPS gateway that handles device approval")
     args = parser.parse_args(argv)
     token = os.environ.get(TOKEN_ENV, "")
     if not token:
         parser.error(f"Set {TOKEN_ENV} in the service environment.")
-    if not args.agy.is_absolute() or not args.agy.is_file() or not args.workspace.is_dir():
-        parser.error("--agy must be an absolute executable path and --workspace an existing directory.")
+    if args.agy and (args.agent_exe or args.harness != "antigravity"):
+        parser.error("--agy is only for the legacy Antigravity invocation")
+    exe = args.agent_exe or args.agy
+    if not exe or not exe.is_absolute() or not exe.is_file() or not args.workspace.is_dir():
+        parser.error("Provide an absolute executable path and an existing --workspace.")
+    if os.name == "nt" and args.harness != "antigravity" and exe.resolve().suffix.lower() != ".exe":
+        parser.error("Provide the native .exe, not a shell launcher.")
     if any(user <= 0 for user in args.user_id) or not 15 <= args.timeout <= 900:
         parser.error("Provide positive --user-id values and a timeout in 15..900 seconds.")
-    agent = Antigravity(args.agy, args.workspace.resolve(), args.timeout, args.model)
+    if args.harness == "antigravity":
+        agent = Antigravity(exe, args.workspace.resolve(), args.timeout, args.model)
+    else:
+        agent = CliHarness(args.harness, exe, args.workspace.resolve(), args.timeout, args.model)
     try:
         pairing = PairingGateway(args.pairing_origin, token) if args.pairing_origin else None
         listen(Telegram(token), set(args.user_id), Cursor(args.state), agent, pairing)

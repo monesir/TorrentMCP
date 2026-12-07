@@ -1,4 +1,4 @@
-# جسر تيليجرام إلى Antigravity
+# جسر تيليجرام إلى الإيجنت
 
 الجسر يمرّر نص رسالة المستخدم إلى Antigravity CLI كما هو عبر JSON على الإدخال القياسي، ويعيد جواب الإيجنت إلى المحادثة. يستخدم الإيجنت إعدادات Antigravity المعتادة ومهاراتها وخادم trx المسجّل. يحتفظ الجسر بمعرّف محادثة لكل مستخدم ويستأنفها عبر --conversation.
 
@@ -29,3 +29,19 @@ python -B skills/torrentx/telegram_bridge.py `
 تستخدم موافقة ربط أجهزة الـMini App الجسر نفسه. اضبط --pairing-origin على عنوان البوابة المشترك، واستخدم توكن البوت نفسه عند الجسر والبوابة. يستقبل البوت طلب الاقتران في الخاص ويعرض «موافقة». يستمر تحويل الرسائل العادية إلى Antigravity للحسابات المصرح بها في --user-id.
 
 [Telegram Bot API](https://core.telegram.org/bots/api#getupdates)
+
+## اختيار الإيجنت
+
+استبدل `--agy` بالخيارين `--harness` و`--agent-exe` لاستخدام عميل آخر. على ويندوز، استخدم ملف التنفيذ الأصلي `.exe`. مرّر `--model` إذا أردت تحديد موديل يدعمه العميل. يعرض `/harness` الاختيار في الخاص. يتم تغيير الإعداد من الجهاز الذي يشغّل الجسر.
+
+| الخيار | واجهة العميل |
+| --- | --- |
+| `antigravity` | مسار Antigravity الحالي |
+| `codex` | [Codex CLI في الوضع غير التفاعلي](https://developers.openai.com/codex/noninteractive) |
+| `claude` | [Claude Code في الوضع غير التفاعلي](https://code.claude.com/docs/en/headless) |
+| `opencode` | [OpenCode CLI](https://opencode.ai/docs/cli/) |
+| `runner` | ملف تنفيذ يختاره المشغّل ويطبّق عقد JSON أدناه |
+
+سجّل الدخول وثبّت المهارة وسجّل خادم `trx` في إعدادات العميل المختار. اضبط أذونات العميل في ملفه المعتاد. يعمل كل حساب تيليجرام في مجلد فرعي منفصل، ويستأنف الجسر جلسته الخاصة بالعميل والموديل. يعيد `/new` ضبط جلسات الحساب. يعرض الجسر رسالة توضيحية عند إرسال مرفق ويدعم الرسائل النصية في الطلبات.
+
+يمرّر `runner` سطر JSON واحد عبر stdin، مثل `{"version":1,"prompt":"طلب المستخدم","session_id":null,"model":null}`. عند اكتمال الطلب، أرسل سطرًا واحدًا إلى stdout مثل `{"version":1,"status":"completed","session_id":"session-1","reply":"تم"}`. استخدم معرّف الجلسة نفسه عند الاستئناف. عند فشل التنفيذ، اخرج برمز غير صفري. يدعم [DeepSeek](https://api-docs.deepseek.com/) استخدام موديلاته من عملاء مثل OpenCode، ويحتاج [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/en/guide/quickstart) إلى موصل يطبّق هذا العقد لتشغيله مستقلًا.

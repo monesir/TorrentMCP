@@ -103,7 +103,7 @@ class Inbox:
                 return ()
             db.execute("UPDATE agent_inbox SET state='running',text=NULL WHERE id=?", (request,))
             if text.strip() == "/new":
-                db.execute("DELETE FROM sessions WHERE user_id=?", (user,))
+                self.cursor.reset_sessions(db, user)
             return request, user, message, text
 
     def queue_reply(self, request, parts, outcome):
