@@ -59,6 +59,11 @@ enum Request {
         title: String,
         author: Option<String>,
         #[serde(default)]
+        title_aliases: Vec<String>,
+        #[serde(default)]
+        author_aliases: Vec<String>,
+        language: Option<String>,
+        #[serde(default)]
         source: SearchSource,
         #[serde(default = "limit")]
         limit: usize,
@@ -250,11 +255,31 @@ pub(crate) async fn call(input: Value, cancel: CancellationToken) -> Value {
         Request::Search {
             title,
             author,
+            title_aliases,
+            author_aliases,
+            language,
             source,
             limit,
         } => match source {
             SearchSource::OpenLibrary => {
-                catalog::search(&title, author.as_deref(), limit, &cancel).await
+                catalog::search(
+                    &title,
+                    author.as_deref(),
+                    &title_aliases,
+                    &author_aliases,
+                    language.as_deref(),
+                    limit,
+                    &cancel,
+                )
+                .await
+            }
+            SearchSource::Gutenberg | SearchSource::Librivox if language.is_some() => {
+                Err("catalog_language_requires_open_library")
+            }
+            SearchSource::Gutenberg | SearchSource::Librivox
+                if !title_aliases.is_empty() || !author_aliases.is_empty() =>
+            {
+                Err("catalog_aliases_require_open_library")
             }
             SearchSource::Gutenberg => {
                 open_editions::gutenberg(&title, author.as_deref(), limit, &cancel).await
@@ -286,6 +311,12 @@ pub(crate) fn schema() -> Value {
     json!({"type":"object","properties":{
         "action":{"type":"string","enum":["search","edition","inspect","compare_text"]},
         "title":{"type":"string","maxLength":160},"author":{"type":"string","maxLength":160},
+        "title_aliases":{"type":"array","maxItems":4,"items":{"type":"string","maxLength":160},
+            "description":"Alternate titles in the same Open Library search."},
+        "author_aliases":{"type":"array","maxItems":4,"items":{"type":"string","maxLength":160},
+            "description":"Alternate author spellings in the same Open Library search."},
+        "language":{"type":"string","pattern":"^[a-z]{3}$",
+            "description":"Required edition language in Open Library, e.g. ara, eng or fre. Search with the original title when known."},
         "limit":{"type":"integer","minimum":1,"maximum":20,"default":8},
         "isbn":{"type":"string","maxLength":32},"path":{"type":"string"},
         "source":{"type":"string","enum":["open_library","gutenberg","librivox"],"default":"open_library"},

@@ -7,6 +7,25 @@ various editions. For a specific edition, use `action:"edition"` and a
 checksum-valid ISBN-10 or ISBN-13. An ISBN identifies an edition, so a print
 edition's ISBN may differ from an ebook or audiobook edition of the same work.
 
+For mixed-script names, pass `title_aliases` and `author_aliases` with up to four
+known spellings each in the same Open Library call. For example:
+
+`{"action":"search","title":"الأيام","author":"طه حسين","title_aliases":["Al Ayyam"],"author_aliases":["Taha Husayn"]}`
+
+The title and author variants go into one catalog query. Works found by
+title alone remain visible with `author_match:"unverified"`. A
+`matched` byline means one supplied spelling matches a catalog name.
+For a translation, put the original name in `title`, add the localized
+title if known, and specify the requested edition language separately:
+
+`{"action":"search","title":"The Little Prince","title_aliases":["الأمير الصغير"],"language":"ara"}`
+
+With `language`, Open Library requires an edition in that three-letter
+catalog language. `matching_editions` contains edition records whose
+returned metadata lists that language. A matching catalog record identifies
+the edition and its language, while file availability and text inspection
+are separate checks. Aliases and the language filter apply to Open Library.
+
 Search with `category:"books"`, using title, author, and a requested edition,
 translation or narrator when known. Use measured source evidence. BT4G
 (`bt4gprx`) returned results in the initial ebook and audiobook probes.
