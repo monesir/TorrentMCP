@@ -69,24 +69,24 @@ Gutenberg EPUB matched all 130,185 whitespace-separated tokens after
 normalization. The controlled checks distinguished a text edit, a
 contained excerpt, and an invalid path in the EPUB manifest.
 
-## Arabic book sources integration (687 live-verified sources)
+## Arabic book sources integration (570 live-verified sources)
 
-Live discovery and verification on `ssh pc` (`D:/CodexRemoteBuilds/TorrentXArabicSources-20261207`)
+Live discovery, forensic auditing, and count verification on `ssh pc` (`D:/CodexRemoteBuilds/TorrentXArabicSources-20261207`)
 probed major Arabic book libraries and open-access APIs and built an embedded
-registry (`resources/arabic_book_sources.json`) of **687 active Arabic book,
-publication, and audiobook sources** spanning **34 distinct categories**:
+registry (`resources/arabic_book_sources.json`) of **570 active, audited Arabic
+book, publication, and audiobook sources** spanning **34 distinct categories**:
 
 | Driver | Source count | Live-verified backing / direct download mechanism |
 | --- | ---: | --- |
-| `archive_collection` | 162 | Curated Internet Archive Arabic collections (e.g., `patron-library-collection` 186,709; `ketabpedia` 98,609; `folkscanomy` 11,718; `islamic_studies` 5,019; `qrtoba-library` 2,660; `mcgilluniversity` 1,002; non-book music/sports collections excluded) with direct file resolution via `/metadata/{id}/files` -> `https://archive.org/download/{id}/{file}` |
-| `islamhouse_category` | 140 | Official IslamHouse Arabic category tree (`api3.islamhouse.com`) returning direct `https://d1.islamhouse.com/data/...` PDF/EPUB/MP3 downloads |
-| `wikisource_ar` | 121 | Arabic Wikisource (`ar.wikisource.org`) general search + 120 verified literary/poetic/heritage categories (>=20 pages each) with direct EPUB/PDF export via `ws-export.wmcloud.org` |
-| `openalex_ar` | 109 | OpenAlex Arabic Open-Access Books (13,109 total works) across 25 academic fields and 83 subfields (>=10 books each) with direct `best_oa_location.pdf_url` links |
-| `doaj_ar` | 101 | Directory of Open Access Journals (`doaj.org/api/search/`) — 247,369 Arabic open-access publications + 100 verified Arabic journals/series returning direct HTTPS `fulltext` PDF links |
+| `islamhouse_category` | 165 | Official IslamHouse Arabic category tree (`api3.islamhouse.com`) returning direct `https://d1.islamhouse.com/data/...` PDF/EPUB/MP3 downloads |
+| `wikisource_ar` | 121 | Arabic Wikisource (`ar.wikisource.org`) general search + 120 verified literary/poetic/heritage categories (>=20 pages each, maintenance categories excluded) with direct EPUB/PDF export via `ws-export.wmcloud.org` |
+| `openalex_ar` | 109 | OpenAlex Arabic Open-Access Books (13,109 total works) across 25 academic fields and 83 subfields (>=10 books each) with verified `best_oa_location.pdf_url` links |
+| `archive_collection` | 81 | Curated Internet Archive Arabic collections (>=10 verified Arabic items, or >=50 for library favorites; internal/non-book/music/radio/video collections excluded; Arabic language enforced on multilingual libraries) with direct file resolution via `/metadata/{id}/files` -> `https://archive.org/download/{id}/{file}` |
 | `archive_query` | 44 | Internet Archive full Arabic texts (776,283 items), Arabic audio (103,924 items), and 42 genre mega-channels covering novels, mystery/sci-fi, short stories, translated classics, poetry, history, philosophy, science, medicine, engineering, CS/AI, economics, law, children, comics, dictionaries, self-development, theses, magazines, agriculture, and audiobooks |
+| `doaj_ar` | 40 | Directory of Open Access Journals (`doaj.org/api/search/`) — 247,369 Arabic open-access publications + 39 live-verified Arabic journals (>=20 real Arabic articles each, exact live counts) returning direct HTTPS fulltext links |
 | `islamhouse` | 5 | Official IslamHouse top-level Arabic sections: Books (5,135), Audiobooks (3,841), Articles (1,673), Fatwas (482), Quran (163) |
 | `zenodo_ar` | 1 | Zenodo open-access Arabic publications/books with direct file download links |
-| `turath` | 1 | Turath / Al-Maktaba Al-Shamela Arabic heritage API (`api.turath.io`) |
+| `turath` | 1 | Turath / Al-Maktaba Al-Shamela Arabic heritage API (`api.turath.io`) with live book title & metadata resolution |
 | `open_library_ar` | 1 | Open Library Arabic editions (`language:ara`) |
 | `gutenberg_ar` | 1 | Project Gutenberg Arabic OPDS catalog (`l.ar`) |
 | `librivox_ar` | 1 | LibriVox Arabic audiobook catalog |

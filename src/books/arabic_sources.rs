@@ -418,7 +418,11 @@ async fn search_archive(
         let col = src.config["collection"]
             .as_str()
             .ok_or("invalid_source_config")?;
-        format!("collection:\"{col}\" AND ({terms})")
+        if src.config["enforce_arabic"].as_bool() == Some(true) {
+            format!("collection:\"{col}\" AND (language:Arabic OR language:ara) AND ({terms})")
+        } else {
+            format!("collection:\"{col}\" AND ({terms})")
+        }
     } else {
         let filter = src.config["filter"]
             .as_str()
@@ -562,29 +566,23 @@ async fn search_wikisource(
     limit: usize,
     cancel: &CancellationToken,
 ) -> Result<Vec<Value>, &'static str> {
-    let mut query_parts = vec![title.trim().to_owned()];
+    let mut base_parts = vec![title.trim().to_owned()];
     if let Some(auth) = author.map(str::trim).filter(|s| !s.is_empty()) {
-        query_parts.push(auth.to_owned());
+        base_parts.push(auth.to_owned());
     }
-    if let Some(cat) = src.config["category"].as_str() {
-        query_parts.push(cat.to_owned());
-    }
-    let srsearch = query_parts.join(" ");
+    let base_query = base_parts.join(" ");
 
-    let mut url = Url::parse("https://ar.wikisource.org/w/api.php").expect("fixed URL");
-    url.query_pairs_mut()
-        .append_pair("action", "query")
-        .append_pair("list", "search")
-        .append_pair("srsearch", &srsearch)
-        .append_pair("srnamespace", "0")
-        .append_pair("format", "json")
-        .append_pair("srlimit", &limit.to_string());
-
-    let bytes = fetch_bytes(url, MAX_API_BYTES, cancel).await?;
-    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
-    let hits = body["query"]["search"]
-        .as_array()
-        .ok_or("invalid_catalog_response")?;
+    let hits = if let Some(cat) = src.config["category"].as_str() {
+        let strict_q = format!("incategory:\"{}\" {}", cat.replace('"', ""), base_query);
+        let strict_hits = wikisource_query(&strict_q, limit, cancel).await?;
+        if !strict_hits.is_empty() {
+            strict_hits
+        } else {
+            wikisource_query(&format!("{base_query} {cat}"), limit, cancel).await?
+        }
+    } else {
+        wikisource_query(&base_query, limit, cancel).await?
+    };
 
     let mut out = Vec::with_capacity(hits.len());
     for hit in hits {
@@ -615,6 +613,28 @@ async fn search_wikisource(
         }));
     }
     Ok(out)
+}
+
+async fn wikisource_query(
+    srsearch: &str,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Vec<Value>, &'static str> {
+    let mut url = Url::parse("https://ar.wikisource.org/w/api.php").expect("fixed URL");
+    url.query_pairs_mut()
+        .append_pair("action", "query")
+        .append_pair("list", "search")
+        .append_pair("srsearch", srsearch)
+        .append_pair("srnamespace", "0")
+        .append_pair("format", "json")
+        .append_pair("srlimit", &limit.to_string());
+
+    let bytes = fetch_bytes(url, MAX_API_BYTES, cancel).await?;
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+    Ok(body["query"]["search"]
+        .as_array()
+        .ok_or("invalid_catalog_response")?
+        .clone())
 }
 
 async fn search_openalex(
@@ -661,16 +681,21 @@ async fn search_openalex(
             .take(12)
             .filter_map(|a| label(&a["author"]["display_name"]).map(str::to_owned))
             .collect();
-        let pdf_url = label(&work["best_oa_location"]["pdf_url"])
-            .or_else(|| label(&work["open_access"]["oa_url"]));
+        let direct_pdf = label(&work["best_oa_location"]["pdf_url"])
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://"));
+        let oa_landing = label(&work["open_access"]["oa_url"])
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://"));
         let landing = label(&work["best_oa_location"]["landing_page_url"])
+            .or(oa_landing)
             .or_else(|| label(&work["id"]))
             .unwrap_or("https://openalex.org/");
-        let download_urls: Vec<Value> = pdf_url
-            .into_iter()
-            .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
-            .map(|u| json!({"format": "pdf", "url": u}))
-            .collect();
+        let mut download_urls = Vec::new();
+        if let Some(u) = direct_pdf {
+            download_urls.push(json!({"format": "pdf", "url": u}));
+        } else if let Some(u) = oa_landing.filter(|u| u.to_ascii_lowercase().ends_with(".pdf")) {
+            download_urls.push(json!({"format": "pdf", "url": u}));
+        }
+        let primary_dl = download_urls.first().and_then(|d| d["url"].as_str());
         out.push(json!({
             "source_id": src.id,
             "source_name_ar": src.name_ar,
@@ -681,7 +706,7 @@ async fn search_openalex(
             "authors": authors,
             "year": work["publication_year"].as_u64(),
             "source_url": landing,
-            "download_url": pdf_url,
+            "download_url": primary_dl,
             "download_urls": download_urls,
         }));
     }
@@ -746,13 +771,21 @@ async fn search_doaj(
                 if !u.starts_with("https://") && !u.starts_with("http://") {
                     return None;
                 }
-                let fmt = label(&link["content_type"])
-                    .unwrap_or("pdf")
-                    .to_ascii_lowercase();
+                let fmt = match label(&link["content_type"]).map(|s| s.to_ascii_lowercase()) {
+                    Some(ct) if ct.contains("pdf") => "pdf".to_owned(),
+                    Some(ct) if ct.contains("html") => "html".to_owned(),
+                    Some(ct) if ct.contains("epub") => "epub".to_owned(),
+                    _ if u.to_ascii_lowercase().ends_with(".pdf") => "pdf".to_owned(),
+                    _ => "html".to_owned(),
+                };
                 Some(json!({"format": fmt, "url": u}))
             })
             .collect();
-        let primary = downloads.first().and_then(|d| d["url"].as_str());
+        let primary = downloads
+            .iter()
+            .find(|d| d["format"] == "pdf")
+            .or_else(|| downloads.first())
+            .and_then(|d| d["url"].as_str());
         let id = label(&row["id"]).unwrap_or_default();
         out.push(json!({
             "source_id": src.id,
@@ -857,7 +890,7 @@ async fn search_turath(
     let body: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
     let rows = body["data"].as_array().ok_or("invalid_catalog_response")?;
     let mut seen = HashSet::new();
-    let mut out = Vec::new();
+    let mut picked: Vec<(u64, String)> = Vec::new();
     for row in rows {
         let Some(book_id) = row["book_id"].as_u64() else {
             continue;
@@ -865,20 +898,48 @@ async fn search_turath(
         if !seen.insert(book_id) {
             continue;
         }
-        let snippet = label(&row["text"]).unwrap_or_default();
+        let snippet = label(&row["text"])
+            .unwrap_or_default()
+            .chars()
+            .take(180)
+            .collect::<String>();
+        picked.push((book_id, snippet));
+        if picked.len() >= limit.min(6) {
+            break;
+        }
+    }
+
+    // Resolve real book titles & metadata concurrently from Turath /book endpoint
+    let meta_futs = picked.iter().map(|(book_id, _)| async move {
+        let meta_url = Url::parse(&format!("https://api.turath.io/book?id={book_id}&ver=3"))
+            .expect("fixed numeric URL");
+        let bytes = fetch_bytes(meta_url, MAX_API_BYTES, cancel).await.ok()?;
+        let val: Value = serde_json::from_slice(&bytes).ok()?;
+        let meta = if val["meta"].is_object() {
+            &val["meta"]
+        } else {
+            &val
+        };
+        let name = label(&meta["name"]).map(str::to_owned)?;
+        let info = label(&meta["info"]).map(|s| s.chars().take(240).collect::<String>());
+        Some((name, info))
+    });
+    let metas = join_all(meta_futs).await;
+
+    let mut out = Vec::with_capacity(picked.len());
+    for ((book_id, snippet), meta) in picked.into_iter().zip(metas) {
+        let (book_title, info) = meta.unwrap_or_else(|| (format!("كتاب تراث رقم {book_id}"), None));
         out.push(json!({
             "source_id": src.id,
             "source_name_ar": src.name_ar,
             "driver": src.driver,
             "category": src.category,
             "identifier": book_id.to_string(),
-            "title": format!("كتاب تراث رقم {book_id}"),
-            "snippet": snippet.chars().take(180).collect::<String>(),
+            "title": book_title,
+            "info": info,
+            "snippet": snippet,
             "source_url": format!("https://app.turath.io/book/{book_id}"),
         }));
-        if out.len() >= limit {
-            break;
-        }
     }
     Ok(out)
 }
@@ -1157,7 +1218,10 @@ mod tests {
             assert!(ids.insert(src.id.as_str()), "duplicate source id {}", src.id);
             assert!(!src.name_ar.trim().is_empty());
             assert!(!src.formats.is_empty());
-            assert!(src.source_url.starts_with("https://"));
+            assert!(src.estimated_items > 0, "zero estimated_items for {}", src.id);
+            assert!(src.source_url.starts_with("https://"), "non-https url for {}", src.id);
+            assert!(!src.name_ar.contains("بدون نص") && !src.name_ar.contains("غير مكتملة"), "maintenance category leaked: {}", src.id);
+            assert!(!src.id.contains("no_preview") && !src.id.contains("phonesoftware"), "non-book collection leaked: {}", src.id);
             categories.insert(src.category.as_str());
             drivers.insert(src.driver.as_str());
         }

@@ -40,9 +40,9 @@ For direct open editions, call the same tool with a source:
   archive and text-source links. Author filtering applies to the first 50
   upstream records for the title.
 
-## Arabic book and audiobook sources (687 verified sources)
+## Arabic book and audiobook sources (570 verified sources)
 
-TorrentX ships an embedded catalog of **687 live-verified Arabic book,
+TorrentX ships an embedded catalog of **570 live-verified Arabic book,
 academic publication, and audiobook sources** (`resources/arabic_book_sources.json`)
 spanning **34 genres and categories** (literature, novels, poetry, history,
 biography, philosophy, psychology, sociology, Quran & tafsir, hadith, fiqh,
