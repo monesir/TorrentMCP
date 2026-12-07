@@ -4,6 +4,8 @@
 
 ## التسلسل
 
+يمر الملف المحدد على ويندوز عبر [فحص التنزيل قبل نشره](download-protection.md).
+
 يمكن إضافة `analysis` إلى طلب `inspect_torrent_file` لإرجاع `result.assessment` بجانب المسارات. ولمقارنة عدة فحوص محفوظة استخدم `compare_media`؛ التفاصيل في [عقد مقارنة الوسائط](media-comparison.md). لا يتغير الطلب السابق عند غياب analysis.
 
 1. نفذ `search` واختر `reference` من إحدى النتائج.

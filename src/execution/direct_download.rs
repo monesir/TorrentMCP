@@ -134,13 +134,24 @@ pub(super) async fn download(
                 );
             }
         };
-    let result = if let Some(source) = cloud {
+    let mut result = if let Some(source) = cloud {
         Box::pin(request.execute_cloud(profile.as_deref(), &config, service, source, &cancel)).await
     } else {
         request
             .execute(profile.as_deref(), &config, service, &cancel)
             .await
     };
+    if result["submissions"].as_array().is_some_and(|attempts| {
+        attempts
+            .iter()
+            .any(|attempt| attempt["state"] == "submitted")
+    }) {
+        result["download_protection"] = json!({
+            "verdict":"not_scanned",
+            "policy":"not_enforced",
+            "reason":"The downloader was given the request without a TorrentX pre-publication scan."
+        });
+    }
     tokio::task::spawn_blocking(move || job.finish(result))
         .await
         .unwrap_or_else(|_| {
