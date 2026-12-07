@@ -1,4 +1,6 @@
 //! Independently selectable music catalogs and their public audio references.
+mod scene;
+
 use super::{archive_identifier, archive_license, fetch, quoted};
 use crate::torrent::media_kind;
 use serde::Deserialize;
@@ -7,6 +9,9 @@ use std::sync::OnceLock;
 use tokio_util::sync::CancellationToken;
 
 const COMMONS_ID: &str = "commons-arabic-songs";
+const NCSTATE_ID: &str = "ncstate-lebanese-78";
+const NCSTATE_HOST: &str = "lebanesestudies.omeka.chass.ncsu.edu";
+const NCSTATE_COLLECTION: u64 = 127;
 const REGISTRY: &str = include_str!("../../resources/music-catalogs.json");
 static CATALOGS: OnceLock<Result<Vec<Catalog>, serde_json::Error>> = OnceLock::new();
 
@@ -16,6 +21,8 @@ struct Catalog {
     name: String,
     scope: String,
     backend: String,
+    #[serde(default)]
+    genres: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     verified_sample: Option<VerifiedSample>,
 }
@@ -26,14 +33,34 @@ struct VerifiedSample {
     file: String,
     bytes: u64,
     sha256: String,
+    release_title: Option<String>,
+    license_claim: Option<String>,
 }
 
-pub(super) fn list(arabic_only: bool, offset: usize, limit: usize) -> Result<Value, &'static str> {
-    let registry = CATALOGS
+fn registry() -> Result<&'static [Catalog], &'static str> {
+    CATALOGS
         .get_or_init(|| serde_json::from_str(REGISTRY))
         .as_ref()
-        .map_err(|_| "invalid_music_catalog_registry")?;
-    let in_scope = |catalog: &&Catalog| !arabic_only || catalog.scope == "arabic";
+        .map(Vec::as_slice)
+        .map_err(|_| "invalid_music_catalog_registry")
+}
+
+pub(super) fn list(
+    arabic_only: bool,
+    genre: Option<&str>,
+    offset: usize,
+    limit: usize,
+) -> Result<Value, &'static str> {
+    let registry = registry()?;
+    let in_scope = |catalog: &&Catalog| {
+        (!arabic_only || catalog.scope == "arabic")
+            && genre.is_none_or(|genre| {
+                catalog
+                    .genres
+                    .iter()
+                    .any(|value| value.eq_ignore_ascii_case(genre))
+            })
+    };
     let total = registry.iter().filter(in_scope).count();
     // Sample hashes remain in the registry for audits without inflating discovery results.
     let rows: Vec<_> = registry
@@ -44,7 +71,8 @@ pub(super) fn list(arabic_only: bool, offset: usize, limit: usize) -> Result<Val
         .map(|catalog| {
             json!({
                 "source_id":catalog.id,"name":catalog.name,"scope":catalog.scope,
-                "backend":catalog.backend,"download_verified":catalog.verified_sample.is_some()
+            "backend":catalog.backend,"genres":catalog.genres,
+            "download_verified":catalog.verified_sample.is_some()
             })
         })
         .collect();
@@ -62,6 +90,19 @@ pub(super) async fn search(
 ) -> Result<Value, &'static str> {
     if source_id == COMMONS_ID {
         return commons_arabic(query, limit, cancel).await;
+    }
+    if source_id == NCSTATE_ID {
+        return ncstate_arabic(query, limit, cancel).await;
+    }
+    if let Some(group) = source_id.strip_prefix("scene-") {
+        if !archive_identifier(group) {
+            return Err("invalid_music_catalog_id");
+        }
+        let sample = registry()?
+            .iter()
+            .find(|catalog| catalog.id == source_id)
+            .and_then(|catalog| catalog.verified_sample.as_ref());
+        return scene::search(source_id, group, query, limit, sample, cancel).await;
     }
     if !archive_identifier(source_id) {
         return Err("invalid_music_catalog_id");
@@ -89,7 +130,13 @@ pub(super) async fn search(
         ],
     )
     .map_err(|_| "invalid_archive_request")?;
-    let data = fetch(address, cancel).await?;
+    let data = match fetch(address, cancel).await {
+        Ok(data) => data,
+        Err(error @ ("catalog_unavailable" | "catalog_timeout" | "catalog_busy")) => {
+            return catalog_sample(source_id, query, error);
+        }
+        Err(error) => return Err(error),
+    };
     let response = &data["response"];
     let docs = response["docs"]
         .as_array()
@@ -103,6 +150,127 @@ pub(super) async fn search(
     Ok(
         json!({"state":"completed","backend":"internet_archive","source_id":source_id,
         "total_candidates":response["numFound"],"releases":rows}),
+    )
+}
+
+fn catalog_sample(
+    source_id: &str,
+    query: Option<&str>,
+    error: &'static str,
+) -> Result<Value, &'static str> {
+    let catalog = registry()?
+        .iter()
+        .find(|value| value.id == source_id)
+        .ok_or(error)?;
+    let sample = catalog.verified_sample.as_ref().ok_or(error)?;
+    let title = sample.release_title.as_deref().unwrap_or(&sample.file);
+    let rows = if query
+        .is_none_or(|query| title.to_lowercase().contains(&query.trim().to_lowercase()))
+    {
+        let reference =
+            archive_download_url(&sample.item, &sample.file).ok_or("invalid_catalog_sample")?;
+        vec![json!({"identifier":sample.item, "title":title,
+            "source_url":format!("https://archive.org/details/{}", sample.item),
+            "license_claim":sample.license_claim,"evidence":"verified_catalog_sample",
+            "recorded_file":{"file_name":sample.file,"size_bytes":sample.bytes,"sha256":sample.sha256,
+                "reference":{"kind":"https","uri":reference.as_str()}}})]
+    } else {
+        Vec::new()
+    };
+    Ok(
+        json!({"state":"partial","backend":"internet_archive","source_id":source_id,
+        "catalog_error":error,"releases":rows}),
+    )
+}
+
+fn omeka_field<'a>(item: &'a Value, field: &str) -> Option<&'a str> {
+    item["element_texts"]
+        .as_array()?
+        .iter()
+        .find(|entry| entry["element"]["name"] == field)?["text"]
+        .as_str()
+}
+
+fn ncstate_attachment(file: &Value, item: u64) -> Option<Value> {
+    if file["item"]["id"] != item || !file["mime_type"].as_str()?.starts_with("audio/") {
+        return None;
+    }
+    let url = reqwest::Url::parse(file["file_urls"]["original"].as_str()?).ok()?;
+    if url.scheme() != "https"
+        || url.host_str() != Some(NCSTATE_HOST)
+        || !url.path().starts_with("/files/original/")
+        || url.query().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    Some(json!({
+        "file_name":file["original_filename"],"size_bytes":file["size"],
+        "reference":{"kind":"https","uri":url.as_str()}
+    }))
+}
+
+async fn ncstate_arabic(
+    query: Option<&str>,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Value, &'static str> {
+    let mut params = vec![
+        ("collection", NCSTATE_COLLECTION.to_string()),
+        ("per_page", "20".into()),
+    ];
+    if let Some(query) = query {
+        params.push(("search", query.trim().to_owned()));
+    }
+    let url = reqwest::Url::parse_with_params(&format!("https://{NCSTATE_HOST}/api/items"), params)
+        .map_err(|_| "invalid_ncstate_request")?;
+    let data = fetch(url, cancel).await?;
+    let items = data.as_array().ok_or("invalid_ncstate_catalog_response")?;
+    let candidates = items.iter().filter_map(|item| {
+        if item["collection"]["id"] != NCSTATE_COLLECTION
+            || item["public"] != true
+            || !omeka_field(item, "Language")?
+                .trim()
+                .eq_ignore_ascii_case("arabic")
+        {
+            return None;
+        }
+        let rights = omeka_field(item, "Rights").filter(|rights| !rights.trim().is_empty())?;
+        Some((item["id"].as_u64()?, omeka_field(item, "Title")?, rights))
+    });
+    let mut rows = Vec::new();
+    let mut partial = items.len() == 20;
+    for (index, (id, title, rights)) in candidates.enumerate() {
+        if index >= limit.min(5) {
+            partial = true;
+            break;
+        }
+        let url = reqwest::Url::parse(&format!("https://{NCSTATE_HOST}/api/files?item={id}"))
+            .map_err(|_| "invalid_ncstate_request")?;
+        let attached = match fetch(url, cancel).await {
+            Ok(attached) => attached,
+            Err("cancelled") => return Err("cancelled"),
+            Err(_) => {
+                partial = true;
+                continue;
+            }
+        };
+        let files: Vec<_> = attached
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|file| ncstate_attachment(file, id))
+            .take(8)
+            .collect();
+        if !files.is_empty() {
+            rows.push(json!({"identifier":id,"title":title,"rights":rights,
+                "source_url":format!("https://{NCSTATE_HOST}/items/show/{id}"),"files":files}));
+        }
+    }
+    Ok(
+        json!({"state":if partial {"partial"} else {"completed"},"backend":"ncstate_omeka",
+        "source_id":NCSTATE_ID,"releases":rows}),
     )
 }
 
@@ -132,16 +300,29 @@ fn archive_audio_file(file: &Value, identifier: &str) -> Option<Value> {
     if bytes == 0 {
         return None;
     }
-    let mut url = reqwest::Url::parse("https://archive.org/download").ok()?;
-    url.path_segments_mut()
-        .ok()?
-        .push(identifier)
-        .extend(name.split('/'));
+    let url = archive_download_url(identifier, name)?;
     Some(
         json!({"file_name":name,"size_bytes":bytes,"format":file["format"],
         "archive_origin":file["source"],"sha1":file["sha1"],
         "reference":{"kind":"https","uri":url.as_str()}}),
     )
+}
+
+fn archive_download_url(identifier: &str, name: &str) -> Option<reqwest::Url> {
+    if !archive_identifier(identifier)
+        || name.contains(['\\', '\0'])
+        || name.split('/').any(|part| {
+            part.is_empty() || part == "." || part == ".." || part.chars().any(char::is_control)
+        })
+    {
+        return None;
+    }
+    let mut url = reqwest::Url::parse("https://archive.org/download").ok()?;
+    url.path_segments_mut()
+        .ok()?
+        .push(identifier)
+        .extend(name.split('/'));
+    Some(url)
 }
 
 fn archive_collection(metadata: &Value, source_id: &str) -> bool {
@@ -253,7 +434,7 @@ async fn commons_arabic(
         Some(
             json!({"title":name,"source_url":source_url.as_str(),"license_claim":label,
             "license_url":media["extmetadata"]["LicenseUrl"]["value"],"size_bytes":media["size"],
-            "sha1_base36":media["sha1"],"reference":{"kind":"https","uri":raw.as_str()}}),
+            "sha1":media["sha1"],"reference":{"kind":"https","uri":raw.as_str()}}),
         )
     });
     let rows: Vec<_> = entries.by_ref().take(limit).collect();
@@ -291,7 +472,18 @@ mod tests {
         let ids: std::collections::BTreeSet<_> = rows.iter().map(|catalog| &catalog.id).collect();
         assert_eq!(ids.len(), rows.len());
         assert!(rows.iter().all(|catalog| archive_identifier(&catalog.id)));
-        assert_eq!(list(false, 0, 1).unwrap()["next_offset"], 1);
-        assert!(list(false, usize::MAX, 1).unwrap()["next_offset"].is_null());
+        assert_eq!(list(false, None, 0, 1).unwrap()["next_offset"], 1);
+        assert!(list(false, None, usize::MAX, 1).unwrap()["next_offset"].is_null());
+    }
+
+    #[test]
+    fn ncstate_files_must_belong_to_the_item_and_use_its_audio_host() {
+        let mut file = json!({"item":{"id":42},"mime_type":"audio/mpeg","size":100,
+            "file_urls":{"original":format!("https://{NCSTATE_HOST}/files/original/verified.mp3")}});
+        assert_eq!(ncstate_attachment(&file, 42).unwrap()["size_bytes"], 100);
+        assert!(ncstate_attachment(&file, 41).is_none());
+        file["file_urls"]["original"] =
+            json!("https://elsewhere.example/files/original/foreign.mp3");
+        assert!(ncstate_attachment(&file, 42).is_none());
     }
 }

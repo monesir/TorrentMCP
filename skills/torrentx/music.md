@@ -31,6 +31,10 @@ Bigger is not better here either. Extra bits do not restore information missing 
 
 ## 4. From the research to the request
 
+- For downloadable catalog releases, call `music_release` with `{"action":"catalogs","arabic_only":true}` to start with sources that have documented Arabic or Arab-region coverage. Remove `arabic_only` for all languages, optionally specify a returned `genre`, and use `next_offset` for more sources. Each source may cover additional languages and genres.
+- Call `catalog_search` with a chosen `source_id` and optional `query`. For an Internet Archive result, call `archive_files` with its `identifier` and `source_id` to obtain exact audio references. For the other catalogs, use the exact HTTPS file reference returned in the result row or its file list. Review the source's rights and use `download` with the chosen reference and `download.service:"none"` when the user requests the transfer. A scene music archive is a ZIP package. Its entry may require a tracker-module player.
+- A `partial` catalog result can include a previously verified sample when live search is unavailable. Its recorded size and hash describe that sample at verification time.
+
 - `search.query`: artist and album, with the year or edition when it matters: `Pink Floyd The Dark Side of the Moon 2023 Remaster`. Use `category: "music"`.
 - `analysis.target.title`: the album title; `year` for the edition's year.
 - Leave out the video fields (`resolutions`, `codecs`, `formats`); they describe film releases.

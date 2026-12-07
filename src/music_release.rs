@@ -37,6 +37,7 @@ enum Request {
     Catalogs {
         #[serde(default)]
         arabic_only: bool,
+        genre: Option<String>,
         #[serde(default)]
         offset: usize,
         #[serde(default = "default_limit")]
@@ -126,6 +127,15 @@ fn release_id(text: &str) -> bool {
 }
 
 async fn fetch(url: reqwest::Url, cancel: &CancellationToken) -> Result<Value, &'static str> {
+    let body = fetch_body(url, "application/json", cancel).await?;
+    serde_json::from_slice(&body).map_err(|_| "invalid_catalog_response")
+}
+
+async fn fetch_body(
+    url: reqwest::Url,
+    accept: &str,
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>, &'static str> {
     let musicbrainz = url.host_str() == Some("musicbrainz.org");
     let client = CLIENT
         .get_or_init(|| {
@@ -147,7 +157,7 @@ async fn fetch(url: reqwest::Url, cancel: &CancellationToken) -> Result<Value, &
         }
         let mut response = client
             .get(url)
-            .header("Accept", "application/json")
+            .header("Accept", accept)
             .send()
             .await
             .map_err(|_| "catalog_unavailable")?;
@@ -164,7 +174,7 @@ async fn fetch(url: reqwest::Url, cancel: &CancellationToken) -> Result<Value, &
             }
             bytes.extend_from_slice(&chunk);
         }
-        serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")
+        Ok(bytes)
     };
     tokio::select! {
         biased;
@@ -457,9 +467,12 @@ async fn execute(request: Request, cancel: &CancellationToken) -> Result<Value, 
         }
         Request::Catalogs {
             arabic_only,
+            genre,
             offset,
             limit,
-        } if (1..=20).contains(&limit) => catalog::list(arabic_only, offset, limit),
+        } if (1..=20).contains(&limit) && genre.as_deref().is_none_or(valid_name) => {
+            catalog::list(arabic_only, genre.as_deref(), offset, limit)
+        }
         Request::CatalogSearch {
             source_id,
             query,
@@ -525,6 +538,7 @@ pub(crate) fn schema() -> Value {
         "source_id":{"type":"string","description":"Exact catalog ID returned by catalogs. Internet Archive collection IDs are also accepted."},
         "query":{"type":"string","maxLength":160,"description":"Artist, album or track words to search inside the selected catalog."},
         "arabic_only":{"type":"boolean","description":"Limit catalog listings to sources with documented Arabic coverage."},
+        "genre":{"type":"string","description":"Optional catalog genre tag, such as traditional, classical, experimental or metal."},
         "offset":{"type":"integer","minimum":0},
         "file_name":{"type":"string","description":"Optional exact file name from the Archive item manifest."},
         "files":{"type":"array","maxItems":10000,"items":{"type":"object",
