@@ -76,6 +76,8 @@ struct Audio {
 #[serde(deny_unknown_fields)]
 struct Requirements {
     codec: Option<String>,
+    sample_rate_hz: Option<u64>,
+    sample_bit_depth: Option<u64>,
     min_sample_rate_hz: Option<u64>,
     min_sample_bit_depth: Option<u64>,
 }
@@ -230,7 +232,12 @@ fn edition(release: &Value, include_tracks: bool) -> Option<Value> {
 }
 
 fn quality(audio: Option<&Audio>, required: &Requirements) -> &'static str {
-    let Some(audio) = audio else { return "unknown" };
+    let empty = Audio {
+        codec: None,
+        sample_rate_hz: None,
+        sample_bit_depth: None,
+    };
+    let audio = audio.unwrap_or(&empty);
     let checks = [
         required.codec.as_ref().map(|codec| {
             audio
@@ -238,6 +245,12 @@ fn quality(audio: Option<&Audio>, required: &Requirements) -> &'static str {
                 .as_ref()
                 .map(|actual| actual.eq_ignore_ascii_case(codec))
         }),
+        required
+            .sample_rate_hz
+            .map(|expected| audio.sample_rate_hz.map(|actual| actual == expected)),
+        required
+            .sample_bit_depth
+            .map(|expected| audio.sample_bit_depth.map(|actual| actual == expected)),
         required
             .min_sample_rate_hz
             .map(|min| audio.sample_rate_hz.map(|actual| actual >= min)),
@@ -272,12 +285,16 @@ fn assess(
             .codec
             .as_deref()
             .is_some_and(|codec| !valid_name(codec))
-        || required
-            .min_sample_rate_hz
-            .is_some_and(|n| !(1..=768_000).contains(&n))
-        || required
-            .min_sample_bit_depth
-            .is_some_and(|n| !(1..=64).contains(&n))
+        || [required.sample_rate_hz, required.min_sample_rate_hz]
+            .into_iter()
+            .flatten()
+            .any(|n| !(1..=768_000).contains(&n))
+        || [required.sample_bit_depth, required.min_sample_bit_depth]
+            .into_iter()
+            .flatten()
+            .any(|n| !(1..=64).contains(&n))
+        || (required.sample_rate_hz.is_some() && required.min_sample_rate_hz.is_some())
+        || (required.sample_bit_depth.is_some() && required.min_sample_bit_depth.is_some())
     {
         return Err("invalid_album_assessment");
     }
@@ -460,6 +477,8 @@ pub(crate) fn schema() -> Value {
                 "sample_bit_depth":{"type":"integer","description":"Copy the value from the inspected audio stream."}},"additionalProperties":false}},
             "required":["file_id","disc","track"],"additionalProperties":false}},
         "requirements":{"type":"object","properties":{"codec":{"type":"string"},
+            "sample_rate_hz":{"type":"integer","description":"Exact sample rate. Use the exact or minimum field for this property."},
+            "sample_bit_depth":{"type":"integer","description":"Exact bit depth. Use the exact or minimum field for this property."},
             "min_sample_rate_hz":{"type":"integer"},"min_sample_bit_depth":{"type":"integer"}},"additionalProperties":false}},
         "required":["action"],"additionalProperties":false,
         "oneOf":[{"properties":{"action":{"const":"search"}},"required":["artist","album"]},
@@ -471,6 +490,28 @@ pub(crate) fn schema() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cd_quality_uses_exact_values_and_keeps_missing_facts_unknown() {
+        let cd = Requirements {
+            codec: Some("flac".into()),
+            sample_rate_hz: Some(44_100),
+            sample_bit_depth: Some(16),
+            ..Default::default()
+        };
+        let mut audio = Audio {
+            codec: Some("flac".into()),
+            sample_rate_hz: Some(96_000),
+            sample_bit_depth: Some(24),
+        };
+        assert_eq!(quality(Some(&audio), &cd), "mismatch");
+        audio.sample_rate_hz = Some(44_100);
+        audio.sample_bit_depth = None;
+        assert_eq!(quality(Some(&audio), &cd), "unknown");
+        audio.sample_bit_depth = Some(16);
+        assert_eq!(quality(Some(&audio), &cd), "matches_supplied_audio_facts");
+        assert_eq!(quality(None, &Requirements::default()), "not_requested");
+    }
 
     #[tokio::test]
     async fn album_assessment_keeps_unmapped_and_unprobed_evidence_distinct() {

@@ -7,19 +7,19 @@ Read this before searching for an album, a discography or a single. Music is aud
 Call `music_release` with `action:"search"`, `artist`, `album`, and optionally the edition `year`. Pick an exact `release_id` and call `action:"details"` for the media, track positions, date, label and barcode that MusicBrainz reports. Similar results can represent distinct editions. Recordings can be shared across them.
 
 - **Artist and album title, and the year.** Albums are re-released: an original pressing, remasters, deluxe editions with extra tracks, anniversary editions. Find which one the user means, and its track count.
-- **Formats it was published in:** CD (16-bit, 44.1 kHz), hi-res digital (24-bit, 48 to 192 kHz), vinyl. A 24-bit release of an album that was only ever published on CD has been converted, not mastered at that resolution.
+- **Formats it was published in:** CD (16-bit, 44.1 kHz), hi-res digital (24-bit, 48 to 192 kHz), vinyl. If only a CD edition is documented, a 24-bit file by itself does not establish a higher-resolution master.
 
 ## 2. Kinds of release
 
 | Kind | Name signs | Notes |
 | --- | --- | --- |
-| Lossless CD rip | `FLAC`, `16bit`, `44.1kHz`, `CD`, `Log`, `Cue` | A log and cue show a careful rip. |
-| Hi-res | `24bit`, `24-96`, `24-192`, `WEB`, `Hi-Res` | From a hi-res store. |
+| Lossless CD rip | `FLAC`, `16bit`, `44.1kHz`, `CD`, `Log`, `Cue` | A log and cue are evidence to review, not proof of a correct rip. |
+| Hi-res | `24bit`, `24-96`, `24-192`, `WEB`, `Hi-Res` | A claimed hi-res edition. Cross-check it against a catalog. |
 | Vinyl rip | `Vinyl`, `LP`, `24-96` | Recorded from a record; the resolution is the recording's, not the music's. |
 | Lossy | `MP3 320`, `V0`, `AAC`, `OGG` | Smaller; good enough for most listening. |
 | Discography | `Discography`, `Complete`, year ranges | Many albums in one torrent, often mixed formats. |
 
-Bigger is not better here either. A 24-bit file of a CD master is larger and sounds the same. A lossless file made from an MP3 (a "fake FLAC") is lossless in name only. Choose the format the user asked for, at the edition they asked for.
+Bigger is not better here either. Extra bits do not restore information missing from the source. A lossless file made from an MP3 (a "fake FLAC") is lossless in name only. Choose the format the user asked for, at the edition they asked for.
 
 ## 3. What inspection shows
 
@@ -27,7 +27,7 @@ Bigger is not better here either. A 24-bit file of a CD master is larger and sou
 
 - Codec and sample depth confirm FLAC versus MP3, and 16-bit versus 24-bit.
 - Inspection cannot detect a lossless file transcoded from a lossy source, or an upsampled one. Say so when the user cares about true lossless or hi-res.
-- One track stands for the album. A discography can mix formats between albums: inspect a few files with `sample_files` or chosen `file_ids`.
+- A probe verifies the sampled track only. A discography can mix formats between albums: inspect a few files with `sample_files` or chosen `file_ids`.
 
 ## 4. From the research to the request
 
@@ -36,4 +36,4 @@ Bigger is not better here either. A 24-bit file of a CD master is larger and sou
 - Leave out the video fields (`resolutions`, `codecs`, `formats`); they describe film releases.
 - Review the category-appropriate sources and per-source status. As another route for open releases, use `music_release` with `action:"archive_item"` and an already identified Internet Archive audio item. It returns a torrent reference when the item lists one and supplies a recognized Creative Commons license claim.
 - Use `torrent_files` to list files, and choose IDs explicitly. For a complete album, match the edition on all discs before requesting any file transfer. A discography can contain other editions, and one FLAC with `.cue` can contain multiple tracks. A matching count alone does not establish coverage.
-- Call `music_release` with `action:"assess"`, the catalog `files`, `expected_tracks_per_disc`, and your `selected_tracks` (each `file_id`, `disc`, `track`). A missing mapping is reported as unmapped. For sampled tracks copy known values from inspection into `audio` (`codec`, `sample_rate_hz`, and the `sample_bit_depth.value`). Compare against `requirements`, for example `{"codec":"flac","min_sample_rate_hz":44100,"min_sample_bit_depth":16}`. Unknown measurements do not count as matches. For an exact CD requirement check equality on inspected rate and bit depth. Cache availability is a separate `torbox_cache` check for candidates with a known torrent hash.
+- Call `music_release` with `action:"assess"`, the catalog `files`, `expected_tracks_per_disc`, and your `selected_tracks` (each `file_id`, `disc`, `track`). A missing mapping is reported as unmapped. For sampled tracks copy known values from inspection into `audio` (`codec`, `sample_rate_hz`, and the `sample_bit_depth.value`). Compare against `requirements`, for example `{"codec":"flac","min_sample_rate_hz":44100,"min_sample_bit_depth":16}`. Unknown measurements do not count as matches. For exact CD audio use `{"codec":"flac","sample_rate_hz":44100,"sample_bit_depth":16}`. Use either the exact or minimum field for each property. Cache availability is a separate `torbox_cache` check for candidates with a known torrent hash.
