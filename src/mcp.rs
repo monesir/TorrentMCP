@@ -342,6 +342,9 @@ impl Shared {
         if tool == "media_identity" {
             return native_result(crate::media_identity::call(arguments, cancel).await);
         }
+        if tool == "books" {
+            return native_result(crate::books::call(arguments, cancel).await);
+        }
         if tool == "audit_season" {
             return native_result(crate::season_audit::call(arguments, &self.ffprobe, &self.runtime, cancel).await);
         }
@@ -457,6 +460,18 @@ impl Shared {
         } else {
             None
         };
+        let book_filter = if tool == "torrent_files" {
+            match arguments.remove("book_filter") {
+                Some(_) if view == View::Full || episode_filter.is_some() => {
+                    return tool_error("book_filter requires compact view and cannot be combined with episode_filter");
+                }
+                Some(value) => match crate::books::FileFilter::parse(value) {
+                    Some(filter) => Some(filter),
+                    None => return tool_error("Invalid book_filter: choose distinct book formats and an optional valid ISBN"),
+                },
+                None => None,
+            }
+        } else { None };
         if tool == "inspect_torrent" && let Some(filter) = episode_filter {
             arguments.insert("episode_filter".into(), json!(filter));
         }
@@ -537,9 +552,18 @@ impl Shared {
                     let torrent = value["result"].get("torrent").filter(|value| value.is_object())?;
                     Some(compact_episode_files(torrent, filter, max_files))
                 });
-            let listing_limit = if filtered_catalog.is_some() { 0 } else { max_files };
+            let book_files = book_filter.as_ref().and_then(|filter| {
+                let torrent = value["result"].get("torrent").filter(|value| value.is_object())?;
+                Some(filter.apply(torrent, max_files))
+            });
+            let listing_limit = if filtered_catalog.is_some() || book_files.is_some() { 0 } else { max_files };
             compact_response(tool, &mut value, max_results, listing_limit);
-            if let Some(mut catalog) = filtered_catalog {
+            if let Some(mut book_files) = book_files {
+                let files = book_files["files"].take();
+                value["result"]["torrent"]["files"] = files;
+                book_files.as_object_mut().expect("book filter report object").remove("files");
+                value["result"]["torrent"]["book_filter"] = book_files;
+            } else if let Some(mut catalog) = filtered_catalog {
                 tidy(&mut catalog);
                 value["result"]["torrent"] = catalog;
             } else if tool == "inspect_torrent" && !failed && let Some(filter) = episode_filter {
@@ -767,7 +791,7 @@ fn read_batch_input(arguments: Value) -> Result<Vec<ReadCall>, &'static str> {
     Ok(input.calls)
 }
 
-const TOOL_NAMES: [&str; 27] = [
+const TOOL_NAMES: [&str; 28] = [
     "find",
     "read_batch",
     "search",
@@ -788,6 +812,7 @@ const TOOL_NAMES: [&str; 27] = [
     "compare_subtitle_text",
     "audit_season",
     "media_identity",
+    "books",
     "monitor_list",
     "monitor_check",
     "subtitle_folder_watch",
@@ -986,6 +1011,7 @@ fn build_tool_definitions() -> Value {
                     "limits": {"type":"object","properties":{"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":15,"description":"Metadata-only deadline; explicitly increase for a slow swarm"}},"additionalProperties":false},
                     "view": view,
                     "episode_filter":crate::torrent::coverage::EpisodeFileFilter::schema(),
+                    "book_filter":crate::books::FileFilter::schema(),
                     "max_files": {"type": "integer", "minimum": 1, "description": "Media files listed in the compact view (default 200)."}
                 },
                 "required": ["reference"]
@@ -1101,6 +1127,12 @@ fn build_tool_definitions() -> Value {
         "name":"media_identity",
         "description":"Look up public catalog identities before choosing a work. Search by title and kind (anime uses Kitsu, tv uses TVmaze), then call details with the agent-selected provider and ID. Details include aliases and TVmaze seasons, plus optional TVmaze episode listing for the requested season. Kitsu counts describe one catalog entry. No tracker search, automatic selection or download.",
         "inputSchema":crate::media_identity::schema(),
+        "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}
+    }));
+    result.as_array_mut().unwrap().push(json!({
+        "name":"books",
+        "description":"Find book works and exact ISBN editions via Open Library, or inspect a local EPUB/PDF. Catalog details, filename claims and file evidence are distinct. For torrent candidates, use search category books, then torrent_files with book_filter. Choose the edition and file yourself.",
+        "inputSchema":crate::books::schema(),
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}
     }));
     result.as_array_mut().unwrap().extend([

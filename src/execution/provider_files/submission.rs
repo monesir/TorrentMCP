@@ -455,7 +455,9 @@ fn choose_media<'a>(
     let kind = |file: &Value| crate::torrent::media_kind(file["path"].as_str().unwrap_or_default());
     let mut media = files
         .into_iter()
-        .filter(|file| matches!(kind(file), "video" | "audio"))
+        .filter(|file| matches!(kind(file), "video" | "audio") || (selection.paths.is_some()
+            && matches!(file["path"].as_str().and_then(crate::books::Format::from_path),
+                Some(crate::books::Format::Epub | crate::books::Format::Pdf))))
         .collect::<Vec<_>>();
     if let Some(paths) = selection.paths {
         let mut selected_paths = std::collections::HashSet::new();

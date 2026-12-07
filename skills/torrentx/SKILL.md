@@ -28,7 +28,7 @@ For multiple releases, use **الخيار | اسم الملف | المواصفا
 
 ## Guides by task
 
-- Release conventions and source alternatives: [anime](anime.md), [films](movies.md), [series](series.md), [music](music.md), [games](games.md).
+- Release conventions and source alternatives: [anime](anime.md), [films](movies.md), [series](series.md), [music](music.md), [books and audiobooks](books.md), [games](games.md).
 - Request fields, saved preferences, paged search, provider file inspection, and failure handling: [release workflow](release-workflow.md). Use [Torrentio](torrentio.md) when the user chooses that route.
 - Extraction, text review and synchronization: [subtitles](subtitles.md). Watchers, mux and storage: [postprocessing](postprocessing.md). Season gaps and follow-ups: [monitoring](monitoring.md).
 - Without MCP, send JSON with `schema_version:1` and `operation` on stdin to `torrentx agent`. Keep one `torrentx serve` process for repeated requests. The [execution guide](execute-selected.md) covers the standalone execution fallback.

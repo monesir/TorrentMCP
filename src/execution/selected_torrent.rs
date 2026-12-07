@@ -244,7 +244,13 @@ async fn transfer(
             "The chosen torrent identity changed",
         ));
     }
-    let file = torrent.selected_file(reference.file_id)?;
+    let file = match torrent.selected_file(reference.file_id) {
+        Ok(file) => file,
+        Err(error) => torrent.files.get(reference.file_id).filter(|file| {
+            file.id == reference.file_id && file.size_bytes > 0
+                && matches!(crate::books::Format::from_path(&file.path), Some(crate::books::Format::Epub | crate::books::Format::Pdf))
+        }).ok_or(error)?,
+    };
     let name = file.path.rsplit('/').next().unwrap_or(&file.path);
     let output_dir = request.download.output_dir.canonicalize()?;
     let target = output_dir.join(name);
