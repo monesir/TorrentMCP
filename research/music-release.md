@@ -21,6 +21,35 @@ The MusicBrainz lookup of [this edition](https://musicbrainz.org/release/3af7ec8
 
 A generated local FLAC yielded 44,100 Hz and 16-bit via ffprobe in 675 ms. The assessment took 1 ms and identified the missing second track in a controlled two-track case. These timings describe individual observations, not latency guarantees or a tracker ranking.
 
+## Six-album source and TorBox audit
+
+Tested the same six album queries on `ssh pc` against 12 explicitly selected sources. The baseline used up to eight concurrent sources, 25 rows per source, a 10-second per-source deadline, and no cache enrichment. Reviewed titles for plausible artist, album and edition matches, excluding obvious covers, concert videos, individual discs and mixed-album bundles. Track completeness and advertised audio specs were outside this title-level comparison.
+
+| Album | Merged search rows | Plausible candidates | TorBox cached | No cache hit | No checkable hash |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Nine Inch Nails — Ghosts I–IV | 30 | 19 | 3 | 16 | 0 |
+| Radiohead — In Rainbows | 49 | 31 | 8 | 23 | 0 |
+| Daft Punk — Random Access Memories | 58 | 58 | 9 | 43 | 6 |
+| Metallica — Master of Puppets | 47 | 38 | 6 | 27 | 5 |
+| Joe Hisaishi — Spirited Away soundtrack | 8 | 5 | 1 | 4 | 0 |
+| Fairuz — Kifak Inta | 2 | 2 | 0 | 2 | 0 |
+| Total | 194 | 153 | 27 | 115 | 11 |
+
+The direct `torbox_cache` batches used the remote PC's configured key and checked 142 candidates through the shared-cache endpoint. The four calls took 496, 308, 277 and 715 ms. The earlier Ghosts I–IV FLAC 24/96 candidate was confirmed cached. The calls generated neither download jobs nor links. [TorBox endpoint](https://api-docs.torbox.app/operations/get_torrent_cached_availability)
+
+| Source | Albums with plausible rows | Plausible rows | Confirmed hits | Hits unique to source |
+| --- | ---: | ---: | ---: | ---: |
+| BT4G (`bt4gprx`) | 6/6 | 42 | 13 | 5 |
+| The Pirate Bay (`piratebay`) | 5/6 | 71 | 17 | 6 |
+| LimeTorrents (`limetorrents`) | 5/6 | 63 | 16 | 4 |
+| RuTor (`rutor`) | 2/6 | 11 | 0 | 0 |
+
+Source counts overlap where several sources reported the same merged candidate. SolidTorrents, Nyaa.si and GloTorrents contributed no plausible rows in this sample. RockBox and TheRARBG failed with connection errors. Torlock, TorrentDownloads and UIndex returned 403 bot challenges.
+
+A repeat with the three recommended sources and integrated TorBox preference returned all 27 previously confirmed candidates. Median MCP search fell from 3.15 s to 1.00 s, including the cache check in the narrower run. The narrower run returned 11 fewer rows, all from RuTor and none confirmed in TorBox in the baseline. The rounds ran sequentially and network conditions can vary. The generic analyzer also returned `title_contradicts_claims` for some plausible cached releases, including a Radiohead title that explicitly contained In Rainbows. The music skill calls for reviewing that verdict against the original title.
+
+An explicit `mode:"only"` check for Ghosts I–IV returned the three confirmed cached results out of 30 in 1.23 s.
+
 ## Assessment boundaries
 
 Use the same edition's per-disc track counts for candidate comparison. The agent supplies each file ID and track position, using inspection facts where available. Exact CD constraints verify the inspected codec, rate, and depth against the provided values. The assessment reports positions with missing evidence and cannot establish whether a FLAC came from the named pressing, a lossy transcode, or an upsample. A single-file album with a cue sheet still needs cue parsing to prove individual positions. This workflow leaves selection and any download with the caller.
