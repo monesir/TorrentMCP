@@ -4,6 +4,8 @@ pub(crate) mod followups;
 pub use followups::{FollowupKind, run_followup};
 pub(crate) mod media_tools;
 mod status;
+#[cfg(windows)]
+mod download_protection;
 mod torrentio_registry;
 mod torrentio_discovery;
 mod subtitle_search;

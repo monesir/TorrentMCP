@@ -1,5 +1,5 @@
 //! Download an explicitly selected torrent file through a durable native worker.
-use super::{local_job, status, storage};
+use super::{download_protection, local_job, status, storage};
 use crate::{
     TorrentReference,
     media::{MediaInput, MediaInspectionRequest},
@@ -246,6 +246,12 @@ async fn transfer(
     }
     let file = torrent.selected_file(reference.file_id)?;
     let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+    crate::season_audit::path_within_root(&request.download.output_dir).map_err(|_| {
+        TorrentFailure::new(
+            "unsafe_download_directory",
+            "Choose a local folder without links or junctions",
+        )
+    })?;
     let output_dir = request.download.output_dir.canonicalize()?;
     let target = output_dir.join(name);
     let lock = output_dir.join(format!(
@@ -366,12 +372,35 @@ async fn transfer(
     }
     destination.sync_all().await?;
     drop(destination);
-    temp.persist_noclobber(&target)
-        .map_err(|error| error.error)?;
+    let staged = temp.into_temp_path();
+    receipt["state"] = json!("scanning_download");
+    receipt["bytes_downloaded"] = json!(bytes);
+    record(directory, id, &receipt)?;
+    let received_digest = digest.finalize();
+    let protection =
+        match download_protection::scan_and_publish(&staged, &target, size, received_digest.into())
+            .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                json!({"engine":"microsoft_defender","verdict":"inconclusive","policy":"held",
+            "error":"Could not confirm and publish the exact staged file"})
+            }
+        };
+    let published = protection["published_identity_verified"] == true;
+    receipt["download_protection"] = protection;
+    if !published {
+        receipt["state"] = json!("failed");
+        receipt["error"] = json!({
+            "code":if receipt["download_protection"]["policy"] == "blocked" {"download_blocked"} else {"download_held"},
+            "message":"The download did not pass the publication policy. Review the scan verdict before retrying."
+        });
+        return Ok(receipt);
+    }
     receipt["state"] = json!("completed");
     receipt["completion_confirmed"] = json!(true);
     receipt["bytes_downloaded"] = json!(bytes);
-    receipt["sha256"] = json!(format!("{:x}", digest.finalize()));
+    receipt["sha256"] = json!(format!("{received_digest:x}"));
     receipt["target_path"] = json!(storage::display_path(&target));
     receipt["evidence_source"] = json!("verified_torrent_pieces_and_exact_file_size");
     Ok(receipt)

@@ -74,7 +74,7 @@ def verify_selected_download(args, output, seed, catalog, selected):
         end = time.monotonic() + 40
         while True:
             receipt = call("execution_status", {"job_id":submitted["job_id"],"wait_ms":1000})
-            if receipt["state"] not in ("scheduled", "running", "downloading"):
+            if receipt["state"] not in ("scheduled", "running", "downloading", "scanning_download"):
                 return receipt
             assert time.monotonic() < end, receipt
 
@@ -84,6 +84,11 @@ def verify_selected_download(args, output, seed, catalog, selected):
     assert actual.read_bytes() == (seed / "E01.mkv").read_bytes()
     assert completed["sha256"] == hashlib.sha256(actual.read_bytes()).hexdigest()
     assert completed["bytes_downloaded"] == selected["size_bytes"]
+    protection = completed["download_protection"]
+    assert protection["verdict"] == "no_threat_reported", protection
+    assert protection["published_identity_verified"] is True, protection
+    assert protection["policy"] == "allowed", protection
+    assert not list(destination.glob(".tmp*")), list(destination.iterdir())
     assert [path.name for path in destination.glob("*.mkv")] == [actual.name]
     collision = wait(call("download", request))
     assert collision["state"] == "failed" and collision["error"]["code"] == "destination_exists", collision
@@ -91,7 +96,8 @@ def verify_selected_download(args, output, seed, catalog, selected):
     rejected = wait(call("download", wrong))
     assert rejected["state"] == "failed" and rejected["error"]["code"] == "torrent_identity_mismatch", rejected
     return {"file_id":selected["id"],"byte_identical":True,"no_other_media":True,
-            "survived_mcp_restart":True,"wrong_hash_rejected":True,"overwrite_rejected":True}
+            "survived_mcp_restart":True,"wrong_hash_rejected":True,"overwrite_rejected":True,
+            "download_protection":protection}
 
 
 def main():

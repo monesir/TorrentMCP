@@ -71,7 +71,7 @@ fn is_locally_monitored_pending(receipt: &Value) -> bool {
         Some("waiting_download" | "download_completed" | "extracting_reference" | "synchronizing" | "muxing") =>
             receipt["download_job_id"].as_str().is_some(),
         Some("waiting_provider") => receipt["remote_auto_wait"] == true,
-        Some("downloading") => receipt["monitoring"] == "torrent_worker",
+        Some("downloading" | "scanning_download") => receipt["monitoring"] == "torrent_worker",
         Some("submitted" | "partial") => matches!(
             receipt["download_progress"]["state"].as_str(),
             Some("submitted" | "downloading")
