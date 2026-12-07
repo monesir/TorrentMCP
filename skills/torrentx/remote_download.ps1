@@ -91,6 +91,97 @@ function Read-PartialLength([string]$part) {
     return [int64]0
 }
 
+function Assert-RegularPath([string]$path) {
+    while ($path) {
+        if ((Test-Path -LiteralPath $path) -and
+            ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Download paths cannot contain junctions or symbolic links'
+        }
+        $path = [IO.Path]::GetDirectoryName($path)
+    }
+}
+
+function Get-DefenderVerdict([string]$path) {
+    $platform = Join-Path $env:ProgramData 'Microsoft\Windows Defender\Platform'
+    $program = Get-ChildItem -LiteralPath $platform -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+-\d+$' } |
+        Sort-Object { [version]($_.Name.Split('-')[0]) }, { [int]($_.Name.Split('-')[1]) } -Descending |
+        ForEach-Object { Join-Path $_.FullName 'MpCmdRun.exe' } |
+        Where-Object { [IO.File]::Exists($_) } | Select-Object -First 1
+    if (-not $program) { $program = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe' }
+    if (-not [IO.File]::Exists($program)) { return 'unavailable' }
+    $process = New-Object Diagnostics.Process
+    try {
+        $process.StartInfo.FileName = $program
+        $process.StartInfo.Arguments = '-Scan -ScanType 3 -DisableRemediation -File "' + $path + '"'
+        $process.StartInfo.UseShellExecute = $false
+        $process.StartInfo.CreateNoWindow = $true
+        $process.StartInfo.RedirectStandardOutput = $true
+        $process.StartInfo.RedirectStandardError = $true
+        if (-not $process.Start()) { return 'unavailable' }
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(120000)) {
+            try { $process.Kill() } catch {}
+            return 'timed_out'
+        }
+        if (-not $stdout.Wait(1000) -or -not $stderr.Wait(1000) -or $stdout.Result.Length -gt 16384) {
+            return 'inconclusive'
+        }
+        $lines = $stdout.Result -split '\r?\n' | ForEach-Object { $_.Trim() }
+        if ($lines -match '^(Threat detected:|Threat Name:)') { return 'detected' }
+        if ($process.ExitCode -eq 0 -and $lines -ccontains 'Scan finished.' -and
+            $lines -contains "Scanning $path found no threats.") { return 'no_threat_reported' }
+        return 'inconclusive'
+    } catch {
+        return 'inconclusive'
+    } finally {
+        $process.Dispose()
+    }
+}
+
+function Publish-ScannedFile([string]$part, [string]$target, [int64]$size, [string]$digest) {
+    Assert-RegularPath $part
+    Assert-RegularPath $target
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $result = @{engine='microsoft_defender';verdict='inconclusive';policy='held'}
+    $stream = $null
+    try {
+        $stream = [IO.File]::Open($part, 'Open', 'Read', 'Read')
+        if ($stream.Length -ne $size -or $size -lt 1) { throw 'Staging size mismatch' }
+        if ($digest) {
+            $sha256 = [Security.Cryptography.SHA256]::Create()
+            try { $actual = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-','') }
+            finally { $sha256.Dispose() }
+            if ($actual -ine $digest) { $result.reason = 'integrity_mismatch'; return $result }
+            $stream.Position = 0
+        }
+        $head = [byte[]]::new(8)
+        $count = $stream.Read($head, 0, $head.Length)
+        $prefix = [BitConverter]::ToString($head, 0, $count)
+        $extension = [IO.Path]::GetExtension($target.TrimEnd(' ', '.')).ToLowerInvariant()
+        $executable = $extension -in @('.exe','.dll','.msi','.scr','.com','.bat','.cmd','.ps1','.vbs','.js','.lnk','.hta','.pif','.reg','.url','.jar','.apk','.sh','.py') -or
+            $prefix -match '^(4D-5A|7F-45-4C-46|23-21|D0-CF-11-E0)'
+        $archive = $extension -in @('.zip','.7z','.rar','.iso','.tar','.gz','.epub') -or
+            $prefix -match '^(50-4B-03-04|52-61-72-21|37-7A-BC-AF-27-1C)'
+        $result.file_class = if ($executable) { 'executable_or_script' } elseif ($archive) { 'archive' } else { 'unclassified' }
+        $result.verdict = Get-DefenderVerdict $part
+        if ($executable -or $result.verdict -eq 'detected') { $result.policy = 'blocked' }
+        elseif (-not $archive -and $result.verdict -eq 'no_threat_reported') {
+            Assert-RegularPath $target
+            New-Item -ItemType HardLink -Path $target -Target $part -ErrorAction Stop | Out-Null
+            $result.policy = 'allowed'
+            $result.published_identity_verified = $true
+        }
+    } catch {
+        $result.reason = 'publication_unverified'
+    } finally {
+        if ($stream) { $stream.Dispose() }
+        $result.elapsed_ms = $timer.ElapsedMilliseconds
+    }
+    return $result
+}
+
 function Receive-WithPowerShell([string]$url, [string]$part, [string]$tag) {
     $offset = Read-PartialLength $part
     $http = [Net.HttpWebRequest]::Create($url)
@@ -316,6 +407,7 @@ $state = @{state='downloading';completion_confirmed=$false;process_id=$PID;submi
 $failureCode = 'remote_download_failed'
 $failureMessage = 'The remote downloader failed, or the destination or file size did not match'
 $subtitlePart = $null
+$stagedDownload = $null
 try {
     try { $request = [IO.File]::ReadAllText($inputPath) | ConvertFrom-Json }
     finally { [IO.File]::Delete($inputPath) }
@@ -326,18 +418,24 @@ try {
     $directory = Get-RemoteDirectory $request.directory
     $subtitleTarget = Get-SubtitleTarget $request $directory.path
     $engine = Get-DownloadEngine
+    Assert-RegularPath $directory.path
     [IO.Directory]::CreateDirectory($directory.path) | Out-Null
+    Assert-RegularPath $directory.path
     $state.client = $engine.client
     foreach ($file in $request.files) {
         if ($file.size_bytes -gt 0 -and $null -ne $state.total_bytes) { $state.total_bytes += [int64]$file.size_bytes }
         else { $state.total_bytes = $null }
     }
     foreach ($file in $request.files) {
+        if ([IO.Path]::GetFileName($file.name) -cne $file.name -or $file.name -match '[:\x00-\x1f]' -or
+            $file.name.EndsWith('.') -or $file.name.EndsWith(' ')) { throw 'Unsafe filename' }
         $target = Join-Path $directory.path $file.name
         $part = "$target.$JobId.part"
         $item = @{filename=$file.name;target_path=$target;state='downloading';client=$engine.client}
         $state.submissions += $item
         Save-Receipt $state
+        Assert-RegularPath $part
+        Assert-RegularPath "$part.aria2"
         if (Test-Path -LiteralPath $target) { throw 'Destination exists' }
         $metadata = Get-HttpMetadata $file.url
         $expected = if ($file.size_bytes -gt 0) { [int64]$file.size_bytes } else { [int64]$metadata.length }
@@ -346,16 +444,7 @@ try {
             Save-Receipt $state
         }
         $length = Receive-File $engine $file.url $part $metadata $expected
-        if ($request.expected_sha256) {
-            $actual = (Get-FileHash -LiteralPath $part -Algorithm SHA256 -ErrorAction Stop).Hash
-            if ($actual -ine $request.expected_sha256) {
-                $failureCode = 'remote_integrity_mismatch'
-                $failureMessage = 'The download did not match the expected SHA-256 and was not published'
-                [IO.File]::Delete($part)
-                [IO.File]::Delete("$part.aria2")
-                throw 'SHA-256 mismatch'
-            }
-        }
+        $stagedDownload = $part
         if ($subtitleTarget) {
             $subtitleBytes = [Convert]::FromBase64String($request.subtitle.data)
             if ($subtitleBytes.Length -ne $request.subtitle.size_bytes) { throw 'Subtitle size mismatch' }
@@ -370,7 +459,15 @@ try {
                 $stream.Write($subtitleBytes, 0, $subtitleBytes.Length)
             } finally { $stream.Dispose() }
         }
-        [IO.File]::Move($part, $target)
+        $item.download_protection = Publish-ScannedFile $part $target $length $request.expected_sha256
+        if ($item.download_protection.policy -ne 'allowed') {
+            [void]$item.Remove('target_path')
+            $failureCode = if ($item.download_protection.reason -eq 'integrity_mismatch') { 'remote_integrity_mismatch' } else { 'remote_download_protection_failed' }
+            $failureMessage = 'The remote file did not pass the publication checks'
+            throw 'Publication stopped'
+        }
+        [IO.File]::Delete($part)
+        $stagedDownload = $null
         $item.state = 'completed'
         $item.size_bytes = $length
         if ($request.expected_sha256) {
@@ -380,10 +477,13 @@ try {
         if ($subtitleTarget) {
             $failureCode = 'remote_subtitle_publish_failed'
             $failureMessage = 'The media completed, but the subtitle destination could not be published'
-            [IO.File]::Move($subtitlePart, $subtitleTarget)
+            $subtitleProtection = Publish-ScannedFile $subtitlePart $subtitleTarget $subtitleBytes.Length $subtitleHash
+            $state.subtitle = @{state='failed';download_protection=$subtitleProtection}
+            if ($subtitleProtection.policy -ne 'allowed') { throw 'Subtitle publication stopped' }
+            [IO.File]::Delete($subtitlePart)
             $subtitlePart = $null
             $state.subtitle = @{state='completed';target_path=$subtitleTarget;
-                                size_bytes=$subtitleBytes.Length;integrity_verified=$true}
+                                size_bytes=$subtitleBytes.Length;integrity_verified=$true;download_protection=$subtitleProtection}
         }
     }
     $state.state = 'completed'
@@ -395,6 +495,9 @@ try {
     $state.state = if ($failureCode -eq 'remote_subtitle_publish_failed') { 'partial' } else { 'failed' }
     $state.error = @{code=$failureCode;message=$failureMessage}
 } finally {
+    if ($stagedDownload) {
+        try { [IO.File]::Delete($stagedDownload) } catch {}
+    }
     if ($subtitlePart) {
         try { [IO.File]::Delete($subtitlePart) } catch {}
     }
