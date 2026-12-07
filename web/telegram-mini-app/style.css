@@ -26,6 +26,27 @@ button.primary { background: var(--tint); color: var(--base); font-weight: 750; 
 .search-field { display: grid; grid-template-columns: 1fr auto; gap: .45rem; }
 input[type=search] { min-width: 0; border: 1px solid var(--stroke); border-radius: .45rem; padding: .75rem; background: var(--surface); }
 input::placeholder { color: var(--dim); }
+#catalog-search { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; }
+#catalog-search[hidden], #catalog-grid[hidden], #catalog-pages[hidden] { display: none; }
+#catalog-search label { display: grid; gap: .3rem; min-width: 0; font-size: .83rem; }
+#catalog-panel select, #catalog-search input[name=year] {
+ width: 100%; min-width: 0; min-height: 2.7rem; font: inherit; color: var(--ink);
+ border: 1px solid var(--stroke); border-radius: .45rem; background: var(--surface); padding: .45rem;
+}
+.catalog-query { grid-column: 1 / -1; }
+#catalog-status { margin-block: .7rem; }
+#catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.1rem), 1fr)); gap: .55rem; }
+button.catalog-card { display: flex; flex-direction: column; padding: 0 0 .5rem; text-align: start; overflow: hidden; }
+.catalog-card strong, .catalog-card .specs { padding-inline: .5rem; overflow-wrap: anywhere; }
+.catalog-card strong { margin-block-start: .4rem; line-height: 1.25; font-size: .88rem; }
+.catalog-card img, .catalog-placeholder { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; }
+.catalog-placeholder { display: grid; place-items: center; background: var(--base); color: var(--dim); font-size: .8rem; }
+#catalog-pages { margin-block: 1rem; }
+#catalog-detail h2 { margin-block-start: 1rem; }
+#catalog-detail p { line-height: 1.6; }
+.catalog-episodes { display: grid; gap: .45rem; margin-block: .65rem; }
+.catalog-episodes button { text-align: start; }
+.catalog-credits { display: flex; gap: .65rem; align-items: center; margin-block: 1rem; color: var(--dim); }
 .filters { display: flex; gap: .45rem; border: 0; padding: 0; margin: .9rem 0 1.4rem; }
 .filters label { cursor: pointer; }
 .filters input, .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; overflow: hidden; }

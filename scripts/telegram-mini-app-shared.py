@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
+from telegram_catalog import Catalog, TMDB_TOKEN
 from telegram_mini_app import JOB_ID, TOKEN, body, frontend, private_responses, register_menu, telegram_user
 
 PAIR_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -341,10 +342,16 @@ class Gateway:
         return web.json_response({"ok":True})
 
 
-def make_app(gateway):
+def make_app(gateway, catalog=None):
+    catalog = catalog if catalog is not None else Catalog(gateway.account, os.environ.get(TMDB_TOKEN, ""))
     app = web.Application(client_max_size=256 * 1024, middlewares=[private_responses])
     app.add_routes([
-        web.get("/", frontend), web.get(r"/{name:app\.js|style\.css}", frontend),
+        web.get("/", frontend), web.get(r"/{name:app\.js|catalog\.js|style\.css}", frontend),
+        web.get("/api/catalog", catalog.status),
+        web.get(r"/api/catalog/{kind:movie|tv}", catalog.request),
+        web.get(r"/api/catalog/{kind:movie|tv}/genres", catalog.request),
+        web.get(r"/api/catalog/{kind:movie|tv}/{id}", catalog.request),
+        web.get(r"/api/catalog/{kind:tv}/{id}/season/{season}", catalog.request),
         web.get("/api/devices", gateway.devices), web.delete("/api/devices/{id}", gateway.revoke),
         web.post("/api/pair-code", gateway.pair_code),
         web.post("/device/link/start", gateway.start_link), web.post("/device/link/finish", gateway.finish_link),

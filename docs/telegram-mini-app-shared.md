@@ -49,3 +49,8 @@ python -B scripts/telegram-mini-app-device.py --origin https://mini.example.com 
 يقرأ systemd توكن البوت من `/etc/torrentx-mini-app/bot.env` بصلاحية قراءة للمالك root، ويحفظ قاعدة البيانات في `/var/lib/torrentx-mini-app`. يخدم Nginx شهادة Let's Encrypt، ويحوّل HTTP إلى HTTPS، ويبقي مسار التحقق `/.well-known/acme-challenge/` متاحًا لتجديد الشهادة عبر Certbot. يستقبل تطبيق البوابة الطلبات على واجهة loopback.
 
 بعد تثبيت الإصدار، تحقّق من وصول الصفحة وملفاتها على HTTPS ومن استجابة `/api/devices` بالرمز 401 عند غياب هوية Telegram. تحقّق من قيمة `getChatMenuButton` بعد تحديث الزر؛ يعرض Telegram زرًا خاصًا بالمحادثة إذا وُجد. يمكن ضبط الزر الافتراضي من BotFather عبر `/setmenubutton`.
+# مكتبة TMDB
+
+اضبط `TORRENTX_TMDB_TOKEN` في بيئة البوابة المشتركة بقيمة **API Read Access Token** من حساب TMDB. يضيف هذا تبويب المكتبة لتصفح الأفلام والمسلسلات، والبحث بالعنوان والسنة، وتصفية التصفح بالتصنيف. يمكن اختيار موسم وحلقة بعينها في الكتالوج. ينتقل التطبيق منها إلى البحث بالإسم على الجهاز المرتبط، حيث يعرض الإصدارات وحالة كاش TorBox ويترك اختيار الإصدار والتنزيل للمستخدم.
+
+مفتاح TMDB على البوابة، وتحمّل الواجهة ملصقات الأعمال من CDN الرسمي. استخدام بيانات TMDB التجاري يحتاج ترخيصًا مناسبًا. [شروط الإسناد والاستخدام](https://developer.themoviedb.org/docs/faq)

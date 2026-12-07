@@ -152,6 +152,8 @@ function element(tag, text = "", className) {
 }
 
 function showDownloads(show) {
+ document.querySelector("#catalog-panel").hidden = true;
+ document.querySelector("#show-catalog").setAttribute("aria-pressed", "false");
  searchPanel.hidden = show;
  downloadsPanel.hidden = !show;
  document.querySelector("#show-search").setAttribute("aria-pressed", String(!show));

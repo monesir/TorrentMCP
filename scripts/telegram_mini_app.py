@@ -451,12 +451,13 @@ async def private_responses(request, handler):
 async def frontend(request):
     return web.FileResponse(WEB / request.match_info.get("name", "index.html"),
                             headers={"Content-Security-Policy":"default-src 'self'; script-src 'self' https://telegram.org; "
-                                                               "style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'"})
+                                                               "style-src 'self'; img-src 'self' https://image.tmdb.org "
+                                                               "https://www.themoviedb.org; object-src 'none'; base-uri 'none'"})
 
 
 def make_app(mini):
     app = web.Application(client_max_size=16 * 1024, middlewares=[private_responses])
-    app.add_routes([web.get("/", frontend), web.get("/{name:app\\.js|style\\.css}", frontend),
+    app.add_routes([web.get("/", frontend), web.get(r"/{name:app\.js|catalog\.js|style\.css}", frontend),
                     web.post("/api/search", mini.search), web.post("/api/download", mini.download),
                     web.get("/api/download/{id}", mini.status),
                     web.get("/api/downloads", mini.recent_downloads)])

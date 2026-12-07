@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/style.css">
 <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
 <script src="/app.js" defer></script>
+<script src="/catalog.js" defer></script>
 </head>
 <body>
 <main>
@@ -27,6 +28,7 @@
 </section>
 <nav class="app-views" aria-label="أقسام التطبيق">
  <button id="show-search" type="button" aria-controls="search-panel" aria-pressed="true">البحث</button>
+ <button id="show-catalog" type="button" aria-controls="catalog-panel" aria-pressed="false" hidden>المكتبة</button>
  <button id="show-downloads" type="button" aria-controls="downloads-panel" aria-pressed="false">التنزيلات</button>
 </nav>
 <div id="search-panel">
@@ -48,6 +50,32 @@
  <ol id="results" class="releases"></ol>
 </section>
 </div>
+<section id="catalog-panel" aria-label="مكتبة الأفلام والمسلسلات" hidden>
+ <form id="catalog-search">
+  <label>نوع العمل
+   <select name="kind"><option value="movie">أفلام</option><option value="tv">مسلسلات</option></select>
+  </label>
+  <label>السنة <input name="year" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="الكل"></label>
+  <label>التصنيف <select name="genre"><option value="">الكل</option></select></label>
+  <div class="search-field catalog-query">
+   <input name="q" aria-label="اسم العمل في المكتبة" type="search" maxlength="180" placeholder="ابحث في المكتبة">
+   <button class="primary" type="submit">عرض</button>
+  </div>
+ </form>
+ <p id="catalog-status" role="status" class="specs"></p>
+ <div id="catalog-grid"></div>
+ <div id="catalog-pages" class="actions" hidden>
+  <button id="catalog-prev" type="button">السابق</button>
+  <button id="catalog-next" type="button">التالي</button>
+ </div>
+ <article id="catalog-detail" hidden></article>
+ <footer class="catalog-credits" aria-label="المصادر">
+  <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">
+   <img width="42" height="42" alt="TMDB" src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_square_2-d537fb228cf3ded904ef09b136fe3fec72548ebc1fea3fbbd1ad9e36364db38b.svg">
+  </a>
+  <small lang="en" dir="ltr">This product uses the TMDB API but is not endorsed or certified by TMDB.</small>
+ </footer>
+</section>
 <section id="downloads-panel" aria-label="سجل التنزيلات" hidden>
  <div class="download-toolbar">
   <p id="history-status" class="specs" role="status"></p>
