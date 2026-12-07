@@ -68,3 +68,31 @@ Comparing a locally saved EPUB with the explicitly selected official
 Gutenberg EPUB matched all 130,185 whitespace-separated tokens after
 normalization. The controlled checks distinguished a text edit, a
 contained excerpt, and an invalid path in the EPUB manifest.
+
+## Arabic book sources integration (613 live-verified sources)
+
+Live discovery and verification on `ssh pc` (`D:/CodexRemoteBuilds/TorrentXArabicSources-20261207`)
+probed major Arabic book libraries and open-access APIs and built an embedded
+registry (`resources/arabic_book_sources.json`) of **613 active Arabic book and
+audiobook sources** spanning **34 distinct categories**:
+
+| Driver | Source count | Live-verified backing / direct download mechanism |
+| --- | ---: | --- |
+| `archive_collection` | 171 | Curated Internet Archive Arabic collections (e.g., `patron-library-collection` 186,709; `ketabpedia` 98,609; `folkscanomy` 11,718; `islamic_studies` 5,019; `qrtoba-library` 2,660; `mcgilluniversity` 1,002) with direct file resolution via `/metadata/{id}/files` -> `https://archive.org/download/{id}/{file}` |
+| `islamhouse_category` | 165 | Official IslamHouse Arabic category tree (`api3.islamhouse.com`) returning direct `https://d1.islamhouse.com/data/...` PDF/EPUB/MP3 downloads |
+| `wikisource_ar` | 121 | Arabic Wikisource (`ar.wikisource.org`) general search + 120 verified literary/poetic/heritage categories (>=20 pages each) with direct EPUB/PDF export via `ws-export.wmcloud.org` |
+| `openalex_ar` | 109 | OpenAlex Arabic Open-Access Books (13,109 total works) across 25 academic fields and 83 subfields (>=10 books each) with direct `best_oa_location.pdf_url` links |
+| `archive_query` | 37 | Internet Archive full Arabic texts (776,283 items), Arabic audio (103,924 items), and 35 genre mega-channels covering novels, translated classics, poetry, history, philosophy, science, medicine, engineering, CS/AI, economics, law, children, comics, dictionaries, theses, magazines, and audiobooks |
+| `islamhouse` | 5 | Official IslamHouse top-level Arabic sections: Books (5,135), Audiobooks (3,841), Articles (1,673), Fatwas (482), Quran (163) |
+| `zenodo_ar` | 1 | Zenodo open-access Arabic publications/books with direct file download links |
+| `turath` | 1 | Turath / Al-Maktaba Al-Shamela Arabic heritage API (`api.turath.io`) |
+| `open_library_ar` | 1 | Open Library Arabic editions (`language:ara`) |
+| `gutenberg_ar` | 1 | Project Gutenberg Arabic OPDS catalog (`l.ar`) |
+| `librivox_ar` | 1 | LibriVox Arabic audiobook catalog |
+
+Platforms that returned HTTP 403 / DNS / connection reset on `ssh pc` during
+live probing (`hindawi.org` 403, `al-maktaba.org` 403, `directory.doabooks.org` 403,
+`library.oapen.org` 403, `loc.gov` 403, `qdl.qa` 403, `hathitrust.org` 403,
+`foulabook.com` DNS error, `noor-book.com` DNS error, `kotobati.com` reset)
+were intentionally excluded from the active catalog rather than shipping broken
+or blocked endpoints.

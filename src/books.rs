@@ -1,4 +1,5 @@
 //! Edition discovery and bounded inspection for ebooks.
+mod arabic_sources;
 mod catalog;
 mod comparison;
 mod inspection;
@@ -63,10 +64,27 @@ enum Request {
         #[serde(default)]
         author_aliases: Vec<String>,
         language: Option<String>,
+        category: Option<String>,
+        #[serde(default)]
+        arabic_sources: Vec<String>,
         #[serde(default)]
         source: SearchSource,
         #[serde(default = "limit")]
         limit: usize,
+    },
+    ListSources {
+        category: Option<String>,
+        driver: Option<String>,
+        format: Option<String>,
+        query: Option<String>,
+        #[serde(default = "list_limit")]
+        limit: usize,
+        #[serde(default)]
+        offset: usize,
+    },
+    ResolveDownload {
+        source_id: String,
+        identifier: String,
     },
     Edition {
         isbn: String,
@@ -83,10 +101,15 @@ enum SearchSource {
     OpenLibrary,
     Gutenberg,
     Librivox,
+    Arabic,
 }
 
 fn limit() -> usize {
     8
+}
+
+fn list_limit() -> usize {
+    25
 }
 
 pub(crate) fn isbn13(raw: &str) -> Option<String> {
@@ -258,9 +281,31 @@ pub(crate) async fn call(input: Value, cancel: CancellationToken) -> Value {
             title_aliases,
             author_aliases,
             language,
+            category,
+            arabic_sources,
             source,
             limit,
         } => match source {
+            SearchSource::Arabic => {
+                if language.is_some() {
+                    Err("catalog_language_requires_open_library")
+                } else if !title_aliases.is_empty() || !author_aliases.is_empty() {
+                    Err("catalog_aliases_require_open_library")
+                } else {
+                    arabic_sources::search(
+                        &title,
+                        author.as_deref(),
+                        category.as_deref(),
+                        &arabic_sources,
+                        limit,
+                        &cancel,
+                    )
+                    .await
+                }
+            }
+            _ if category.is_some() || !arabic_sources.is_empty() => {
+                Err("arabic_filters_require_arabic_source")
+            }
             SearchSource::OpenLibrary => {
                 catalog::search(
                     &title,
@@ -288,6 +333,25 @@ pub(crate) async fn call(input: Value, cancel: CancellationToken) -> Value {
                 open_editions::librivox(&title, author.as_deref(), limit, &cancel).await
             }
         },
+        Request::ListSources {
+            category,
+            driver,
+            format,
+            query,
+            limit,
+            offset,
+        } => arabic_sources::list_sources(
+            category.as_deref(),
+            driver.as_deref(),
+            format.as_deref(),
+            query.as_deref(),
+            limit,
+            offset,
+        ),
+        Request::ResolveDownload {
+            source_id,
+            identifier,
+        } => arabic_sources::resolve_download(&source_id, &identifier, &cancel).await,
         Request::CompareText { path, reference } => {
             comparison::compare(path, reference, &cancel).await
         }
@@ -309,7 +373,7 @@ pub(crate) async fn call(input: Value, cancel: CancellationToken) -> Value {
 
 pub(crate) fn schema() -> Value {
     json!({"type":"object","properties":{
-        "action":{"type":"string","enum":["search","edition","inspect","compare_text"]},
+        "action":{"type":"string","enum":["search","list_sources","resolve_download","edition","inspect","compare_text"]},
         "title":{"type":"string","maxLength":160},"author":{"type":"string","maxLength":160},
         "title_aliases":{"type":"array","maxItems":4,"items":{"type":"string","maxLength":160},
             "description":"Alternate titles in the same Open Library search."},
@@ -317,15 +381,32 @@ pub(crate) fn schema() -> Value {
             "description":"Alternate author spellings in the same Open Library search."},
         "language":{"type":"string","pattern":"^[a-z]{3}$",
             "description":"Required edition language in Open Library, e.g. ara, eng or fre. Search with the original title when known."},
-        "limit":{"type":"integer","minimum":1,"maximum":20,"default":8},
+        "category":{"type":"string","maxLength":64,
+            "description":"Arabic book genre/category slug (for source:'arabic' or action:'list_sources'), e.g. novels, literature, history, science, medicine, computer_science, quran_tafsir, audiobooks."},
+        "arabic_sources":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":80},
+            "description":"Specific source IDs from the 600+ Arabic book sources catalog (for source:'arabic')."},
+        "driver":{"type":"string","maxLength":40,
+            "description":"Filter Arabic sources by driver in list_sources (e.g. archive_collection, archive_query, islamhouse, wikisource_ar, openalex_ar, zenodo_ar, turath)."},
+        "format":{"type":"string","maxLength":16,
+            "description":"Filter Arabic sources by format in list_sources (e.g. pdf, epub, mp3)."},
+        "query":{"type":"string","maxLength":160,
+            "description":"Filter Arabic sources by Arabic or English name/keyword in list_sources."},
+        "offset":{"type":"integer","minimum":0,"default":0},
+        "source_id":{"type":"string","maxLength":80,
+            "description":"Arabic source ID for resolve_download."},
+        "identifier":{"type":"string","maxLength":240,
+            "description":"Item identifier returned by an Arabic source search for resolve_download."},
+        "limit":{"type":"integer","minimum":1,"maximum":100,"default":8},
         "isbn":{"type":"string","maxLength":32},"path":{"type":"string"},
-        "source":{"type":"string","enum":["open_library","gutenberg","librivox"],"default":"open_library"},
+        "source":{"type":"string","enum":["open_library","gutenberg","librivox","arabic"],"default":"open_library"},
         "reference":{"oneOf":[
             {"type":"object","properties":{"kind":{"const":"local"},"path":{"type":"string"}},"required":["kind","path"],"additionalProperties":false},
             {"type":"object","properties":{"kind":{"const":"gutenberg"},"id":{"type":"integer","minimum":1,"maximum":4294967295u32}},"required":["kind","id"],"additionalProperties":false}
         ]}
     },"required":["action"],"oneOf":[
         {"properties":{"action":{"const":"search"}},"required":["title"]},
+        {"properties":{"action":{"const":"list_sources"}}},
+        {"properties":{"action":{"const":"resolve_download"}},"required":["source_id","identifier"]},
         {"properties":{"action":{"const":"edition"}},"required":["isbn"]},
         {"properties":{"action":{"const":"inspect"}},"required":["path"]},
         {"properties":{"action":{"const":"compare_text"}},"required":["path","reference"]}

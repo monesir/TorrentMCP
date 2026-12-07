@@ -40,6 +40,34 @@ For direct open editions, call the same tool with a source:
   archive and text-source links. Author filtering applies to the first 50
   upstream records for the title.
 
+## Arabic book and audiobook sources (613 verified sources)
+
+TorrentX ships an embedded catalog of **613 live-verified Arabic book and
+audiobook sources** (`resources/arabic_book_sources.json`) spanning **34
+genres and categories** (literature, novels, poetry, history, biography,
+philosophy, psychology, sociology, Quran & tafsir, hadith, fiqh, aqeedah,
+seerah, heritage & manuscripts, science, medicine, engineering, computer
+science, economics & business, politics & law, education, Arabic language &
+dictionaries, children & YA, arts & architecture, geography & travel,
+self-development, encyclopedias, academic theses, periodicals, translated
+classics, and audiobooks) across 11 live drivers (`archive_collection`,
+`archive_query`, `islamhouse`, `islamhouse_category`, `wikisource_ar`,
+`openalex_ar`, `zenodo_ar`, `turath`, `open_library_ar`, `gutenberg_ar`,
+`librivox_ar`).
+
+- Browse or filter available Arabic sources and categories:
+  `{"action":"list_sources","category":"novels","format":"pdf","limit":20}`
+  or `{"action":"list_sources","query":"القرآن"}`
+- Search across the default Arabic mega-sources in one call:
+  `{"action":"search","source":"arabic","title":"الأيام","author":"طه حسين"}`
+- Search within a specific genre/category:
+  `{"action":"search","source":"arabic","title":"الطب","category":"medicine","limit":12}`
+- Search specific source IDs (up to 8 in parallel):
+  `{"action":"search","source":"arabic","title":"كليلة ودمنة","arabic_sources":["wikisource_ar","ia_col_ketabpedia","ia_arabic_books"]}`
+- Resolve exact direct HTTPS download files (`.pdf`, `.epub`, `.mp3`, `.zip`) for an Archive.org, Wikisource, Zenodo, or IslamHouse item:
+  `{"action":"resolve_download","source_id":"ia_col_ketabpedia","identifier":"<item_identifier>"}`
+  Pass any returned direct HTTPS `url` to `download` with `reference:{"kind":"https","url":"..."}`.
+
 When you have a candidate torrent, request `torrent_files` with
 `book_filter:{"formats":["epub","pdf"]}`. Use `["audiobook"]` to list audio
 files separately. File formats in this list are extension claims. Supplying

@@ -1,0 +1,1144 @@
+//! Registry and live search/download drivers for 600+ verified Arabic book & audiobook sources.
+use super::catalog::{fetch_bytes, fetch_payload, label, validate_query};
+use futures_util::future::join_all;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::OnceLock,
+};
+use tokio_util::sync::CancellationToken;
+use url::Url;
+
+const MAX_API_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PARALLEL_SOURCES: usize = 8;
+const ISLAMHOUSE_BASE: &str = "https://api3.islamhouse.com/v3/paV29H2gm56kvLPy/main";
+
+const DEFAULT_ARABIC_SOURCES: &[&str] = &[
+    "ia_arabic_books",
+    "ia_col_ketabpedia",
+    "wikisource_ar",
+    "openalex_ar_books",
+    "islamhouse_books",
+    "zenodo_ar_books",
+];
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct ArabicBookSource {
+    pub(crate) id: String,
+    pub(crate) name_ar: String,
+    pub(crate) name_en: String,
+    pub(crate) driver: String,
+    pub(crate) category: String,
+    pub(crate) category_ar: String,
+    pub(crate) formats: Vec<String>,
+    pub(crate) estimated_items: u64,
+    pub(crate) source_url: String,
+    #[serde(default)]
+    pub(crate) config: Value,
+}
+
+pub(crate) fn catalog() -> &'static [ArabicBookSource] {
+    static CATALOG: OnceLock<Vec<ArabicBookSource>> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(include_str!("../../resources/arabic_book_sources.json"))
+            .expect("embedded arabic_book_sources.json must be valid JSON")
+    })
+}
+
+pub(crate) fn list_sources(
+    category: Option<&str>,
+    driver: Option<&str>,
+    format: Option<&str>,
+    query: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> Result<Value, &'static str> {
+    if !(1..=100).contains(&limit) {
+        return Err("invalid_catalog_query");
+    }
+    let all = catalog();
+    let cat_filter = category.map(|s| s.trim().to_ascii_lowercase());
+    let drv_filter = driver.map(|s| s.trim().to_ascii_lowercase());
+    let fmt_filter = format.map(|s| s.trim().to_ascii_lowercase());
+    let q_norm = query
+        .map(normalize_arabic)
+        .filter(|s| !s.is_empty());
+
+    let mut categories: BTreeMap<&str, (&str, usize, u64)> = BTreeMap::new();
+    let mut drivers: BTreeMap<&str, usize> = BTreeMap::new();
+    for src in all {
+        let entry = categories
+            .entry(src.category.as_str())
+            .or_insert((src.category_ar.as_str(), 0, 0));
+        entry.1 += 1;
+        entry.2 = entry.2.saturating_add(src.estimated_items);
+        *drivers.entry(src.driver.as_str()).or_insert(0) += 1;
+    }
+
+    let matched: Vec<&ArabicBookSource> = all
+        .iter()
+        .filter(|src| {
+            if let Some(c) = &cat_filter
+                && src.category != *c
+            {
+                return false;
+            }
+            if let Some(d) = &drv_filter
+                && src.driver != *d
+            {
+                return false;
+            }
+            if let Some(f) = &fmt_filter
+                && !src.formats.iter().any(|item| item.eq_ignore_ascii_case(f))
+            {
+                return false;
+            }
+            if let Some(q) = &q_norm {
+                let hay = normalize_arabic(&format!(
+                    "{} {} {} {} {}",
+                    src.id, src.name_ar, src.name_en, src.category, src.category_ar
+                ));
+                if !hay.contains(q) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    let page: Vec<Value> = matched
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(|src| {
+            json!({
+                "id": src.id,
+                "name_ar": src.name_ar,
+                "name_en": src.name_en,
+                "driver": src.driver,
+                "category": src.category,
+                "category_ar": src.category_ar,
+                "formats": src.formats,
+                "estimated_items": src.estimated_items,
+                "source_url": src.source_url,
+            })
+        })
+        .collect();
+
+    let category_summary: Vec<Value> = categories
+        .into_iter()
+        .map(|(slug, (ar, count, items))| {
+            json!({
+                "category": slug,
+                "category_ar": ar,
+                "source_count": count,
+                "estimated_items": items,
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "state": "completed",
+        "total_sources": all.len(),
+        "matching_sources": matched.len(),
+        "offset": offset,
+        "limit": limit,
+        "categories": category_summary,
+        "drivers": drivers,
+        "sources": page,
+    }))
+}
+
+pub(crate) async fn search(
+    title: &str,
+    author: Option<&str>,
+    category: Option<&str>,
+    requested_sources: &[String],
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Value, &'static str> {
+    validate_query(title, author, limit)?;
+    if requested_sources.len() > MAX_PARALLEL_SOURCES {
+        return Err("too_many_arabic_sources");
+    }
+
+    let selected = select_sources(category, requested_sources)?;
+    let per_source = limit.clamp(3, 12);
+
+    let futures = selected.iter().map(|src| async move {
+        let res = search_one(src, title, author, per_source, cancel).await;
+        (src, res)
+    });
+    let outcomes = join_all(futures).await;
+
+    let mut queried_sources = Vec::with_capacity(outcomes.len());
+    let mut per_source_buckets: Vec<Vec<Value>> = Vec::new();
+
+    for (src, outcome) in outcomes {
+        match outcome {
+            Ok(items) => {
+                queried_sources.push(json!({
+                    "id": src.id,
+                    "name_ar": src.name_ar,
+                    "driver": src.driver,
+                    "category": src.category,
+                    "status": "ok",
+                    "result_count": items.len(),
+                }));
+                if !items.is_empty() {
+                    per_source_buckets.push(items);
+                }
+            }
+            Err(code) => {
+                queried_sources.push(json!({
+                    "id": src.id,
+                    "name_ar": src.name_ar,
+                    "driver": src.driver,
+                    "category": src.category,
+                    "status": "error",
+                    "error": code,
+                    "result_count": 0,
+                }));
+            }
+        }
+    }
+
+    // Round-robin interleave results across responding sources so every source is represented
+    let mut releases = Vec::new();
+    let mut seen_urls = HashSet::new();
+    let mut round = 0usize;
+    while releases.len() < limit {
+        let mut added_in_round = false;
+        for bucket in &per_source_buckets {
+            if let Some(item) = bucket.get(round) {
+                added_in_round = true;
+                let key = item["source_url"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                if key.is_empty() || seen_urls.insert(key) {
+                    releases.push(item.clone());
+                    if releases.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+        if !added_in_round {
+            break;
+        }
+        round += 1;
+    }
+
+    Ok(json!({
+        "state": "completed",
+        "source": "arabic",
+        "scope": "arabic_book_release",
+        "catalog_size": catalog().len(),
+        "queried_sources": queried_sources,
+        "releases": releases,
+    }))
+}
+
+fn select_sources(
+    category: Option<&str>,
+    requested_sources: &[String],
+) -> Result<Vec<&'static ArabicBookSource>, &'static str> {
+    let all = catalog();
+    if !requested_sources.is_empty() {
+        let mut chosen = Vec::with_capacity(requested_sources.len());
+        let mut seen = HashSet::new();
+        for id in requested_sources {
+            let trimmed = id.trim();
+            if !seen.insert(trimmed) {
+                continue;
+            }
+            let src = all
+                .iter()
+                .find(|s| s.id == trimmed)
+                .ok_or("unknown_arabic_book_source")?;
+            chosen.push(src);
+        }
+        return Ok(chosen);
+    }
+
+    if let Some(cat) = category.map(|c| c.trim().to_ascii_lowercase()) {
+        let mut matches: Vec<&ArabicBookSource> =
+            all.iter().filter(|s| s.category == cat).collect();
+        if matches.is_empty() {
+            return Err("unknown_arabic_book_category");
+        }
+        matches.sort_by(|a, b| b.estimated_items.cmp(&a.estimated_items));
+        // Pick up to 6 sources preferring driver diversity first, then highest estimated_items
+        let mut chosen = Vec::new();
+        let mut used_drivers = HashSet::new();
+        for src in &matches {
+            if chosen.len() >= 6 {
+                break;
+            }
+            if used_drivers.insert(src.driver.as_str()) {
+                chosen.push(*src);
+            }
+        }
+        for src in &matches {
+            if chosen.len() >= 6 {
+                break;
+            }
+            if !chosen.iter().any(|c| c.id == src.id) {
+                chosen.push(*src);
+            }
+        }
+        return Ok(chosen);
+    }
+
+    let chosen: Vec<&ArabicBookSource> = DEFAULT_ARABIC_SOURCES
+        .iter()
+        .filter_map(|id| all.iter().find(|s| s.id == *id))
+        .collect();
+    Ok(chosen)
+}
+
+async fn search_one(
+    src: &ArabicBookSource,
+    title: &str,
+    author: Option<&str>,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Vec<Value>, &'static str> {
+    match src.driver.as_str() {
+        "archive_collection" | "archive_query" => {
+            search_archive(src, title, author, limit, cancel).await
+        }
+        "islamhouse" | "islamhouse_category" => {
+            search_islamhouse(src, title, author, limit, cancel).await
+        }
+        "wikisource_ar" => search_wikisource(src, title, author, limit, cancel).await,
+        "openalex_ar" => search_openalex(src, title, author, limit, cancel).await,
+        "zenodo_ar" => search_zenodo(src, title, author, limit, cancel).await,
+        "turath" => search_turath(src, title, limit, cancel).await,
+        "open_library_ar" => {
+            let res = super::catalog::search(
+                title,
+                author,
+                &[],
+                &[],
+                Some("ara"),
+                limit,
+                cancel,
+            )
+            .await?;
+            Ok(res["works"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|w| {
+                    json!({
+                        "source_id": src.id,
+                        "source_name_ar": src.name_ar,
+                        "driver": src.driver,
+                        "category": src.category,
+                        "identifier": w["work_id"],
+                        "title": w["title"],
+                        "authors": w["authors"],
+                        "year": w["first_publish_year"],
+                        "source_url": w["source_url"],
+                        "matching_editions": w["matching_editions"],
+                    })
+                })
+                .collect())
+        }
+        "gutenberg_ar" => {
+            let q = format!("l.ar {}", title.trim());
+            let res = super::open_editions::gutenberg(&q, author, limit, cancel).await?;
+            Ok(res["releases"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| {
+                    let id = r["id"].as_u64().unwrap_or(0);
+                    json!({
+                        "source_id": src.id,
+                        "source_name_ar": src.name_ar,
+                        "driver": src.driver,
+                        "category": src.category,
+                        "identifier": id.to_string(),
+                        "title": r["title"],
+                        "byline": r["byline"],
+                        "source_url": r["source_url"],
+                        "download_url": format!("https://www.gutenberg.org/ebooks/{id}.epub3.images"),
+                        "text_reference": r["text_reference"],
+                    })
+                })
+                .collect())
+        }
+        "librivox_ar" => {
+            let res = super::open_editions::librivox(title, author, limit, cancel).await?;
+            Ok(res["releases"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| {
+                    json!({
+                        "source_id": src.id,
+                        "source_name_ar": src.name_ar,
+                        "driver": src.driver,
+                        "category": src.category,
+                        "identifier": r["id"].to_string(),
+                        "title": r["title"],
+                        "authors": r["authors"],
+                        "source_url": r["source_url"],
+                        "download_url": r["audio_zip_url"],
+                    })
+                })
+                .collect())
+        }
+        _ => Err("unsupported_arabic_driver"),
+    }
+}
+
+async fn search_archive(
+    src: &ArabicBookSource,
+    title: &str,
+    author: Option<&str>,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Vec<Value>, &'static str> {
+    let clean_title = sanitize_solr(title);
+    let mut terms = format!("title:\"{clean_title}\"^4 OR title:({clean_title})^2 OR ({clean_title})");
+    if let Some(auth) = author.map(sanitize_solr).filter(|s| !s.is_empty()) {
+        terms = format!(
+            "(title:\"{clean_title}\" AND creator:({auth}))^6 OR (({terms}) AND ({auth}))^2 OR ({terms})"
+        );
+    }
+
+    let query = if src.driver == "archive_collection" {
+        let col = src.config["collection"]
+            .as_str()
+            .ok_or("invalid_source_config")?;
+        format!("collection:\"{col}\" AND ({terms})")
+    } else {
+        let filter = src.config["filter"]
+            .as_str()
+            .ok_or("invalid_source_config")?;
+        format!("({filter}) AND ({terms})")
+    };
+
+    let mut url = Url::parse("https://archive.org/advancedsearch.php").expect("fixed URL");
+    url.query_pairs_mut()
+        .append_pair("q", &query)
+        .append_pair("fl[]", "identifier")
+        .append_pair("fl[]", "title")
+        .append_pair("fl[]", "creator")
+        .append_pair("fl[]", "date")
+        .append_pair("fl[]", "mediatype")
+        .append_pair("fl[]", "downloads")
+        .append_pair("rows", &limit.to_string())
+        .append_pair("page", "1")
+        .append_pair("output", "json");
+
+    let bytes = fetch_bytes(url, MAX_API_BYTES, cancel).await?;
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+    let docs = body["response"]["docs"]
+        .as_array()
+        .ok_or("invalid_catalog_response")?;
+
+    let mut out = Vec::with_capacity(docs.len());
+    for doc in docs {
+        let Some(ident) = label(&doc["identifier"]) else {
+            continue;
+        };
+        let title_str = string_or_first(&doc["title"]).unwrap_or(ident);
+        let authors = string_list(&doc["creator"]);
+        out.push(json!({
+            "source_id": src.id,
+            "source_name_ar": src.name_ar,
+            "driver": src.driver,
+            "category": src.category,
+            "identifier": ident,
+            "title": title_str,
+            "authors": authors,
+            "date": string_or_first(&doc["date"]),
+            "mediatype": label(&doc["mediatype"]),
+            "downloads": doc["downloads"].as_u64(),
+            "source_url": format!("https://archive.org/details/{ident}"),
+            "download_directory_url": format!("https://archive.org/download/{ident}"),
+            "resolve_download": {"action": "resolve_download", "source_id": src.id, "identifier": ident},
+        }));
+    }
+    Ok(out)
+}
+
+async fn search_islamhouse(
+    src: &ArabicBookSource,
+    title: &str,
+    author: Option<&str>,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Vec<Value>, &'static str> {
+    let section = src.config["section"].as_str().unwrap_or("books");
+    let url_str = if src.driver == "islamhouse_category" {
+        let cat_id = src.config["category_id"]
+            .as_str()
+            .ok_or("invalid_source_config")?;
+        format!("{ISLAMHOUSE_BASE}/get-category-items/{cat_id}/{section}/ar/ar/1/25/json")
+    } else {
+        format!("{ISLAMHOUSE_BASE}/{section}/ar/ar/1/25/json")
+    };
+    let url = Url::parse(&url_str).map_err(|_| "invalid_source_config")?;
+    let bytes = fetch_bytes(url, MAX_API_BYTES, cancel).await?;
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+    let rows = body["data"].as_array().ok_or("invalid_catalog_response")?;
+
+    let tokens = arabic_tokens(title);
+    let author_tokens = author.map(arabic_tokens).unwrap_or_default();
+
+    let mut scored: Vec<(usize, Value)> = Vec::new();
+    for item in rows {
+        let Some(item_title) = label(&item["title"]) else {
+            continue;
+        };
+        let desc = label(&item["description"]).unwrap_or_default();
+        let authors: Vec<String> = item["prepared_by"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| label(&p["title"]).map(str::to_owned))
+            .collect();
+        let hay = normalize_arabic(&format!("{item_title} {desc} {}", authors.join(" ")));
+        let title_hits = tokens.iter().filter(|t| hay.contains(t.as_str())).count();
+        let auth_hits = author_tokens
+            .iter()
+            .filter(|t| hay.contains(t.as_str()))
+            .count();
+        // For category browsing or matching queries, require at least one token hit unless caller passed "*"
+        if title.trim() != "*" && title_hits == 0 && auth_hits == 0 {
+            continue;
+        }
+        let downloads: Vec<Value> = item["attachments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|att| {
+                let u = label(&att["url"])?;
+                if !u.starts_with("https://") {
+                    return None;
+                }
+                Some(json!({
+                    "format": label(&att["extension_type"]).unwrap_or("file").to_ascii_lowercase(),
+                    "size": label(&att["size"]),
+                    "url": u,
+                }))
+            })
+            .collect();
+        let primary_url = downloads.first().and_then(|d| d["url"].as_str());
+        let id = item["id"].as_u64().map(|v| v.to_string()).unwrap_or_default();
+        scored.push((
+            title_hits * 3 + auth_hits,
+            json!({
+                "source_id": src.id,
+                "source_name_ar": src.name_ar,
+                "driver": src.driver,
+                "category": src.category,
+                "identifier": id,
+                "title": item_title,
+                "authors": authors,
+                "source_url": format!("https://islamhouse.com/ar/books/{id}/"),
+                "download_url": primary_url,
+                "download_urls": downloads,
+            }),
+        ));
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    Ok(scored.into_iter().take(limit).map(|(_, v)| v).collect())
+}
+
+async fn search_wikisource(
+    src: &ArabicBookSource,
+    title: &str,
+    author: Option<&str>,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Vec<Value>, &'static str> {
+    let mut query_parts = vec![title.trim().to_owned()];
+    if let Some(auth) = author.map(str::trim).filter(|s| !s.is_empty()) {
+        query_parts.push(auth.to_owned());
+    }
+    if let Some(cat) = src.config["category"].as_str() {
+        query_parts.push(cat.to_owned());
+    }
+    let srsearch = query_parts.join(" ");
+
+    let mut url = Url::parse("https://ar.wikisource.org/w/api.php").expect("fixed URL");
+    url.query_pairs_mut()
+        .append_pair("action", "query")
+        .append_pair("list", "search")
+        .append_pair("srsearch", &srsearch)
+        .append_pair("srnamespace", "0")
+        .append_pair("format", "json")
+        .append_pair("srlimit", &limit.to_string());
+
+    let bytes = fetch_bytes(url, MAX_API_BYTES, cancel).await?;
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+    let hits = body["query"]["search"]
+        .as_array()
+        .ok_or("invalid_catalog_response")?;
+
+    let mut out = Vec::with_capacity(hits.len());
+    for hit in hits {
+        let Some(page_title) = label(&hit["title"]) else {
+            continue;
+        };
+        let epub_url = wikisource_export_url(page_title, "epub");
+        let pdf_url = wikisource_export_url(page_title, "pdf");
+        let mut page_url = Url::parse("https://ar.wikisource.org/wiki/").expect("fixed URL");
+        page_url
+            .path_segments_mut()
+            .expect("mutable path")
+            .pop_if_empty()
+            .push(&page_title.replace(' ', "_"));
+        out.push(json!({
+            "source_id": src.id,
+            "source_name_ar": src.name_ar,
+            "driver": src.driver,
+            "category": src.category,
+            "identifier": page_title,
+            "title": page_title,
+            "source_url": page_url.as_str(),
+            "download_url": epub_url,
+            "download_urls": [
+                {"format": "epub", "url": epub_url},
+                {"format": "pdf", "url": pdf_url},
+            ],
+        }));
+    }
+    Ok(out)
+}
+
+async fn search_openalex(
+    src: &ArabicBookSource,
+    title: &str,
+    author: Option<&str>,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Vec<Value>, &'static str> {
+    let mut filter = "language:ar,type:book,open_access.is_oa:true".to_owned();
+    if let Some(fid) = src.config["field_id"].as_str() {
+        filter.push_str(&format!(",primary_topic.field.id:{fid}"));
+    } else if let Some(sfid) = src.config["subfield_id"].as_str() {
+        filter.push_str(&format!(",primary_topic.subfield.id:{sfid}"));
+    }
+    let search_q = [Some(title.trim()), author.map(str::trim)]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let mut url = Url::parse("https://api.openalex.org/works").expect("fixed URL");
+    url.query_pairs_mut()
+        .append_pair("filter", &filter)
+        .append_pair("search", &search_q)
+        .append_pair("per-page", &limit.to_string());
+
+    let bytes = fetch_bytes(url, MAX_API_BYTES, cancel).await?;
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+    let results = body["results"]
+        .as_array()
+        .ok_or("invalid_catalog_response")?;
+
+    let mut out = Vec::with_capacity(results.len());
+    for work in results {
+        let Some(work_title) = label(&work["title"]) else {
+            continue;
+        };
+        let authors: Vec<String> = work["authorships"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(12)
+            .filter_map(|a| label(&a["author"]["display_name"]).map(str::to_owned))
+            .collect();
+        let pdf_url = label(&work["best_oa_location"]["pdf_url"])
+            .or_else(|| label(&work["open_access"]["oa_url"]));
+        let landing = label(&work["best_oa_location"]["landing_page_url"])
+            .or_else(|| label(&work["id"]))
+            .unwrap_or("https://openalex.org/");
+        let download_urls: Vec<Value> = pdf_url
+            .into_iter()
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+            .map(|u| json!({"format": "pdf", "url": u}))
+            .collect();
+        out.push(json!({
+            "source_id": src.id,
+            "source_name_ar": src.name_ar,
+            "driver": src.driver,
+            "category": src.category,
+            "identifier": label(&work["id"]).unwrap_or_default(),
+            "title": work_title,
+            "authors": authors,
+            "year": work["publication_year"].as_u64(),
+            "source_url": landing,
+            "download_url": pdf_url,
+            "download_urls": download_urls,
+        }));
+    }
+    Ok(out)
+}
+
+async fn search_zenodo(
+    src: &ArabicBookSource,
+    title: &str,
+    author: Option<&str>,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Vec<Value>, &'static str> {
+    let q = [Some(title.trim()), author.map(str::trim)]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut url = Url::parse("https://zenodo.org/api/records").expect("fixed URL");
+    url.query_pairs_mut()
+        .append_pair("q", &q)
+        .append_pair("type", "publication")
+        .append_pair("size", &limit.to_string());
+
+    let bytes = fetch_bytes(url, MAX_API_BYTES, cancel).await?;
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+    let hits = body["hits"]["hits"]
+        .as_array()
+        .ok_or("invalid_catalog_response")?;
+
+    let mut out = Vec::with_capacity(hits.len());
+    for hit in hits {
+        let Some(rec_title) = label(&hit["metadata"]["title"]) else {
+            continue;
+        };
+        let authors: Vec<String> = hit["metadata"]["creators"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(12)
+            .filter_map(|c| label(&c["name"]).map(str::to_owned))
+            .collect();
+        let files: Vec<Value> = hit["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| {
+                let u = label(&f["links"]["self"])?;
+                let key = label(&f["key"]).unwrap_or("file");
+                let ext = key.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_else(|| "bin".to_owned());
+                Some(json!({
+                    "filename": key,
+                    "format": ext,
+                    "size_bytes": f["size"].as_u64(),
+                    "url": u,
+                }))
+            })
+            .collect();
+        let primary = files.first().and_then(|f| f["url"].as_str());
+        let id = hit["id"].as_u64().map(|v| v.to_string()).unwrap_or_default();
+        out.push(json!({
+            "source_id": src.id,
+            "source_name_ar": src.name_ar,
+            "driver": src.driver,
+            "category": src.category,
+            "identifier": id,
+            "title": rec_title,
+            "authors": authors,
+            "date": label(&hit["metadata"]["publication_date"]),
+            "source_url": label(&hit["links"]["self_html"]).unwrap_or("https://zenodo.org/"),
+            "download_url": primary,
+            "download_urls": files,
+        }));
+    }
+    Ok(out)
+}
+
+async fn search_turath(
+    src: &ArabicBookSource,
+    title: &str,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Vec<Value>, &'static str> {
+    let mut url = Url::parse("https://api.turath.io/search").expect("fixed URL");
+    url.query_pairs_mut()
+        .append_pair("q", title.trim())
+        .append_pair("ver", "3");
+    let bytes = fetch_bytes(url, MAX_API_BYTES, cancel).await?;
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+    let rows = body["data"].as_array().ok_or("invalid_catalog_response")?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let Some(book_id) = row["book_id"].as_u64() else {
+            continue;
+        };
+        if !seen.insert(book_id) {
+            continue;
+        }
+        let snippet = label(&row["text"]).unwrap_or_default();
+        out.push(json!({
+            "source_id": src.id,
+            "source_name_ar": src.name_ar,
+            "driver": src.driver,
+            "category": src.category,
+            "identifier": book_id.to_string(),
+            "title": format!("كتاب تراث رقم {book_id}"),
+            "snippet": snippet.chars().take(180).collect::<String>(),
+            "source_url": format!("https://app.turath.io/book/{book_id}"),
+        }));
+        if out.len() >= limit {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) async fn resolve_download(
+    source_id: &str,
+    identifier: &str,
+    cancel: &CancellationToken,
+) -> Result<Value, &'static str> {
+    let ident = identifier.trim();
+    if ident.is_empty() || ident.len() > 240 || ident.chars().any(char::is_control) {
+        return Err("invalid_catalog_query");
+    }
+    let src = catalog()
+        .iter()
+        .find(|s| s.id == source_id.trim())
+        .ok_or("unknown_arabic_book_source")?;
+
+    match src.driver.as_str() {
+        "archive_collection" | "archive_query" => {
+            if !ident
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            {
+                return Err("invalid_catalog_query");
+            }
+            let url = Url::parse(&format!("https://archive.org/metadata/{ident}/files"))
+                .map_err(|_| "invalid_catalog_query")?;
+            let (status, bytes) = fetch_payload(url, MAX_API_BYTES, cancel).await?;
+            if status == reqwest::StatusCode::NOT_FOUND {
+                return Err("book_not_found");
+            }
+            let body: Value =
+                serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+            let files = body["result"]
+                .as_array()
+                .ok_or("invalid_catalog_response")?;
+            let mut downloads = Vec::new();
+            for file in files {
+                let Some(name) = label(&file["name"]) else {
+                    continue;
+                };
+                let Some((_, ext)) = name.rsplit_once('.') else {
+                    continue;
+                };
+                let ext_lower = ext.to_ascii_lowercase();
+                if !matches!(
+                    ext_lower.as_str(),
+                    "pdf"
+                        | "epub"
+                        | "mobi"
+                        | "azw3"
+                        | "kfx"
+                        | "djvu"
+                        | "docx"
+                        | "doc"
+                        | "rtf"
+                        | "txt"
+                        | "mp3"
+                        | "ogg"
+                        | "m4b"
+                        | "m4a"
+                        | "flac"
+                        | "opus"
+                        | "wav"
+                        | "zip"
+                        | "rar"
+                        | "7z"
+                        | "cbz"
+                        | "cbr"
+                ) {
+                    continue;
+                }
+                let mut dl_url = Url::parse(&format!("https://archive.org/download/{ident}/"))
+                    .expect("fixed URL");
+                if let Ok(mut segs) = dl_url.path_segments_mut() {
+                    segs.pop_if_empty();
+                    for seg in name.split('/') {
+                        if !seg.is_empty() {
+                            segs.push(seg);
+                        }
+                    }
+                }
+                let size_bytes = file["size"]
+                    .as_u64()
+                    .or_else(|| file["size"].as_str().and_then(|s| s.parse().ok()));
+                downloads.push(json!({
+                    "filename": name,
+                    "format": ext_lower,
+                    "size_bytes": size_bytes,
+                    "url": dl_url.as_str(),
+                }));
+            }
+            // Prefer PDF/EPUB/MP3 first
+            downloads.sort_by_key(|d| match d["format"].as_str().unwrap_or("") {
+                "epub" => 0,
+                "pdf" => 1,
+                "mp3" | "m4b" | "ogg" => 2,
+                "zip" => 3,
+                _ => 4,
+            });
+            Ok(json!({
+                "state": "completed",
+                "source_id": src.id,
+                "driver": src.driver,
+                "identifier": ident,
+                "source_url": format!("https://archive.org/details/{ident}"),
+                "files": downloads,
+            }))
+        }
+        "wikisource_ar" => Ok(json!({
+            "state": "completed",
+            "source_id": src.id,
+            "driver": src.driver,
+            "identifier": ident,
+            "files": [
+                {"filename": format!("{ident}.epub"), "format": "epub", "url": wikisource_export_url(ident, "epub")},
+                {"filename": format!("{ident}.pdf"), "format": "pdf", "url": wikisource_export_url(ident, "pdf")},
+            ],
+        })),
+        "zenodo_ar" => {
+            if !ident.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("invalid_catalog_query");
+            }
+            let url = Url::parse(&format!("https://zenodo.org/api/records/{ident}"))
+                .map_err(|_| "invalid_catalog_query")?;
+            let bytes = fetch_bytes(url, MAX_API_BYTES, cancel).await?;
+            let body: Value =
+                serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+            let files: Vec<Value> = body["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|f| {
+                    let u = label(&f["links"]["self"])?;
+                    let key = label(&f["key"]).unwrap_or("file");
+                    let ext = key
+                        .rsplit_once('.')
+                        .map(|(_, e)| e.to_ascii_lowercase())
+                        .unwrap_or_else(|| "bin".to_owned());
+                    Some(json!({
+                        "filename": key,
+                        "format": ext,
+                        "size_bytes": f["size"].as_u64(),
+                        "url": u,
+                    }))
+                })
+                .collect();
+            Ok(json!({
+                "state": "completed",
+                "source_id": src.id,
+                "driver": src.driver,
+                "identifier": ident,
+                "files": files,
+            }))
+        }
+        "islamhouse" | "islamhouse_category" => {
+            if !ident.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("invalid_catalog_query");
+            }
+            let url = Url::parse(&format!("{ISLAMHOUSE_BASE}/get-item/{ident}/ar/json"))
+                .map_err(|_| "invalid_catalog_query")?;
+            let bytes = fetch_bytes(url, MAX_API_BYTES, cancel).await?;
+            let body: Value =
+                serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+            let files: Vec<Value> = body["attachments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|att| {
+                    let u = label(&att["url"])?;
+                    if !u.starts_with("https://") {
+                        return None;
+                    }
+                    Some(json!({
+                        "format": label(&att["extension_type"]).unwrap_or("file").to_ascii_lowercase(),
+                        "size": label(&att["size"]),
+                        "url": u,
+                    }))
+                })
+                .collect();
+            Ok(json!({
+                "state": "completed",
+                "source_id": src.id,
+                "driver": src.driver,
+                "identifier": ident,
+                "files": files,
+            }))
+        }
+        _ => Err("resolve_download_not_supported_for_driver"),
+    }
+}
+
+fn wikisource_export_url(page_title: &str, format: &str) -> String {
+    let mut url = Url::parse("https://ws-export.wmcloud.org/").expect("fixed URL");
+    url.query_pairs_mut()
+        .append_pair("lang", "ar")
+        .append_pair("format", format)
+        .append_pair("page", page_title);
+    url.into()
+}
+
+fn sanitize_solr(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|ch| {
+            !matches!(
+                ch,
+                '"' | '\\' | '(' | ')' | '[' | ']' | '{' | '}' | ':' | '^' | '~' | '*' | '?' | '!'
+            )
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn normalize_arabic(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        let mapped = match ch {
+            // Strip Arabic diacritics (tashkeel) and tatweel
+            '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{0640}' => continue,
+            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+            'ى' => 'ي',
+            'ة' => 'ه',
+            c if c.is_alphanumeric() => c.to_ascii_lowercase(),
+            _ => ' ',
+        };
+        out.push(mapped);
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn arabic_tokens(input: &str) -> Vec<String> {
+    normalize_arabic(input)
+        .split_whitespace()
+        .filter(|w| w.chars().count() >= 2)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn string_or_first(value: &Value) -> Option<&str> {
+    label(value).or_else(|| value.as_array()?.first().and_then(label))
+}
+
+fn string_list(value: &Value) -> Vec<&str> {
+    if let Some(single) = label(value) {
+        return vec![single];
+    }
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(label)
+        .take(12)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_catalog_has_over_500_verified_arabic_sources_across_all_genres() {
+        let all = catalog();
+        assert!(
+            all.len() >= 500,
+            "expected at least 500 Arabic sources, found {}",
+            all.len()
+        );
+        let mut ids = HashSet::new();
+        let mut categories = HashSet::new();
+        let mut drivers = HashSet::new();
+        for src in all {
+            assert!(ids.insert(src.id.as_str()), "duplicate source id {}", src.id);
+            assert!(!src.name_ar.trim().is_empty());
+            assert!(!src.formats.is_empty());
+            assert!(src.source_url.starts_with("https://"));
+            categories.insert(src.category.as_str());
+            drivers.insert(src.driver.as_str());
+        }
+        assert!(
+            categories.len() >= 25,
+            "expected broad genre coverage, found {} categories",
+            categories.len()
+        );
+        for required in [
+            "novels",
+            "literature",
+            "poetry",
+            "history",
+            "philosophy",
+            "science",
+            "medicine",
+            "engineering_tech",
+            "computer_science",
+            "economics_business",
+            "politics_law",
+            "quran_tafsir",
+            "hadith",
+            "fiqh",
+            "children_ya",
+            "audiobooks",
+        ] {
+            assert!(
+                categories.contains(required),
+                "missing required category {required}"
+            );
+        }
+        assert!(drivers.contains("archive_collection"));
+        assert!(drivers.contains("archive_query"));
+        assert!(drivers.contains("islamhouse"));
+        assert!(drivers.contains("wikisource_ar"));
+        assert!(drivers.contains("openalex_ar"));
+    }
+
+    #[test]
+    fn list_sources_filters_by_category_driver_format_and_arabic_query() {
+        let res = list_sources(Some("medicine"), None, Some("pdf"), None, 20, 0).unwrap();
+        assert!(res["matching_sources"].as_u64().unwrap() >= 5);
+        assert!(res["total_sources"].as_u64().unwrap() >= 500);
+
+        let q_res = list_sources(None, None, None, Some("القرآن"), 10, 0).unwrap();
+        assert!(q_res["matching_sources"].as_u64().unwrap() >= 1);
+    }
+
+    #[test]
+    fn normalizes_arabic_diacritics_and_hamza_variants() {
+        assert_eq!(normalize_arabic("الأَيَّامُ"), "الايام");
+        assert_eq!(normalize_arabic("مكتبةٌ إسلاميّة"), "مكتبه اسلاميه");
+    }
+
+    #[test]
+    fn selects_default_and_category_sources_cleanly() {
+        let defaults = select_sources(None, &[]).unwrap();
+        assert_eq!(defaults.len(), DEFAULT_ARABIC_SOURCES.len());
+
+        let hist = select_sources(Some("history"), &[]).unwrap();
+        assert!(!hist.is_empty());
+        assert!(hist.iter().all(|s| s.category == "history"));
+
+        assert_eq!(
+            select_sources(None, &["nonexistent_source_xyz".to_owned()]).unwrap_err(),
+            "unknown_arabic_book_source"
+        );
+    }
+}
