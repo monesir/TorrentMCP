@@ -9,13 +9,17 @@ use percent_encoding::percent_decode_str;
 use regex::{Regex, bytes::Regex as ByteRegex};
 use reqwest::{Client, Url, header::LOCATION};
 use serde_json::{Value, json};
+#[cfg(windows)]
+use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, OpenOptions},
-    io::{Cursor, Read, Write},
+    fs,
+    io::{Cursor, Read},
     path::{Path, PathBuf},
     sync::LazyLock,
     time::Duration,
 };
+#[cfg(any(not(windows), test))]
+use std::{fs::OpenOptions, io::Write};
 use tokio_util::sync::CancellationToken;
 use zip::ZipArchive;
 
@@ -85,24 +89,36 @@ pub(super) async fn download(
     let output_dir = PathBuf::from(request.output_dir);
     let basename = request.basename.map(safe_filename);
     let member = request.archive_member.map(str::to_owned);
-    tokio::task::spawn_blocking(move || {
-        let result = match payload {
-            Ok((name, bytes)) if !cancel.is_cancelled() => save_subtitle(
-                name,
-                bytes,
-                &output_dir,
-                basename.as_deref(),
-                member.as_deref(),
-                &cancel,
-            )
-            .unwrap_or_else(failure),
-            Ok(_) => cancelled(),
-            Err(error) => error,
-        };
-        job.finish(result)
-    })
-    .await
-    .unwrap_or_else(|_| failure(("OSError", "Local subtitle worker failed")))
+    let result = match payload {
+        Ok((name, bytes)) if !cancel.is_cancelled() => {
+            let prepared = tokio::task::spawn_blocking(move || {
+                prepare_subtitle(
+                    name,
+                    bytes,
+                    &output_dir,
+                    basename.as_deref(),
+                    member.as_deref(),
+                )
+            })
+            .await;
+            match prepared {
+                Ok(Ok(SubtitleOutput::Selection(report))) => report,
+                Ok(Ok(SubtitleOutput::Ready(subtitle))) if !cancel.is_cancelled() => {
+                    publish_subtitle(subtitle, &cancel)
+                        .await
+                        .unwrap_or_else(failure)
+                }
+                Ok(Ok(_)) => cancelled(),
+                Ok(Err(error)) => failure(error),
+                Err(_) => failure(("OSError", "Local subtitle worker failed")),
+            }
+        }
+        Ok(_) => cancelled(),
+        Err(error) => error,
+    };
+    tokio::task::spawn_blocking(move || job.finish(result))
+        .await
+        .unwrap_or_else(|_| failure(("OSError", "Local subtitle worker failed")))
 }
 
 struct Request<'a> {
@@ -338,17 +354,30 @@ fn text_format(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn save_subtitle(
+enum SubtitleOutput {
+    Selection(Value),
+    Ready(PreparedSubtitle),
+}
+
+struct PreparedSubtitle {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    receipt: Value,
+    #[cfg(not(windows))]
+    from_archive: bool,
+}
+
+fn prepare_subtitle(
     mut name: String,
     mut bytes: Vec<u8>,
     dir: &Path,
     basename: Option<&str>,
     member: Option<&str>,
-    cancel: &CancellationToken,
-) -> Result<Value> {
-    if bytes.starts_with(b"PK\x03\x04") {
+) -> Result<SubtitleOutput> {
+    let from_archive = bytes.starts_with(b"PK\x03\x04");
+    if from_archive {
         match read_archive(&bytes, member)? {
-            ArchiveSelection::Required(report) => return Ok(report),
+            ArchiveSelection::Required(report) => return Ok(SubtitleOutput::Selection(report)),
             ArchiveSelection::Selected(selected, content) => {
                 name = selected;
                 bytes = content;
@@ -359,9 +388,7 @@ fn save_subtitle(
             "archive_member was supplied for a non-archive subtitle",
         ));
     }
-    let format = format(&name)
-        .or_else(|| text_format(&bytes))
-        .ok_or(invalid("Response is not a recognized text subtitle"))?;
+    let format = validated_format(&name, &bytes)?;
     let filename = if let Some(basename) = basename {
         format!("{basename}.{format}")
     } else {
@@ -381,18 +408,137 @@ fn save_subtitle(
         }
     };
     let diagnosis = crate::media::subtitles::diagnose_encoding(&bytes);
-    if cancel.is_cancelled() {
-        return Ok(json!({"state":"cancelled"}));
-    }
     let output = dir.join(filename);
-    write_new(&output, &bytes)?;
     let mut result = json!({"success":true,"state":"completed","files":[output],
         "format":format,"bytes_written":bytes.len(),"timing_status":"unknown"});
     result
         .as_object_mut()
         .unwrap()
         .extend(diagnosis.as_object().unwrap().clone());
-    Ok(result)
+    Ok(SubtitleOutput::Ready(PreparedSubtitle {
+        path: output,
+        bytes,
+        receipt: result,
+        #[cfg(not(windows))]
+        from_archive,
+    }))
+}
+
+fn validated_format(name: &str, bytes: &[u8]) -> Result<&'static str> {
+    let decoded;
+    let content = if let Some(utf16) = bytes
+        .strip_prefix(b"\xff\xfe")
+        .or_else(|| bytes.strip_prefix(b"\xfe\xff"))
+    {
+        if utf16.len() % 2 != 0 {
+            return Err(invalid("Malformed UTF-16 subtitle"));
+        }
+        let little_endian = bytes[0] == 0xff;
+        let units = utf16
+            .chunks_exact(2)
+            .map(|pair| {
+                let pair = [pair[0], pair[1]];
+                if little_endian {
+                    u16::from_le_bytes(pair)
+                } else {
+                    u16::from_be_bytes(pair)
+                }
+            })
+            .collect::<Vec<_>>();
+        decoded = String::from_utf16(&units).map_err(|_| invalid("Malformed UTF-16 subtitle"))?;
+        decoded.as_bytes()
+    } else {
+        bytes
+    };
+    if content
+        .iter()
+        .any(|&byte| byte < b' ' && !matches!(byte, b'\r' | b'\n' | b'\t'))
+    {
+        return Err(invalid("Subtitle contains binary control characters"));
+    }
+    match (format(name), text_format(content)) {
+        (Some("ssa"), Some("ass")) => Ok("ssa"),
+        (Some(declared), Some(actual)) if declared == actual => Ok(declared),
+        (None, Some(actual)) => Ok(actual),
+        _ => Err(invalid("Response is not a recognized text subtitle")),
+    }
+}
+
+#[cfg(windows)]
+async fn publish_subtitle(
+    mut subtitle: PreparedSubtitle,
+    cancel: &CancellationToken,
+) -> Result<Value> {
+    use std::io::Write;
+    let target =
+        std::path::absolute(&subtitle.path).map_err(|_| invalid("Invalid subtitle path"))?;
+    let directory = target
+        .parent()
+        .ok_or(invalid("Missing subtitle directory"))?;
+    let existing = directory
+        .ancestors()
+        .find(|path| fs::symlink_metadata(path).is_ok())
+        .ok_or(invalid("Missing subtitle volume"))?;
+    crate::season_audit::path_within_root(existing)
+        .map_err(|_| invalid("Unsafe subtitle directory"))?;
+    fs::create_dir_all(directory)
+        .map_err(|_| ("OSError", "Could not create subtitle directory"))?;
+    crate::season_audit::path_within_root(directory)
+        .map_err(|_| invalid("Unsafe subtitle directory"))?;
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err(("FileExistsError", "FileExistsError"));
+    }
+    let mut temp = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|_| ("OSError", "Could not stage subtitle"))?;
+    temp.write_all(&subtitle.bytes)
+        .map_err(|_| ("OSError", "Could not stage subtitle"))?;
+    let staged = temp.into_temp_path();
+    let digest = Sha256::digest(&subtitle.bytes).into();
+    let protection = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Ok(json!({"state":"cancelled"})),
+        result = super::download_protection::scan_and_publish(&staged, &target, subtitle.bytes.len() as u64, digest) =>
+            result.unwrap_or_else(|_| json!({"verdict":"inconclusive","policy":"held"})),
+    };
+    if protection["published_identity_verified"] != true {
+        return Ok(
+            json!({"success":false,"state":"failed","download_protection":protection,
+            "error":{"code":"subtitle_protection_failed","message":"The selected subtitle did not pass the publication checks"}}),
+        );
+    }
+    subtitle.receipt["download_protection"] = protection;
+    Ok(subtitle.receipt)
+}
+
+#[cfg(not(windows))]
+async fn publish_subtitle(mut subtitle: PreparedSubtitle, _: &CancellationToken) -> Result<Value> {
+    if subtitle.from_archive {
+        return Ok(json!({"success":false,"state":"failed",
+            "download_protection":{"verdict":"unavailable","policy":"held"},
+            "error":{"code":"subtitle_protection_failed","message":"No supported scanner for archive extraction"}}));
+    }
+    write_new(&subtitle.path, &subtitle.bytes)?;
+    subtitle.receipt["download_protection"] =
+        json!({"verdict":"not_scanned","policy":"not_enforced"});
+    Ok(subtitle.receipt)
+}
+
+#[cfg(test)]
+fn save_subtitle(
+    name: String,
+    bytes: Vec<u8>,
+    dir: &Path,
+    basename: Option<&str>,
+    member: Option<&str>,
+    _: &CancellationToken,
+) -> Result<Value> {
+    match prepare_subtitle(name, bytes, dir, basename, member)? {
+        SubtitleOutput::Selection(report) => Ok(report),
+        SubtitleOutput::Ready(subtitle) => {
+            write_new(&subtitle.path, &subtitle.bytes)?;
+            Ok(subtitle.receipt)
+        }
+    }
 }
 
 enum ArchiveSelection {
@@ -412,9 +558,17 @@ fn read_archive(bytes: &[u8], member: Option<&str>) -> Result<ArchiveSelection> 
     for index in 0..archive.len() {
         let entry = archive.by_index_raw(index).map_err(|_| BAD_ZIP)?;
         let name = entry.name().map_err(|_| BAD_ZIP)?;
-        if !entry.is_dir()
-            && !entry.is_symlink()
+        if entry.is_file()
+            && entry.enclosed_name().is_some()
+            && !entry.encrypted()
+            && matches!(
+                entry.compression(),
+                zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated
+            )
             && !name.starts_with("__MACOSX")
+            && name
+                .split(['/', '\\'])
+                .all(|part| !part.is_empty() && !matches!(part, "." | "..") && !part.contains(':'))
             && format(&name).is_some()
         {
             candidates.push((index, name.into_owned(), entry.size()));
@@ -450,6 +604,7 @@ fn read_archive(bytes: &[u8], member: Option<&str>) -> Result<ArchiveSelection> 
     Ok(ArchiveSelection::Selected(name, data))
 }
 
+#[cfg(any(not(windows), test))]
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     let io_error = |error: std::io::Error| match error.kind() {
         std::io::ErrorKind::AlreadyExists => ("FileExistsError", "FileExistsError"),
@@ -490,6 +645,78 @@ mod tests {
             writer.write_all(contents).unwrap();
         }
         writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn archive_members_require_a_safe_path_and_subtitle_content() {
+        let options = zip::write::SimpleFileOptions::default();
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in [
+            ("../outside.srt", ENGLISH),
+            ("inside.srt", b"not subtitle text"),
+        ] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        let archive = writer.finish().unwrap().into_inner();
+        let directory = tempfile::tempdir().unwrap();
+        for member in ["../outside.srt", "inside.srt"] {
+            assert!(
+                prepare_subtitle(
+                    "file.zip".into(),
+                    archive.clone(),
+                    directory.path(),
+                    None,
+                    Some(member)
+                )
+                .is_err()
+            );
+        }
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+        let utf16 = [0xff, 0xfe]
+            .into_iter()
+            .chain(
+                std::str::from_utf8(ENGLISH)
+                    .unwrap()
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes),
+            )
+            .collect::<Vec<_>>();
+        assert_eq!(validated_format("subtitle.srt", &utf16).unwrap(), "srt");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "Requires an installed, active Windows Defender"]
+    async fn scans_selected_archive_member_before_publishing() {
+        let directory = tempfile::tempdir().unwrap();
+        let SubtitleOutput::Ready(subtitle) = prepare_subtitle(
+            "file.zip".into(),
+            archive(),
+            directory.path(),
+            None,
+            Some("folder/العربية.ass"),
+        )
+        .unwrap() else {
+            panic!("expected the chosen member");
+        };
+        let output = subtitle.path.clone();
+        assert!(!output.exists());
+        let result = publish_subtitle(subtitle, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(result["state"], "completed", "{result}");
+        assert_eq!(
+            result["download_protection"]["verdict"],
+            "no_threat_reported"
+        );
+        assert_eq!(
+            result["download_protection"]["published_identity_verified"],
+            true
+        );
+        assert_eq!(fs::read(output).unwrap(), ARABIC);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+        println!("{}", result["download_protection"]);
     }
 
     #[test]
