@@ -1,0 +1,14 @@
+[
+  {
+    "id": "commons-arabic-songs",
+    "name": "Wikimedia Commons Arabic songs",
+    "scope": "arabic",
+    "backend": "wikimedia_commons"
+  },
+  {
+    "id": "arabandalusian",
+    "name": "Arab-Andalusian audio collection",
+    "scope": "arabic",
+    "backend": "internet_archive"
+  }
+]

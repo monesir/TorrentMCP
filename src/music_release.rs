@@ -1,4 +1,6 @@
 //! Edition identity and file-level evidence for agent-selected music releases.
+mod catalog;
+
 use crate::torrent::media_kind;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,6 +33,27 @@ enum Request {
     },
     ArchiveItem {
         identifier: String,
+    },
+    Catalogs {
+        #[serde(default)]
+        arabic_only: bool,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default = "default_limit")]
+        limit: usize,
+    },
+    CatalogSearch {
+        source_id: String,
+        query: Option<String>,
+        #[serde(default = "default_limit")]
+        limit: usize,
+    },
+    ArchiveFiles {
+        identifier: String,
+        source_id: Option<String>,
+        file_name: Option<String>,
+        #[serde(default = "default_limit")]
+        limit: usize,
     },
     Assess {
         files: Vec<File>,
@@ -159,12 +182,8 @@ fn archive_identifier(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
 }
 
-fn archive_item(data: &Value, id: &str) -> Result<Value, &'static str> {
-    let metadata = &data["metadata"];
-    if metadata["identifier"] != id || metadata["mediatype"] != "audio" {
-        return Err("archive_audio_item_identity_mismatch");
-    }
-    let license = metadata["licenseurl"]
+fn archive_license(metadata: &Value) -> Option<reqwest::Url> {
+    metadata["licenseurl"]
         .as_str()
         .and_then(|value| reqwest::Url::parse(value).ok())
         .filter(|url| {
@@ -178,7 +197,15 @@ fn archive_item(data: &Value, id: &str) -> Result<Value, &'static str> {
                 && (url.path().starts_with("/licenses/")
                     || url.path().starts_with("/publicdomain/"))
         })
-        .ok_or("archive_item_has_no_recognized_license_claim")?;
+}
+
+fn archive_item(data: &Value, id: &str) -> Result<Value, &'static str> {
+    let metadata = &data["metadata"];
+    if metadata["identifier"] != id || metadata["mediatype"] != "audio" {
+        return Err("archive_audio_item_identity_mismatch");
+    }
+    let license =
+        archive_license(metadata).ok_or("archive_item_has_no_recognized_license_claim")?;
     let filename = format!("{id}_archive.torrent");
     let files = data["files"].as_array().ok_or("invalid_archive_manifest")?;
     if !files.iter().any(|file| file["name"] == filename) {
@@ -428,6 +455,34 @@ async fn execute(request: Request, cancel: &CancellationToken) -> Result<Value, 
                 .map_err(|_| "invalid_archive_request")?;
             archive_item(&fetch(url, cancel).await?, &identifier)
         }
+        Request::Catalogs {
+            arabic_only,
+            offset,
+            limit,
+        } if (1..=20).contains(&limit) => catalog::list(arabic_only, offset, limit),
+        Request::CatalogSearch {
+            source_id,
+            query,
+            limit,
+        } if (1..=20).contains(&limit) && query.as_deref().is_none_or(valid_name) => {
+            catalog::search(&source_id, query.as_deref(), limit, cancel).await
+        }
+        Request::ArchiveFiles {
+            identifier,
+            source_id,
+            file_name,
+            limit,
+        } if archive_identifier(&identifier) && (1..=20).contains(&limit) => {
+            let url = reqwest::Url::parse(&format!("https://archive.org/metadata/{identifier}"))
+                .map_err(|_| "invalid_archive_request")?;
+            catalog::archive_files(
+                &fetch(url, cancel).await?,
+                &identifier,
+                source_id.as_deref(),
+                file_name.as_deref(),
+                limit,
+            )
+        }
         Request::Assess {
             files,
             expected_tracks_per_disc,
@@ -462,11 +517,16 @@ pub(crate) async fn call(value: Value, cancel: CancellationToken) -> Value {
 
 pub(crate) fn schema() -> Value {
     json!({"type":"object","properties":{
-        "action":{"type":"string","enum":["search","details","archive_item","assess"]},
+        "action":{"type":"string","enum":["search","details","archive_item","catalogs","catalog_search","archive_files","assess"]},
         "artist":{"type":"string","maxLength":160},"album":{"type":"string","maxLength":160},
         "year":{"type":"integer","minimum":1850,"maximum":2100},"limit":{"type":"integer","minimum":1,"maximum":20},
         "release_id":{"type":"string","description":"Exact MusicBrainz release UUID, not release-group ID"},
         "identifier":{"type":"string","description":"Exact Internet Archive audio item identifier"},
+        "source_id":{"type":"string","description":"Exact catalog ID returned by catalogs. Internet Archive collection IDs are also accepted."},
+        "query":{"type":"string","maxLength":160,"description":"Artist, album or track words to search inside the selected catalog."},
+        "arabic_only":{"type":"boolean","description":"Limit catalog listings to sources with documented Arabic coverage."},
+        "offset":{"type":"integer","minimum":0},
+        "file_name":{"type":"string","description":"Optional exact file name from the Archive item manifest."},
         "files":{"type":"array","maxItems":10000,"items":{"type":"object",
             "properties":{"id":{"type":"integer"},"path":{"type":"string"},"size_bytes":{"type":"integer"},
                 "media_kind":{"type":"string"},"role":{"type":"object"}},"required":["id","path","size_bytes"],"additionalProperties":false}},
@@ -484,6 +544,9 @@ pub(crate) fn schema() -> Value {
         "oneOf":[{"properties":{"action":{"const":"search"}},"required":["artist","album"]},
             {"properties":{"action":{"const":"details"}},"required":["release_id"]},
             {"properties":{"action":{"const":"archive_item"}},"required":["identifier"]},
+            {"properties":{"action":{"const":"catalogs"}}},
+            {"properties":{"action":{"const":"catalog_search"}},"required":["source_id"]},
+            {"properties":{"action":{"const":"archive_files"}},"required":["identifier"]},
             {"properties":{"action":{"const":"assess"}},"required":["files","expected_tracks_per_disc"]}]})
 }
 
