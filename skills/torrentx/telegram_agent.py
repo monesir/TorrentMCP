@@ -15,7 +15,7 @@ class AgentError(RuntimeError):
     pass
 
 
-HARNESSES = ("antigravity", "codex", "claude", "opencode", "runner")
+HARNESSES = ("antigravity", "codex", "claude", "opencode", "deepseek", "runner")
 SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 
@@ -38,6 +38,9 @@ class CliHarness:
         if self.kind == "opencode":
             resume = ["--session", session] if session else []
             return ["run", "--format", "json", *model, *resume, "--", text], ""
+        if self.kind == "deepseek":
+            resume = ["--session-id", session] if session else []
+            return ["--profile", "headless", "--json", *resume, "-"], text
         return [], json.dumps({"version": 1, "prompt": text, "session_id": session,
                                "model": self.model}, ensure_ascii=False) + "\n"
 
@@ -58,6 +61,14 @@ class CliHarness:
             session, = {e["sessionID"] for e in events if e.get("sessionID")}
             parts = [e["part"]["text"] for e in events if e.get("type") == "text"]
             return session, "\n\n".join(parts)
+        if self.kind == "deepseek":
+            opening, = (event for event in events if event.get("type") == "session")
+            final = events[-1]
+            if (final.get("type") != "final" or (final.get("reason") or {}).get("kind") != "completed"
+                    or final["sessionId"] != opening["sessionId"]
+                    or any(event.get("type") == "error" for event in events)):
+                raise AgentError("DeepSeek turn did not complete")
+            return final["sessionId"], final["text"]
         result, = events
         if self.kind == "claude":
             if result.get("type") != "result" or result.get("subtype") != "success" or result.get("is_error"):

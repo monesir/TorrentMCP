@@ -102,6 +102,12 @@ class Telegram:
     def acknowledge_link(self, callback, text):
         self.call("answerCallbackQuery", {"callback_query_id":callback, "text":text, "show_alert":True})
 
+    def typing(self, chat):
+        try:
+            self.call("sendChatAction", {"chat_id":chat, "action":"typing"}, timeout=2)
+        except TelegramError:
+            pass
+
 
 class PairingGateway:
     def __init__(self, origin, token):
@@ -355,12 +361,13 @@ def reply_parts(text):
 
 
 class AgentWorker:
-    def __init__(self, inbox, allowed, cursor, agent, reply_ready):
+    def __init__(self, inbox, allowed, cursor, agent, reply_ready, *, typing=None):
         self.inbox = inbox
         self.allowed = allowed
         self.cursor = cursor
         self.agent = agent
         self.reply_ready = reply_ready
+        self.typing = typing
         self.wake = Event()
         self.stop = Event()
         self.thread = Thread(target=self.run, name="torrentx-telegram-agent")
@@ -384,6 +391,8 @@ class AgentWorker:
                 continue
             identifier, chat, _, text = request
             try:
+                if self.typing is not None and text.strip() != "/new":
+                    self.typing(chat)
                 state, parts = prepare_reply(self.agent, self.cursor, chat, text)
             except Exception as error:
                 print(f"Agent request outcome unknown ({type(error).__name__})", file=sys.stderr)
@@ -443,7 +452,7 @@ def listen(telegram, allowed, cursor, agent, pairing=None):
     with inbox.listen_lock():
         inbox.recover()
         replies = ReplyWorker(inbox, allowed, telegram)
-        work = AgentWorker(inbox, allowed, cursor, agent, replies.wake)
+        work = AgentWorker(inbox, allowed, cursor, agent, replies.wake, typing=telegram.typing)
         replies.thread.start()
         work.thread.start()
         try:
@@ -489,6 +498,8 @@ def main(argv=None):
         parser.error("Provide an absolute executable path and an existing --workspace.")
     if os.name == "nt" and args.harness != "antigravity" and exe.resolve().suffix.lower() != ".exe":
         parser.error("Provide the native .exe, not a shell launcher.")
+    if args.harness == "deepseek" and args.model:
+        parser.error("Configure the model in the DeepSeek headless profile.")
     if any(user <= 0 for user in args.user_id) or not 15 <= args.timeout <= 900:
         parser.error("Provide positive --user-id values and a timeout in 15..900 seconds.")
     if args.harness == "antigravity":

@@ -51,11 +51,14 @@ class BridgeTests(unittest.TestCase):
                       {"type":"turn.completed"}],
             "claude": [{"type":"result","subtype":"success","session_id":"claude-session","result":"نعم"}],
             "opencode": [{"type":"text","sessionID":"opencode-session","part":{"text":"نعم"}}],
+            "deepseek": [{"type":"session","sessionId":"deepseek-session"},
+                         {"type":"final","sessionId":"deepseek-session","reason":{"kind":"completed"},"text":"نعم"}],
             "runner": [{"version":1,"status":"completed","session_id":"runner-session","reply":"نعم"}],
         }
         for kind, events in samples.items():
             with self.subTest(kind=kind):
-                harness = CliHarness(kind, Path("agent.exe"), self.database.parent, 30, "sample-model")
+                model = None if kind == "deepseek" else "sample-model"
+                harness = CliHarness(kind, Path("agent.exe"), self.database.parent, 30, model)
 
                 def run(command, *, input, stdout, env, **kwargs):
                     self.assertNotIn(TOKEN_ENV, env)
@@ -84,6 +87,14 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(self.cursor.session(9, harness.scope), kind + "-session")
         self.assertTrue(handle(update(text="/new"), {9}, self.cursor, self.agent, self.out))
         self.assertIsNone(self.cursor.session(9, harness.scope))
+
+    def test_deepseek_rejects_incomplete_turn(self):
+        harness = CliHarness("deepseek", Path("agent.exe"), self.database.parent, 30)
+        with self.assertRaises(AgentError):
+            harness.decode([
+                b'{"type":"session","sessionId":"expected"}',
+                b'{"type":"final","sessionId":"expected","reason":{"kind":"aborted"},"text":"partial"}',
+            ])
 
     def test_attachment_notice_does_not_open_file_or_run_agent(self):
         message = update()

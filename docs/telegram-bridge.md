@@ -40,8 +40,13 @@ python -B skills/torrentx/telegram_bridge.py `
 | `codex` | [Codex CLI في الوضع غير التفاعلي](https://developers.openai.com/codex/noninteractive) |
 | `claude` | [Claude Code في الوضع غير التفاعلي](https://code.claude.com/docs/en/headless) |
 | `opencode` | [OpenCode CLI](https://opencode.ai/docs/cli/) |
+| `deepseek` | [DeepSeek Harness headless](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/bundle/headless) |
 | `runner` | ملف تنفيذ يختاره المشغّل ويطبّق عقد JSON أدناه |
 
 سجّل الدخول وثبّت المهارة وسجّل خادم `trx` في إعدادات العميل المختار. اضبط أذونات العميل في ملفه المعتاد. يعمل كل حساب تيليجرام في مجلد فرعي منفصل، ويستأنف الجسر جلسته الخاصة بالعميل والموديل. يعيد `/new` ضبط جلسات الحساب. يعرض الجسر رسالة توضيحية عند إرسال مرفق ويدعم الرسائل النصية في الطلبات.
 
-يمرّر `runner` سطر JSON واحد عبر stdin، مثل `{"version":1,"prompt":"طلب المستخدم","session_id":null,"model":null}`. عند اكتمال الطلب، أرسل سطرًا واحدًا إلى stdout مثل `{"version":1,"status":"completed","session_id":"session-1","reply":"تم"}`. استخدم معرّف الجلسة نفسه عند الاستئناف. عند فشل التنفيذ، اخرج برمز غير صفري. يدعم [DeepSeek](https://api-docs.deepseek.com/) استخدام موديلاته من عملاء مثل OpenCode، ويحتاج [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/en/guide/quickstart) إلى موصل يطبّق هذا العقد لتشغيله مستقلًا.
+اضبط موديل DeepSeek في ملف إعدادات `headless`. يمكن أيضًا اختيار موديل DeepSeek داخل عميل يدعم مزوّده مثل OpenCode. [تكاملات موديلات DeepSeek](https://api-docs.deepseek.com/)
+
+يمرّر `runner` سطر JSON واحد عبر stdin، مثل `{"version":1,"prompt":"طلب المستخدم","session_id":null,"model":null}`. عند اكتمال الطلب، أرسل سطرًا واحدًا إلى stdout مثل `{"version":1,"status":"completed","session_id":"session-1","reply":"تم"}`. استخدم معرّف الجلسة نفسه عند الاستئناف. عند فشل التنفيذ، اخرج برمز غير صفري.
+
+يعرض الجسر إشارة كتابة واحدة عند بدء تنفيذ الطلب، ويستمر في تسليم الرد النهائي عبر طابور الردود. [مرجع مؤشرات العمل في Hermes](https://github.com/NousResearch/hermes-agent/blob/main/gateway/platforms/ADDING_A_PLATFORM.md)
