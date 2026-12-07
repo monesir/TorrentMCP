@@ -99,6 +99,11 @@ def verify_selected_download(args, output, seed, catalog, selected, fixture_name
         assert inspected["format"] == "epub" and inspected["complete"] is None, inspected
         assert inspected["evidence"]["titles"] == ["TorrentX test book"], inspected
         assert inspected["evidence"]["spine_items"] == 1, inspected
+        reference = output / "book-reference.txt"
+        reference.write_text("Test   text", encoding="utf-8")
+        comparison = call("books", {"action": "compare_text", "path": str(actual),
+                                    "reference": {"kind": "local", "path": str(reference)}})
+        assert comparison["verdict"] == "same_normalized_text", comparison
     collision = wait(call("download", request))
     assert collision["state"] == "failed" and collision["error"]["code"] == "destination_exists", collision
     wrong = {**request,"reference":{**request["reference"],"info_hash_v1":"0"*40}}

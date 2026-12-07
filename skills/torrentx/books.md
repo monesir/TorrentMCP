@@ -11,7 +11,15 @@ Search with `category:"books"`, using title, author, and a requested edition,
 translation or narrator when known. Use measured source evidence. BT4G
 (`bt4gprx`) returned results in the initial ebook and audiobook probes.
 Inspect per-source failures and avoid interpreting a blocked source as no
-results. Project Gutenberg and LibriVox are options for direct open editions.
+results.
+
+For direct open editions, call the same tool with a source:
+- `{"action":"search","source":"gutenberg","title":"Pride and Prejudice","author":"Jane Austen"}`
+  returns Gutenberg editions with catalog pages and a reusable `text_reference`.
+- `{"action":"search","source":"librivox","title":"Pride and Prejudice","author":"Jane Austen"}`
+  returns recordings with known duration, section count, and available audio
+  archive and text-source links. Author filtering applies to the first 50
+  upstream records for the title.
 
 When you have a candidate torrent, request `torrent_files` with
 `book_filter:{"formats":["epub","pdf"]}`. Use `["audiobook"]` to list audio
@@ -28,3 +36,21 @@ header and trailer marker. It does not determine page count or searchable
 text. Use `inspect_media` for actual audiobook codec, duration and stream
 metadata. Confirm the edition, narrator and abridgment where evidence permits.
 Metadata or a matching extension cannot establish completeness.
+
+## Compare text
+
+Call `books` after choosing a local EPUB and the appropriate reference edition:
+
+- Local EPUB or UTF-8 TXT:
+  `{"action":"compare_text","path":"C:/Books/candidate.epub","reference":{"kind":"local","path":"C:/Books/reference.txt"}}`
+- Official Gutenberg EPUB by a selected catalog ID:
+  `{"action":"compare_text","path":"C:/Books/candidate.epub","reference":{"kind":"gutenberg","id":1342}}`
+
+The tool reads text in EPUB linear spine order and normalizes Unicode
+composition, whitespace, soft hyphens, and curly quotes. It reports exact
+normalized equality, containment in either direction, or differences.
+Token counts and common starts/ends help qualify the result. Front matter,
+footnotes, translated wording, and extra sections can change the verdict.
+Equality establishes a match to the chosen reference's extracted text.
+Edition authenticity, completeness relative to a print original, images,
+and page layout require their own evidence.

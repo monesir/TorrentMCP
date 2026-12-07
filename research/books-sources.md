@@ -44,3 +44,27 @@ and filename ISBN, selecting by torrent file ID, byte-identical download
 after MCP restart, EPUB package inspection, and refusal to overwrite or
 accept a different torrent hash. The seeder shut down. The test did not
 exercise a paid provider's live download path.
+
+
+## Open edition integration
+
+The Gutenberg source makes a single search request to the documented
+[OPDS catalog](https://www.gutenberg.org/ebooks/offline_catalogs#opds).
+When a comparison explicitly selects a Gutenberg ID, the tool reads the
+item's acquisition links and picks the smallest bounded official EPUB.
+This handles entries that provide an older no-images EPUB but no EPUB3
+no-images edition. Gutenberg plans to retire its XML feed in 2027.
+
+The LibriVox source uses the
+[official audiobook API](https://librivox.org/api/info). The slash before
+the query and a title-only upstream query worked on `ssh pc`. A combined
+title and author request returned HTTP 500 in the initial probe. The tool
+filters returned author names locally and keeps a bounded search window.
+
+
+In a live MCP check on `ssh pc`, Gutenberg returned `Pride and Prejudice`
+edition 1342 and LibriVox returned recording 253 for Jane Austen.
+Comparing a locally saved EPUB with the explicitly selected official
+Gutenberg EPUB matched all 130,185 whitespace-separated tokens after
+normalization. The controlled checks distinguished a text edit, a
+contained excerpt, and an invalid path in the EPUB manifest.

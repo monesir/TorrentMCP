@@ -4,7 +4,6 @@ use tokio_util::sync::CancellationToken;
 
 const HOST: &str = "openlibrary.org";
 const MAX_BYTES: usize = 1024 * 1024;
-static CLIENT: OnceLock<Result<reqwest::Client, reqwest::Error>> = OnceLock::new();
 
 pub(super) async fn search(
     title: &str,
@@ -12,14 +11,7 @@ pub(super) async fn search(
     limit: usize,
     cancel: &CancellationToken,
 ) -> Result<Value, &'static str> {
-    let valid = |value: &str| {
-        !value.trim().is_empty()
-            && value.chars().count() <= 160
-            && !value.chars().any(char::is_control)
-    };
-    if !valid(title) || author.is_some_and(|v| !valid(v)) || !(1..=20).contains(&limit) {
-        return Err("invalid_catalog_query");
-    }
+    validate_query(title, author, limit)?;
     let mut url = endpoint("/search.json")?;
     url.query_pairs_mut()
         .append_pair("title", title.trim())
@@ -80,6 +72,22 @@ pub(super) async fn edition(isbn: &str, cancel: &CancellationToken) -> Result<Va
     )
 }
 
+pub(super) fn validate_query(
+    title: &str,
+    author: Option<&str>,
+    limit: usize,
+) -> Result<(), &'static str> {
+    let valid = |value: &str| {
+        !value.trim().is_empty()
+            && value.chars().count() <= 160
+            && !value.chars().any(char::is_control)
+    };
+    if !valid(title) || author.is_some_and(|v| !valid(v)) || !(1..=20).contains(&limit) {
+        return Err("invalid_catalog_query");
+    }
+    Ok(())
+}
+
 fn catalog_id(id: &str, suffix: char) -> bool {
     id.strip_prefix("OL")
         .and_then(|value| value.strip_suffix(suffix))
@@ -88,7 +96,7 @@ fn catalog_id(id: &str, suffix: char) -> bool {
         })
 }
 
-fn label(value: &Value) -> Option<&str> {
+pub(super) fn label(value: &Value) -> Option<&str> {
     value
         .as_str()
         .map(str::trim)
@@ -110,15 +118,41 @@ fn endpoint(path: &str) -> Result<url::Url, &'static str> {
 }
 
 async fn fetch(url: url::Url, cancel: &CancellationToken) -> Result<Value, &'static str> {
+    let bytes = fetch_bytes(url, MAX_BYTES, cancel).await?;
+    serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")
+}
+
+pub(super) async fn fetch_bytes(
+    url: url::Url,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>, &'static str> {
+    let (status, bytes) = fetch_payload(url, limit, cancel).await?;
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Err("book_not_found");
+    }
+    Ok(bytes)
+}
+
+pub(super) async fn fetch_payload(
+    url: url::Url,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<(reqwest::StatusCode, Vec<u8>), &'static str> {
+    static CLIENT: OnceLock<Result<reqwest::Client, reqwest::Error>> = OnceLock::new();
     let client = CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
-                .timeout(Duration::from_secs(9))
+                .timeout(Duration::from_secs(15))
                 .redirect(reqwest::redirect::Policy::custom(|attempt| {
                     let url = attempt.url();
                     if attempt.previous().len() < 3
                         && url.scheme() == "https"
-                        && url.host_str() == Some(HOST)
+                        && url.host_str()
+                            == attempt
+                                .previous()
+                                .first()
+                                .and_then(|previous| previous.host_str())
                         && url.port().is_none()
                         && url.username().is_empty()
                         && url.password().is_none()
@@ -128,7 +162,7 @@ async fn fetch(url: url::Url, cancel: &CancellationToken) -> Result<Value, &'sta
                         attempt.stop()
                     }
                 }))
-                .user_agent("TorrentX/0.8.7 (Open Library catalog lookup)")
+                .user_agent("TorrentX/0.8.7 (book catalog lookup)")
                 .build()
         })
         .as_ref()
@@ -141,26 +175,26 @@ async fn fetch(url: url::Url, cancel: &CancellationToken) -> Result<Value, &'sta
                 "catalog_unavailable"
             }
         })?;
-        match response.status().as_u16() {
-            200 => {}
-            404 => return Err("book_not_found"),
+        let status = response.status();
+        match status.as_u16() {
+            200 | 404 => {}
             429 => return Err("catalog_rate_limited"),
             _ => return Err("catalog_http_error"),
         }
         if response
             .content_length()
-            .is_some_and(|size| size > MAX_BYTES as u64)
+            .is_some_and(|size| size > limit as u64)
         {
             return Err("catalog_response_too_large");
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| "catalog_unavailable")? {
-            if chunk.len() > MAX_BYTES - bytes.len() {
+            if chunk.len() > limit - bytes.len() {
                 return Err("catalog_response_too_large");
             }
             bytes.extend_from_slice(&chunk);
         }
-        serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")
+        Ok((status, bytes))
     };
     tokio::select! { biased; _ = cancel.cancelled() => Err("cancelled"), result = request => result }
 }

@@ -6,10 +6,28 @@ use std::{
     path::Path,
 };
 
-const MAX_EPUB_BYTES: u64 = 64 * 1024 * 1024;
+pub(super) const MAX_EPUB_BYTES: u64 = 64 * 1024 * 1024;
 const OPF_LIMIT: u64 = 1024 * 1024;
 
 pub(super) fn inspect(path: &Path) -> Result<Value, &'static str> {
+    let (file, size) = open_local(path)?;
+    let format = Format::from_path(path.to_str().ok_or("invalid_book_path")?);
+    let evidence = match format {
+        Some(Format::Epub) if size <= MAX_EPUB_BYTES => epub(file)?,
+        Some(Format::Epub) => return Err("epub_size_limit"),
+        Some(Format::Pdf) => pdf(file, size)?,
+        _ => return Err("unsupported_book_format"),
+    };
+    Ok(
+        json!({"state":"completed","format":format.unwrap().name(),"size_bytes":size,
+        "path":path,"evidence":evidence,"complete":null}),
+    )
+}
+
+pub(super) fn open_local(path: &Path) -> Result<(File, u64), &'static str> {
+    if !path.is_absolute() {
+        return Err("invalid_book_path");
+    }
     let parent = path.parent().ok_or("invalid_book_path")?;
     if !crate::season_audit::valid_directory(parent)
         || crate::season_audit::path_within_root(parent).is_err()
@@ -21,21 +39,11 @@ pub(super) fn inspect(path: &Path) -> Result<Value, &'static str> {
         return Err("invalid_book_path");
     }
     let file = File::open(path).map_err(|_| "book_file_unavailable")?;
-    let format = Format::from_path(path.to_str().ok_or("invalid_book_path")?);
-    let evidence = match format {
-        Some(Format::Epub) if metadata.len() <= MAX_EPUB_BYTES => epub(file)?,
-        Some(Format::Epub) => return Err("epub_size_limit"),
-        Some(Format::Pdf) => pdf(file, metadata.len())?,
-        _ => return Err("unsupported_book_format"),
-    };
-    Ok(
-        json!({"state":"completed","format":format.unwrap().name(),"size_bytes":metadata.len(),
-        "path":path,"evidence":evidence,"complete":null}),
-    )
+    Ok((file, metadata.len()))
 }
 
-fn read_member(
-    archive: &mut zip::ZipArchive<File>,
+pub(super) fn read_member(
+    archive: &mut zip::ZipArchive<impl Read + Seek>,
     name: &str,
     cap: u64,
 ) -> Result<String, &'static str> {
@@ -59,26 +67,8 @@ fn read_member(
 fn epub(file: File) -> Result<Value, &'static str> {
     const DC: &str = "http://purl.org/dc/elements/1.1/";
     const OPF: &str = "http://www.idpf.org/2007/opf";
-    const OCF: &str = "urn:oasis:names:tc:opendocument:xmlns:container";
     let mut archive = zip::ZipArchive::new(file).map_err(|_| "invalid_epub_structure")?;
-    if archive.len() > 10000 {
-        return Err("epub_entry_limit");
-    }
-    if read_member(&mut archive, "mimetype", 64)? != "application/epub+zip" {
-        return Err("invalid_epub_mimetype");
-    }
-    let container = read_member(&mut archive, "META-INF/container.xml", 65536)?;
-    let container = roxmltree::Document::parse(&container).map_err(|_| "invalid_epub_metadata")?;
-    let package = container
-        .descendants()
-        .find(|node| {
-            node.has_tag_name((OCF, "rootfile"))
-                && node.attribute("media-type") == Some("application/oebps-package+xml")
-        })
-        .and_then(|node| node.attribute("full-path"))
-        .filter(|name| crate::torrent::safe_components(name))
-        .ok_or("invalid_epub_structure")?;
-    let package = read_member(&mut archive, package, OPF_LIMIT)?;
+    let (_, package) = package_source(&mut archive)?;
     let package = roxmltree::Document::parse(&package).map_err(|_| "invalid_epub_metadata")?;
     let root = package.root_element();
     if !root.has_tag_name((OPF, "package")) {
@@ -119,6 +109,33 @@ fn epub(file: File) -> Result<Value, &'static str> {
         "isbn_13":isbns,"package_version":root.attribute("version"),"spine_items":spine_items,
         "archive_entries":archive.len(),"content_verified":false}),
     )
+}
+
+pub(super) fn package_source(
+    archive: &mut zip::ZipArchive<impl Read + Seek>,
+) -> Result<(String, String), &'static str> {
+    const OCF: &str = "urn:oasis:names:tc:opendocument:xmlns:container";
+    if archive.len() > 10000 {
+        return Err("epub_entry_limit");
+    }
+    if read_member(archive, "mimetype", 64)? != "application/epub+zip" {
+        return Err("invalid_epub_mimetype");
+    }
+    let container = read_member(archive, "META-INF/container.xml", 65536)?;
+    let container = roxmltree::Document::parse(&container).map_err(|_| "invalid_epub_metadata")?;
+    let package = container
+        .descendants()
+        .find(|node| {
+            node.has_tag_name((OCF, "rootfile"))
+                && node.attribute("media-type") == Some("application/oebps-package+xml")
+        })
+        .and_then(|node| node.attribute("full-path"))
+        .filter(|name| crate::torrent::safe_components(name))
+        .ok_or("invalid_epub_structure")?;
+    Ok((
+        package.to_owned(),
+        read_member(archive, package, OPF_LIMIT)?,
+    ))
 }
 
 fn pdf(mut file: File, size: u64) -> Result<Value, &'static str> {

@@ -1,6 +1,8 @@
 //! Edition discovery and bounded inspection for ebooks.
 mod catalog;
+mod comparison;
 mod inspection;
+mod open_editions;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -49,9 +51,15 @@ impl Format {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    CompareText {
+        path: PathBuf,
+        reference: comparison::Reference,
+    },
     Search {
         title: String,
         author: Option<String>,
+        #[serde(default)]
+        source: SearchSource,
         #[serde(default = "limit")]
         limit: usize,
     },
@@ -61,6 +69,15 @@ enum Request {
     Inspect {
         path: PathBuf,
     },
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SearchSource {
+    #[default]
+    OpenLibrary,
+    Gutenberg,
+    Librivox,
 }
 
 fn limit() -> usize {
@@ -233,8 +250,22 @@ pub(crate) async fn call(input: Value, cancel: CancellationToken) -> Value {
         Request::Search {
             title,
             author,
+            source,
             limit,
-        } => catalog::search(&title, author.as_deref(), limit, &cancel).await,
+        } => match source {
+            SearchSource::OpenLibrary => {
+                catalog::search(&title, author.as_deref(), limit, &cancel).await
+            }
+            SearchSource::Gutenberg => {
+                open_editions::gutenberg(&title, author.as_deref(), limit, &cancel).await
+            }
+            SearchSource::Librivox => {
+                open_editions::librivox(&title, author.as_deref(), limit, &cancel).await
+            }
+        },
+        Request::CompareText { path, reference } => {
+            comparison::compare(path, reference, &cancel).await
+        }
         Request::Edition { isbn } => match isbn13(&isbn) {
             Some(id) => catalog::edition(&id, &cancel).await,
             None => Err("invalid_isbn"),
@@ -253,14 +284,20 @@ pub(crate) async fn call(input: Value, cancel: CancellationToken) -> Value {
 
 pub(crate) fn schema() -> Value {
     json!({"type":"object","properties":{
-        "action":{"type":"string","enum":["search","edition","inspect"]},
+        "action":{"type":"string","enum":["search","edition","inspect","compare_text"]},
         "title":{"type":"string","maxLength":160},"author":{"type":"string","maxLength":160},
         "limit":{"type":"integer","minimum":1,"maximum":20,"default":8},
-        "isbn":{"type":"string","maxLength":32},"path":{"type":"string"}
+        "isbn":{"type":"string","maxLength":32},"path":{"type":"string"},
+        "source":{"type":"string","enum":["open_library","gutenberg","librivox"],"default":"open_library"},
+        "reference":{"oneOf":[
+            {"type":"object","properties":{"kind":{"const":"local"},"path":{"type":"string"}},"required":["kind","path"],"additionalProperties":false},
+            {"type":"object","properties":{"kind":{"const":"gutenberg"},"id":{"type":"integer","minimum":1,"maximum":4294967295u32}},"required":["kind","id"],"additionalProperties":false}
+        ]}
     },"required":["action"],"oneOf":[
         {"properties":{"action":{"const":"search"}},"required":["title"]},
         {"properties":{"action":{"const":"edition"}},"required":["isbn"]},
-        {"properties":{"action":{"const":"inspect"}},"required":["path"]}
+        {"properties":{"action":{"const":"inspect"}},"required":["path"]},
+        {"properties":{"action":{"const":"compare_text"}},"required":["path","reference"]}
     ],"additionalProperties":false})
 }
 
