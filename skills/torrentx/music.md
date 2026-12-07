@@ -4,7 +4,7 @@ Read this before searching for an album, a discography or a single. Music is aud
 
 ## 1. Research the release on the web
 
-MusicBrainz and Discogs list every edition of an album. Note your sources: these are web facts, not torrentx verification.
+Call `music_release` with `action:"search"`, `artist`, `album`, and optionally the edition `year`. Pick an exact `release_id` and call `action:"details"` for the media, track positions, date, label and barcode that MusicBrainz reports. Similar results can represent distinct editions. Recordings can be shared across them.
 
 - **Artist and album title, and the year.** Albums are re-released: an original pressing, remasters, deluxe editions with extra tracks, anniversary editions. Find which one the user means, and its track count.
 - **Formats it was published in:** CD (16-bit, 44.1 kHz), hi-res digital (24-bit, 48 to 192 kHz), vinyl. A 24-bit release of an album that was only ever published on CD has been converted, not mastered at that resolution.
@@ -34,5 +34,6 @@ Bigger is not better here either. A 24-bit file of a CD master is larger and sou
 - `search.query`: artist and album, with the year or edition when it matters: `Pink Floyd The Dark Side of the Moon 2023 Remaster`. Use `category: "music"`.
 - `analysis.target.title`: the album title; `year` for the edition's year.
 - Leave out the video fields (`resolutions`, `codecs`, `formats`); they describe film releases.
-- There are no audio-quality constraint fields yet. Check the verified `codec`, `sample_rate_hz` and `sample_bit_depth` against what the user asked for, and say what you checked.
-- Use `torrent_files` to check the track list against the edition's track count before recommending a torrent.
+- Review the category-appropriate sources and per-source status. As another route for open releases, use `music_release` with `action:"archive_item"` and an already identified Internet Archive audio item. It returns a torrent reference when the item lists one and supplies a recognized Creative Commons license claim.
+- Use `torrent_files` to list files, and choose IDs explicitly. For a complete album, match the edition on all discs before requesting any file transfer. A discography can contain other editions, and one FLAC with `.cue` can contain multiple tracks. A matching count alone does not establish coverage.
+- Call `music_release` with `action:"assess"`, the catalog `files`, `expected_tracks_per_disc`, and your `selected_tracks` (each `file_id`, `disc`, `track`). A missing mapping is reported as unmapped. For sampled tracks copy known values from inspection into `audio` (`codec`, `sample_rate_hz`, and the `sample_bit_depth.value`). Compare against `requirements`, for example `{"codec":"flac","min_sample_rate_hz":44100,"min_sample_bit_depth":16}`. Unknown measurements do not count as matches. For an exact CD requirement check equality on inspected rate and bit depth. Cache availability is a separate `torbox_cache` check for candidates with a known torrent hash.

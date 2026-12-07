@@ -27,6 +27,7 @@ mod subtitle_diagnostics;
 mod subtitle_text_comparison;
 mod season_audit;
 mod media_identity;
+mod music_release;
 mod episode_monitor_query;
 mod provider_library;
 mod torbox_cache;

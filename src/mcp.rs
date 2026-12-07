@@ -342,6 +342,9 @@ impl Shared {
         if tool == "media_identity" {
             return native_result(crate::media_identity::call(arguments, cancel).await);
         }
+        if tool == "music_release" {
+            return native_result(crate::music_release::call(arguments, cancel).await);
+        }
         if tool == "audit_season" {
             return native_result(crate::season_audit::call(arguments, &self.ffprobe, &self.runtime, cancel).await);
         }
@@ -767,7 +770,7 @@ fn read_batch_input(arguments: Value) -> Result<Vec<ReadCall>, &'static str> {
     Ok(input.calls)
 }
 
-const TOOL_NAMES: [&str; 27] = [
+const TOOL_NAMES: [&str; 28] = [
     "find",
     "read_batch",
     "search",
@@ -788,6 +791,7 @@ const TOOL_NAMES: [&str; 27] = [
     "compare_subtitle_text",
     "audit_season",
     "media_identity",
+    "music_release",
     "monitor_list",
     "monitor_check",
     "subtitle_folder_watch",
@@ -1101,6 +1105,12 @@ fn build_tool_definitions() -> Value {
         "name":"media_identity",
         "description":"Look up public catalog identities before choosing a work. Search by title and kind (anime uses Kitsu, tv uses TVmaze), then call details with the agent-selected provider and ID. Details include aliases and TVmaze seasons, plus optional TVmaze episode listing for the requested season. Kitsu counts describe one catalog entry. No tracker search, automatic selection or download.",
         "inputSchema":crate::media_identity::schema(),
+        "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}
+    }));
+    result.as_array_mut().unwrap().push(json!({
+        "name":"music_release",
+        "description":"Find album editions in MusicBrainz, retrieve an exact edition's tracklist, or check a selected Internet Archive audio item for a listed licensed torrent. Assess explicit album file selections by track positions and supplied audio inspection facts. The agent chooses the edition, source and files.",
+        "inputSchema":crate::music_release::schema(),
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}
     }));
     result.as_array_mut().unwrap().extend([
