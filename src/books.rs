@@ -33,6 +33,10 @@ impl Format {
         }
     }
 
+    pub(crate) fn is_ebook(path: &str) -> bool {
+        matches!(Self::from_path(path), Some(Self::Epub | Self::Pdf))
+    }
+
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Epub => "epub",

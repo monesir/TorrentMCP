@@ -456,8 +456,7 @@ fn choose_media<'a>(
     let mut media = files
         .into_iter()
         .filter(|file| matches!(kind(file), "video" | "audio") || (selection.paths.is_some()
-            && matches!(file["path"].as_str().and_then(crate::books::Format::from_path),
-                Some(crate::books::Format::Epub | crate::books::Format::Pdf))))
+            && file["path"].as_str().is_some_and(crate::books::Format::is_ebook)))
         .collect::<Vec<_>>();
     if let Some(paths) = selection.paths {
         let mut selected_paths = std::collections::HashSet::new();

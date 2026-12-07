@@ -154,7 +154,12 @@ impl RqbitService {
         prefetch: bool,
     ) -> Result<MediaInput, TorrentFailure> {
         torrent.validate()?;
-        if torrent.readable_file(file.id)? != file {
+        let selected = if crate::books::Format::is_ebook(&file.path) {
+            torrent.downloadable_file(file.id)?
+        } else {
+            torrent.readable_file(file.id)?
+        };
+        if selected != file {
             return Err(TorrentFailure::new(
                 "torrent_catalog_changed",
                 "Selected file differs from catalog",

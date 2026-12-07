@@ -31,3 +31,16 @@ The raw reports are on `ssh pc` in
 `D:/CodexRemoteBuilds/TorrentXBooks-source-research`. These two probes do
 not establish general source coverage, author/edition matches, or cache
 availability. The new book workflow keeps source choice explicit.
+
+## Workflow verification
+
+On `ssh pc`, the native MCP tool resolved the work and an ISBN-10 query
+for its exact edition in 927 ms and 1,182 ms respectively, including MCP
+startup. This was one live request per action, not a latency benchmark.
+
+The controlled `scripts/verify-torrent-workflow.py --books` run used a
+mixed torrent with an EPUB and video files. It verified filtering by format
+and filename ISBN, selecting by torrent file ID, byte-identical download
+after MCP restart, EPUB package inspection, and refusal to overwrite or
+accept a different torrent hash. The seeder shut down. The test did not
+exercise a paid provider's live download path.

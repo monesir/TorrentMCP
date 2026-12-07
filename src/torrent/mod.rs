@@ -198,6 +198,19 @@ impl TorrentCatalog {
                 )
             })
     }
+    pub(crate) fn downloadable_file(&self, id: usize) -> Result<&TorrentFile, SearchError> {
+        self.selected_file(id).or_else(|error| {
+            self.files
+                .get(id)
+                .filter(|file| {
+                    file.id == id
+                        && file.size_bytes > 0
+                        && crate::books::Format::is_ebook(&file.path)
+                })
+                .ok_or(error)
+        })
+    }
+
     pub fn readable_file(&self, id: usize) -> Result<&TorrentFile, SearchError> {
         self.files
             .get(id)

@@ -16,6 +16,7 @@ import threading
 import time
 from urllib.parse import urlencode, urlsplit, parse_qs
 from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
 
 def bencode(value):
@@ -35,8 +36,8 @@ def port():
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
 
-def verify_selected_download(args, output, seed, catalog, selected):
-    destination = output / "download"
+def verify_selected_download(args, output, seed, catalog, selected, fixture_name="E01.mkv"):
+    destination = output / ("book-download" if fixture_name.endswith(".epub") else "download")
     destination.mkdir()
     environment = dict(os.environ, TORRENTX_CONFIG_DIR=str(output / "download-profile"))
     command = [str(args.program.resolve()), "--assets", str(args.assets.resolve()),
@@ -66,6 +67,12 @@ def verify_selected_download(args, output, seed, catalog, selected):
                 proc.stdin.close()
                 proc.wait(timeout=8)
 
+    if fixture_name.endswith(".epub"):
+        listing = call("torrent_files", {"reference": catalog["resolved_reference"],
+                                        "book_filter": {"formats": ["epub"], "isbn": "9780141439518"}})
+        files = listing["result"]["torrent"]["files"]
+        assert [file["id"] for file in files] == [selected["id"]], listing
+
     request = {"reference":{"kind":"torrent_file","torrent":catalog["resolved_reference"],
                             "info_hash_v1":catalog["info_hash_v1"],"file_id":selected["id"]},
                "download":{"output_dir":str(destination)}}
@@ -81,10 +88,17 @@ def verify_selected_download(args, output, seed, catalog, selected):
     completed = wait(call("download", request))
     assert completed["state"] == "completed" and completed["completion_confirmed"], completed
     actual = Path(completed["target_path"])
-    assert actual.read_bytes() == (seed / "E01.mkv").read_bytes()
+    assert actual.read_bytes() == (seed / fixture_name).read_bytes()
     assert completed["sha256"] == hashlib.sha256(actual.read_bytes()).hexdigest()
     assert completed["bytes_downloaded"] == selected["size_bytes"]
-    assert [path.name for path in destination.glob("*.mkv")] == [actual.name]
+    files = [path for path in destination.rglob("*") if path.is_file()
+             and not (path.name.startswith(".torrentx-") and path.suffix == ".lock")]
+    assert [path.name for path in files] == [actual.name], files
+    if fixture_name.endswith(".epub"):
+        inspected = call("books", {"action": "inspect", "path": str(actual)})
+        assert inspected["format"] == "epub" and inspected["complete"] is None, inspected
+        assert inspected["evidence"]["titles"] == ["TorrentX test book"], inspected
+        assert inspected["evidence"]["spine_items"] == 1, inspected
     collision = wait(call("download", request))
     assert collision["state"] == "failed" and collision["error"]["code"] == "destination_exists", collision
     wrong = {**request,"reference":{**request["reference"],"info_hash_v1":"0"*40}}
@@ -101,6 +115,7 @@ def main():
     parser.add_argument("--bundled-runtime", action="store_true", help="Exercise the executable's default bundled runtime discovery")
     parser.add_argument("--subtitles", action="store_true", help="Also verify selective sidecar download and overwrite protection")
     parser.add_argument("--exact-episode", action="store_true", help="Compare the one-call episode selector with explicit file inspection")
+    parser.add_argument("--books", action="store_true", help="Verify ebook filtering, exact download and local inspection")
     parser.add_argument("--selected-download", action="store_true", help="Download a single selected file through the native Windows MCP worker")
     parser.add_argument("--assets", type=Path, default=Path(__file__).resolve().parents[1] / "resources")
     args = parser.parse_args()
@@ -125,6 +140,20 @@ def main():
             name = "E01." + lang + ".srt"
             (seed / name).write_bytes((output / (lang + ".srt")).read_bytes())
             names.append(name)
+    book_name = "TorrentX test book 9780141439518.epub"
+    if args.books:
+        with ZipFile(seed / book_name, "w") as book:
+            book.writestr("mimetype", "application/epub+zip")
+            book.writestr("META-INF/container.xml", """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                <rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles>
+                </container>""")
+            book.writestr("book.opf", """<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"
+                version="3.0" unique-identifier="book"><metadata><dc:title>TorrentX test book</dc:title>
+                <dc:identifier id="book">urn:isbn:9780141439518</dc:identifier><dc:language>en</dc:language>
+                </metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+                </manifest><spine><itemref idref="chapter"/></spine></package>""")
+            book.writestr("chapter.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body>Test text</body></html>')
+        names.append(book_name)
     content = b"".join((seed / n).read_bytes() for n in names)
     info = {"name": "Fixture", "piece length": 65536, "pieces": b"".join(hashlib.sha1(content[i:i+65536]).digest() for i in range(0, len(content), 65536)),
             "private": 0, "files": [{"length": (seed / n).stat().st_size, "path": [n]} for n in names]}
@@ -269,6 +298,9 @@ def main():
         assert {s["language"] for s in streams if s["kind"] == "subtitle"} == {"en", "ar"}
         assert not response["result"]["media"]["selection"]["missing_audio_languages"]
         assert response["result"]["assessment"]["eligibility"] == "eligible"
+        if args.books:
+            book = next(file for file in catalog["files"] if file["path"].endswith(book_name))
+            summary["book_download"] = verify_selected_download(args, output, seed, catalog, book, book_name)
         if args.selected_download:
             summary["selected_download"] = verify_selected_download(args, output, seed, catalog, first)
         if args.exact_episode:
