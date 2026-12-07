@@ -116,6 +116,7 @@ class Relay:
     def view(self, session):
         return {k:session[k] for k in ("session_id","state","position_ms","error_code")} | {
             "online":session["device_id"] in self.sockets,
+            "playback_confirmed":session["playback_confirmed"],
         }
 
     async def pair_code_request(self, request):
@@ -223,7 +224,7 @@ class Relay:
                 "start_ms":start,"subtitles":tracks}
         session = {"session_id":identifier,"device_id":device,"state":"queued","seq":0,
                    "position_ms":None,"error_code":None,"start_until":until,"purge_at":now + SESSION_TTL,
-                   "play":play,"assets":assets}
+                   "play":play,"assets":assets,"playback_confirmed":False}
         self.sessions[identifier] = session
         socket = self.sockets.get(device)
         if socket:
@@ -271,6 +272,8 @@ class Relay:
                 (not isinstance(code, str) or not ERROR_CODE.fullmatch(code))):
             return
         session.update(seq=seq, state=state, position_ms=pos, error_code=code if state == "failed" else None)
+        if state == "playing":
+            session["playback_confirmed"] = True
         session["play"] = None
 
     async def connect(self, request):

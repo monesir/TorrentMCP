@@ -35,9 +35,13 @@ enum Request {
         start_ms: u64,
         #[serde(default)]
         subtitles: Vec<Subtitle>,
+        #[serde(default)]
+        wait_ms: u64,
     },
     Status {
         session_id: String,
+        #[serde(default)]
+        wait_ms: u64,
     },
     ListDevices,
 }
@@ -229,15 +233,16 @@ async fn send(request: Request, profile: Option<&Path>, cancel: CancellationToke
             "Could not initialize the TV relay connection",
         );
     };
-    let (endpoint, payload) = match request {
-        Request::ListDevices => ("v1/controller/devices".to_owned(), None),
-        Request::Status { session_id } if session_id_valid(&session_id) => {
-            (format!("v1/controller/sessions/{session_id}"), None)
+    let (endpoint, payload, wait_ms) = match request {
+        Request::ListDevices => ("v1/controller/devices".to_owned(), None, 0),
+        Request::Status { session_id, wait_ms }
+            if session_id_valid(&session_id) && wait_ms <= status::MAX_WAIT_MS => {
+            (format!("v1/controller/sessions/{session_id}"), None, wait_ms)
         }
         Request::Status { .. } => {
             return failed(
                 "invalid_request",
-                "Supply the session ID returned by playback",
+                "Supply the session ID returned by playback and wait_ms up to 20000",
             );
         }
         Request::Play {
@@ -248,12 +253,14 @@ async fn send(request: Request, profile: Option<&Path>, cancel: CancellationToke
             direct_url,
             start_ms,
             subtitles,
+            wait_ms,
         } => {
             if !identifier(&device_id)
                 || title.trim().is_empty()
                 || title.len() > 200
                 || subtitles.len() > 4
                 || subtitles.iter().filter(|track| track.default).count() > 1
+                || wait_ms > status::MAX_WAIT_MS
             {
                 return failed(
                     "invalid_request",
@@ -299,12 +306,69 @@ async fn send(request: Request, profile: Option<&Path>, cancel: CancellationToke
                     "device_id":device_id,"title":title,"media":{"source":"debrid_direct","url":url},
                     "start_ms":start_ms,"subtitles":tracks,
                 })),
+                wait_ms,
             )
         }
     };
+    let receipt = relay_request(&client, &base, &config.token, &endpoint, payload).await;
+    if wait_ms == 0 || !awaiting_playback(&receipt) {
+        return receipt;
+    }
+    let Some(session) = receipt["session_id"].as_str() else { return receipt };
+    let endpoint = format!("v1/controller/sessions/{session}");
+    wait_for_playback(
+        receipt, Duration::from_millis(wait_ms), &client, &base, &config.token, &endpoint,
+    ).await
+}
+
+fn awaiting_playback(receipt: &Value) -> bool {
+    receipt["playback_confirmed"] != true
+        && matches!(receipt["state"].as_str(), Some("queued" | "accepted" | "buffering" | "paused"))
+}
+
+async fn wait_for_playback(
+    mut receipt: Value,
+    budget: Duration,
+    client: &reqwest::Client,
+    base: &Url,
+    token: &str,
+    endpoint: &str,
+) -> Value {
+    let deadline = tokio::time::Instant::now() + budget;
+    loop {
+        let next = tokio::time::timeout_at(deadline, async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            relay_request(client, base, token, endpoint, None).await
+        }).await;
+        match next {
+            Ok(value) if value["session_id"] == receipt["session_id"] => {
+                if !awaiting_playback(&value) {
+                    return value;
+                }
+                receipt = value;
+            }
+            Ok(_) => {
+                receipt["wait_outcome"] = json!("status_unavailable");
+                return receipt;
+            }
+            Err(_) => {
+                receipt["wait_outcome"] = json!("deadline");
+                return receipt;
+            }
+        }
+    }
+}
+
+async fn relay_request(
+    client: &reqwest::Client,
+    base: &Url,
+    token: &str,
+    endpoint: &str,
+    payload: Option<Value>,
+) -> Value {
     let submits = payload.is_some();
     let list_devices = endpoint == "v1/controller/devices";
-    let endpoint = base.join(&endpoint).expect("fixed endpoint");
+    let endpoint = base.join(endpoint).expect("fixed endpoint");
     let builder = match payload {
         Some(payload) => client
             .post(endpoint)
@@ -312,7 +376,7 @@ async fn send(request: Request, profile: Option<&Path>, cancel: CancellationToke
             .body(payload.to_string()),
         None => client.get(endpoint),
     };
-    let Ok(mut response) = builder.bearer_auth(config.token).send().await else {
+    let Ok(mut response) = builder.bearer_auth(token).send().await else {
         return if submits {
             json!({"state":"submission_unknown"})
         } else {
@@ -336,7 +400,13 @@ async fn send(request: Request, profile: Option<&Path>, cancel: CancellationToke
         };
     }
     let mut bytes = Vec::new();
-    while let Ok(Some(chunk)) = response.chunk().await {
+    loop {
+        let chunk = match response.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            Err(_) if submits => return json!({"state":"submission_unknown"}),
+            Err(_) => return failed("relay_unavailable", "Could not read TV relay status"),
+        };
         if bytes.len() + chunk.len() > 32 * 1024 {
             return failed("relay_protocol", "TV relay returned an oversized response");
         }
@@ -380,6 +450,7 @@ async fn send(request: Request, profile: Option<&Path>, cancel: CancellationToke
         );
     }
     json!({"state":state,"session_id":id,"online":result["online"].as_bool(),
+        "playback_confirmed":state == "playing" || result["playback_confirmed"] == true,
         "position_ms":result["position_ms"].as_u64(),
         "error_code":result["error_code"].as_str().filter(|code| code.len() <= 64
             && code.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_'))})

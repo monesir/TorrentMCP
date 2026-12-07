@@ -934,7 +934,7 @@ pub fn tools() -> Vec<Value> {
     ];
     definitions.push((
         "play_on_tv",
-        "List paired TVs, queue one explicitly requested playback session or read its state. Use an exact ready provider file, Torrentio stream ID or direct HTTPS media URL. Optionally pass the chosen subtitle as an HTTPS URL or local UTF-8 SRT/VTT/ASS file. queued is not playing. Never start a cloud download.",
+        "List paired TVs, queue one explicitly requested playback session or read its state. Pass the exact selected ready media and chosen subtitles. Use wait_ms up to 20000 on play/status for a device playback receipt. Report playback as started only with playback_confirmed=true. Reuse the session_id if still waiting; never submit again just to check.",
         json!({
             "action":{"type":"string","enum":["play","status","list_devices"]},
             "device_id":{"type":"string","description":"Exact device ID from list_devices"},
@@ -947,6 +947,7 @@ pub fn tools() -> Vec<Value> {
             "stream_id":{"type":"string","description":"Exact Torrentio stream ID"},
             "direct_url":{"type":"string","description":"Ready HTTPS media link, reachable from the television"},
             "start_ms":{"type":"integer","minimum":0},
+            "wait_ms":{"type":"integer","minimum":0,"maximum":20000,"description":"Wait for the TV to confirm playback or report failure; valid for play or status."},
             "subtitles":{"type":"array","maxItems":4,"items":{
                 "type":"object","properties":{"id":{"type":"string"},"language":{"type":"string"},
                 "format":{"type":"string","enum":["srt","vtt","ass"]},"default":{"type":"boolean"},

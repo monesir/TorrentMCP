@@ -9,9 +9,13 @@ import secrets
 import sqlite3
 import ssl
 import subprocess
+import sys
 import tempfile
 
 from aiohttp import ClientSession, TCPConnector, WSServerHandshakeError, web
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/torrentx"))
+from telegram_bridge import reply_to_request
 
 
 def load_relay():
@@ -101,6 +105,7 @@ async def verify(exe, assets, cert, key, port, directory):
                                  subtitles=[{"id":"ar","language":"ar","format":"srt",
                                              "default":True,"path":str(subtitle)}])
             assert receipt["state"] == "queued" and receipt["online"] is False, receipt
+            assert receipt["playback_confirmed"] is False
             assert source not in json.dumps(receipt) and token not in json.dumps(receipt)
             identifier = receipt["session_id"]
             def event(seq, state, position=155):
@@ -110,6 +115,8 @@ async def verify(exe, assets, cert, key, port, directory):
                                      headers={"Authorization":f"Bearer {outsider['device_token']}"}) as wrong:
                 await wrong.send_json(event(1, "accepted"))
             assert (await tool(action="status", session_id=identifier))["state"] == "queued"
+            pending = await tool(action="status", session_id=identifier, wait_ms=50)
+            assert pending["wait_outcome"] == "deadline" and pending["playback_confirmed"] is False
             tv_auth = {"Authorization":f"Bearer {token}"}
             async with tv.ws_connect(origin + "/v1/tv/connect", headers=tv_auth) as first:
                 play = await first.receive_json(timeout=5)
@@ -128,14 +135,40 @@ async def verify(exe, assets, cert, key, port, directory):
                 assert len(state_calls) == 1
                 await player.send_json(event(1, "accepted"))
                 await player.send_json(event(2, "buffering"))
+                loop = asyncio.get_running_loop()
+                replies = []
+
+                class FixtureAgent:
+                    def ask(self, chat, text, cursor):
+                        assert chat == 9 and text == "شغّل النسخة المختارة على تلفزيون الصالة"
+                        receipt = asyncio.run_coroutine_threadsafe(
+                            tool(action="status", session_id=identifier, wait_ms=3000), loop
+                        ).result(timeout=8)
+                        assert receipt["state"] == "playing" and receipt["playback_confirmed"]
+                        assert receipt["position_ms"] == 200
+                        return "بدأ التشغيل على تلفزيون الصالة."
+
+                class FixtureTelegram:
+                    def send(self, chat, message, text):
+                        replies.append((chat, message, text))
+
+                delivery = asyncio.create_task(asyncio.to_thread(
+                    reply_to_request, FixtureAgent(), None, FixtureTelegram(), 9, 12,
+                    "شغّل النسخة المختارة على تلفزيون الصالة",
+                ))
+                await asyncio.sleep(.1)
+                assert not delivery.done()
                 await player.send_json(event(3, "playing", 200))
                 await player.send_json(event(2, "paused", 5))
+                await delivery
+                assert replies == [(9, 12, "بدأ التشغيل على تلفزيون الصالة.")]
+                await player.send_json(event(4, "paused", 200))
                 for _ in range(10):
-                    playing = await tool(action="status", session_id=identifier)
-                    if playing["state"] == "playing":
+                    paused = await tool(action="status", session_id=identifier)
+                    if paused["state"] == "paused":
                         break
                     await asyncio.sleep(.05)
-                assert playing["state"] == "playing" and playing["position_ms"] == 200, playing
+                assert paused["state"] == "paused" and paused["playback_confirmed"], paused
                 async with admin.delete(origin + f"/v1/controller/devices/{device}", headers=auth) as response:
                     assert response.status == 204
                 await player.receive(timeout=5)
@@ -146,7 +179,8 @@ async def verify(exe, assets, cert, key, port, directory):
             except WSServerHandshakeError as error:
                 assert error.status == 401
         return {"https_wss":True,"direct_media_from_other_origin":True,"arabic_subtitle_bytes":subtitle.stat().st_size,
-                "retry_only_before_acceptance":True,"remote_state":"playing","stale_state_ignored":True,"device_revoked":True}
+                "retry_only_before_acceptance":True,"remote_state":"playing","stale_state_ignored":True,
+                "device_revoked":True,"telegram_bridge_reply":True,"harness_simulated":True}
     finally:
         try:
             mcp.stdin.close()

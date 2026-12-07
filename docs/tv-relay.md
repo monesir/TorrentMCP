@@ -24,7 +24,7 @@ python scripts/tv-relay.py --origin https://tv.example.com --state tv.sqlite --b
 
 - يطلب المشغّل الإداري رمزًا من POST /v1/controller/pair-code مع Authorization: Bearer CONTROLLER_TOKEN. يعيد الوسيط code وexpires_in. أدخل الرمز في تطبيق التلفزيون حسب [عقد التشغيل](tv-playback-contract.md).
 - يستخدم الإيجنت play_on_tv مع action=list_devices لاختيار معرّف التلفزيون المقصود. ثم يرسل action=play مع خيار مصدر واحد يختاره الإيجنت. يمكن تمرير provider_file مع service وtransfer_id وfile_id لملف جاهز، أو stream_id من Torrentio، أو direct_url جاهزًا.
-- مرّر جلسة التشغيل إلى action=status باستخدام session_id. تعني queued أن الوسيط استلم الطلب، وplaying يؤكده التلفزيون فقط. إذا عاد submission_unknown، تحقّق من التلفزيون قبل تكرار أمر التشغيل.
+- مرّر `wait_ms` إلى play أو status للانتظار حتى 20 ثانية. تعني queued أن الوسيط استلم الطلب، ويصبح `playback_confirmed:true` عند وصول حالة playing من التلفزيون، ويظل مثبتًا إذا أوقف المستخدم العرض مؤقتًا. إذا انتهى الانتظار فأعد فحص session_id نفسه. إذا عاد submission_unknown، تحقّق من التلفزيون قبل تكرار أمر التشغيل.
 - يمكن إبطال رمز جهاز من DELETE /v1/controller/devices/{device_id} بتفويض المشغّل. يغلق الوسيط اتصال التلفزيون ويبطل جلساته ورموز الترجمة التابعة له.
 
 ~~~json
@@ -39,6 +39,6 @@ python scripts/tv-relay.py --origin https://tv.example.com --state tv.sqlite --b
 }
 ~~~
 
-تدعم الترجمة SRT وVTT وASS. يقبل الوسيط رابط HTTPS أو ملفًا محليًا مختارًا بترميز UTF-8، بحد 512 KiB لكل ملف. إذا كان رابط الديبرد مقيّدًا بشبكة مختلفة، يبلغ تطبيق التلفزيون بفشل الوصول. يبقى بث ملفات الـPC المحلية وإظهار الأداة في خدمة تيليجرام المثبّتة ضمن مرحلة الربط التالية.
+تدعم الترجمة SRT وVTT وASS. يقبل الوسيط رابط HTTPS أو ملفًا محليًا مختارًا بترميز UTF-8، بحد 512 KiB لكل ملف. إذا كان رابط الديبرد مقيّدًا بشبكة مختلفة، يبلغ تطبيق التلفزيون بفشل الوصول. جسر تيليجرام يستخدم جلسة Antigravity التي سُجلت فيها أداة MCP، ويعيد رسالة الإيجنت بعد التحقق من إيصال التلفزيون. يتطلب اختبار الجهاز الفعلي تطبيقًا مقترنًا وتسجيل النسخة في Antigravity.
 
 اختبار التكامل في verify-tv-playback.py يستخدم ملف torrentx المبني وشهادة اختبار وعميل تلفزيون محاكى. يتحقق من جلسة HTTPS/WSS، وإحضار الترجمة ومصدر الفيديو بشكل مستقل، وإبلاغ حالة التشغيل.

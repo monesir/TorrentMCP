@@ -8,6 +8,13 @@ When subtitles are requested or preferred, prepare them for that selected releas
 
 For a ready cloud file on Windows, pass the same `provider_file` selector used for inspection or subtitle comparison directly to `play`, with the subtitle files you checked and chose and the exact `default_subtitle_path`. This opens the chosen file without another search or Torrentio lookup.
 
+For an explicit TV request, use `play_on_tv`. Identify the paired device with
+`action:"list_devices"`, then pass the exact selected ready provider file or
+stream and the subtitles you inspected and chose. Use `wait_ms:12000` on
+`action:"play"` to obtain a device receipt in the same call. If pending, use
+`action:"status"` with the existing `session_id`. Tell the user in Telegram
+that playback started only when the tool returns `playback_confirmed:true`.
+
 For a local Windows aria2 download, use `download.on_completion` when the user has also requested subtitle extraction or synchronization and the inputs are known. Supply one named direct HTTPS link or one exact file path in an existing provider transfer, with its expected byte count. The watcher checks the exact download before processing the chosen track. Use the returned watcher ID for longer jobs. See [the watcher contract](postprocessing.md).
 
 For one exact local P2P file on Windows, reuse the `torrent_files` or `inspect_torrent` result. Send its torrent reference and hash and the chosen file ID as `reference:{kind:"torrent_file",torrent:REFERENCE,info_hash_v1:HASH,file_id:ID}`, with only an existing absolute `download.output_dir` in the download options. Follow the original job ID. Use its `target_path` for subtitle extraction or synchronization once it reports completed.
