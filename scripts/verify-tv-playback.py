@@ -33,7 +33,7 @@ async def bind(app, port, tls):
     return runner
 
 
-async def verify(exe, assets, cert, key, port, directory):
+async def verify(exe, assets, cert, key, port, directory, ffmpeg=None):
     relay = load_relay()
     tls_server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls_server.load_cert_chain(cert, key)
@@ -43,6 +43,12 @@ async def verify(exe, assets, cert, key, port, directory):
     origin = f"https://127.0.0.1:{port}"
     source = f"https://127.0.0.1:{port + 1}"
     media = b"Known bytes from an independent HTTPS media origin."
+    if ffmpeg:
+        fixture = directory / "source.mp4"
+        subprocess.run([str(ffmpeg), "-v", "error", "-f", "lavfi", "-i",
+                        "color=c=red:s=64x64:r=10:d=1", "-c:v", "mpeg4", str(fixture)],
+                       capture_output=True, check=True, timeout=20)
+        media = fixture.read_bytes()
     state_calls = []
     async def serve_media(request):
         state_calls.append(request.remote)
@@ -131,7 +137,8 @@ async def verify(exe, assets, cert, key, port, directory):
                 async with tv.get(track["url"] + "wrong") as response:
                     assert response.status == 404
                 async with tv.get(play["media"]["url"]) as response:
-                    assert response.status == 200 and await response.read() == media
+                    received = await response.read()
+                    assert response.status == 200 and received == media
                 assert len(state_calls) == 1
                 await player.send_json(event(1, "accepted"))
                 await player.send_json(event(2, "buffering"))
@@ -158,6 +165,14 @@ async def verify(exe, assets, cert, key, port, directory):
                 ))
                 await asyncio.sleep(.1)
                 assert not delivery.done()
+                if ffmpeg:
+                    frame = await asyncio.to_thread(
+                        subprocess.run,
+                        [str(ffmpeg), "-v", "error", "-i", "pipe:0", "-frames:v", "1",
+                         "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"],
+                        input=received, capture_output=True, check=True, timeout=15,
+                    )
+                    assert len(frame.stdout) == 64 * 64 * 3
                 await player.send_json(event(3, "playing", 200))
                 await player.send_json(event(2, "paused", 5))
                 await delivery
@@ -180,7 +195,8 @@ async def verify(exe, assets, cert, key, port, directory):
                 assert error.status == 401
         return {"https_wss":True,"direct_media_from_other_origin":True,"arabic_subtitle_bytes":subtitle.stat().st_size,
                 "retry_only_before_acceptance":True,"remote_state":"playing","stale_state_ignored":True,
-                "device_revoked":True,"telegram_bridge_reply":True,"harness_simulated":True}
+                "device_revoked":True,"telegram_bridge_reply":True,"harness_simulated":True,
+                "fixture_first_frame_decoded":ffmpeg is not None}
     finally:
         try:
             mcp.stdin.close()
@@ -199,10 +215,11 @@ def main():
     for argument in ("exe","assets","cert","key"):
         parser.add_argument("--" + argument, type=Path, required=True)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--ffmpeg", type=Path, help="Decode the first frame before the fixture TV reports playback")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="torrentx-tv-test-") as temp:
         report = asyncio.run(verify(args.exe.resolve(), args.assets.resolve(), args.cert.resolve(),
-                                    args.key.resolve(), args.port, Path(temp)))
+                                    args.key.resolve(), args.port, Path(temp), args.ffmpeg))
     print(json.dumps(report))
 
 
