@@ -46,6 +46,8 @@ enum Request {
     CatalogSearch {
         source_id: String,
         query: Option<String>,
+        #[serde(default)]
+        offset: usize,
         #[serde(default = "default_limit")]
         limit: usize,
     },
@@ -494,9 +496,10 @@ async fn execute(request: Request, cancel: &CancellationToken) -> Result<Value, 
         Request::CatalogSearch {
             source_id,
             query,
+            offset,
             limit,
         } if (1..=20).contains(&limit) && query.as_deref().is_none_or(valid_name) => {
-            catalog::search(&source_id, query.as_deref(), limit, cancel).await
+            catalog::search(&source_id, query.as_deref(), offset, limit, cancel).await
         }
         Request::ArchiveFiles {
             identifier,

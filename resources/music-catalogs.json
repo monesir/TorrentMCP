@@ -19,6 +19,26 @@
     ]
   },
   {
+    "id": "arabandalusian",
+    "name": "CompMusic Arab-Andalusian recordings",
+    "scope": "arabic",
+    "backend": "internet_archive",
+    "genres": [
+      "andalusian",
+      "traditional",
+      "classical",
+      "historical"
+    ],
+    "verified_sample": {
+      "item": "BrihiOrchestra_RTM1960s_DarjIstihlal",
+      "file": "DarjIstihlal_Fes.ogg",
+      "bytes": 31895188,
+      "sha256": "c7f31521ffb1b2ee857996c5acb4e404379fc8214b56915e2f98d446c87e0c56",
+      "release_title": "درج الاستهلال — Brihi Orchestra",
+      "license_claim": "https://creativecommons.org/licenses/by-nc/4.0/"
+    }
+  },
+  {
     "id": "emilios78popular",
     "name": "Emilio's 78 RPM popular recordings",
     "scope": "arabic",
@@ -124,6 +144,2214 @@
     ]
   },
   {
+    "id": "scene-2063music",
+    "name": "2063music",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "2063music",
+      "file": "63_001-opal2000-gatev0-5.mp3",
+      "bytes": 5376083,
+      "sha256": "26fdf89c928651091e735b531e980992ae1dfebd4d83676c98e7f27d4f2b3113",
+      "release_title": "63_001-opal2000-gatev0-5.mp3"
+    }
+  },
+  {
+    "id": "scene-8bitpeoples",
+    "name": "8bitpeoples",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "8bitpeoples",
+      "file": "8bp-mesu_kasumai-exorcist.mp3",
+      "bytes": 6467616,
+      "sha256": "716f0aa45c2e913e6cff89912d12508b0f4775c4f3979aa2701dce078247d6af",
+      "release_title": "8bp-mesu_kasumai-exorcist.mp3"
+    }
+  },
+  {
+    "id": "scene-aalto",
+    "name": "aalto",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "aalto",
+      "file": "aal0001.zip",
+      "bytes": 622000,
+      "sha256": "000a497ae4a75d1ab777a2b8057aef325bfc4e4dfcdf015ff81378d426faeb5a",
+      "release_title": "SEASONS.XM"
+    }
+  },
+  {
+    "id": "scene-abnormal",
+    "name": "abnormal",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "abnormal",
+      "file": "abn_neurasth.mp3",
+      "bytes": 5009682,
+      "sha256": "986089fd61ffdb5e813db6b440b36d092b42fc992df0bddfaba2b25535816764",
+      "release_title": "abn_neurasth.mp3"
+    }
+  },
+  {
+    "id": "scene-acceptcorp",
+    "name": "acceptcorp",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "acceptcorp",
+      "file": "pl-karan.mp3",
+      "bytes": 2559542,
+      "sha256": "eb9428200df6db64eebe47ff4877d7c996c80b1e8b3f84ab5df64828650b3edc",
+      "release_title": "pl-karan.mp3"
+    }
+  },
+  {
+    "id": "scene-aciddrip",
+    "name": "aciddrip",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "aciddrip",
+      "file": "4ever.zip",
+      "bytes": 178214,
+      "sha256": "6efbd7bdeaa6c77d117ebecbd891dc9266848c68c45f701d939cef61873f1fd7",
+      "release_title": "4ever.mod"
+    }
+  },
+  {
+    "id": "scene-advance",
+    "name": "advance",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "advance",
+      "file": "adv_bw1a.zip",
+      "bytes": 2027215,
+      "sha256": "7d605bc38252fd1295830de8c54486011b55a2a2c29a99f9bcd3651ee47f079e",
+      "release_title": "BSW_DENK.XM"
+    }
+  },
+  {
+    "id": "scene-ageema",
+    "name": "ageema",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "ageema",
+      "file": "bgirl-db2.mp3",
+      "bytes": 6587005,
+      "sha256": "577afb1f6bf1db0251f6fd4115f87d701522ce451c67f84c1a0705f0bfa4844a",
+      "release_title": "bgirl-db2.mp3"
+    }
+  },
+  {
+    "id": "scene-ambush",
+    "name": "ambush",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "ambush",
+      "file": "amb-abch.zip",
+      "bytes": 318706,
+      "sha256": "561d2b85eb30b6cd04b5d33ca8876780b98676ed67b6f57dfe68ac1230a959d6",
+      "release_title": "RVN-ABCH.S3M"
+    }
+  },
+  {
+    "id": "scene-amplitude",
+    "name": "amplitude",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "amplitude",
+      "file": "apt-infr.zip",
+      "bytes": 397293,
+      "sha256": "145e48dd36f41e66903a6b908022c299403b746da340b5e9a83161004ddb846d",
+      "release_title": "MM-INFRA.S3M"
+    }
+  },
+  {
+    "id": "scene-analogue",
+    "name": "analogue",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "analogue",
+      "file": "mdisks/ana-chip.zip",
+      "bytes": 106876,
+      "sha256": "97bdffde9ea4f519619a0b20b536f559e76f10f60417faac92a7041333dbbd65",
+      "release_title": "NV-JAZZ.IT"
+    }
+  },
+  {
+    "id": "scene-area_51_records",
+    "name": "area 51 records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "area_51_records",
+      "file": "nothfree.zip",
+      "bytes": 2465381,
+      "sha256": "bc29b66f561931268358d8d8baffc4b4390a9f5073dcd5ff51b9381bed9610c9",
+      "release_title": "NIFMIX7.MTM"
+    }
+  },
+  {
+    "id": "scene-armagon",
+    "name": "armagon",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "armagon",
+      "file": "aeons_of_darkness.zip",
+      "bytes": 2134505,
+      "sha256": "cfb757ee025e2554e8a80fd25a8460f04664c4fea8f7965f3483f652c1ffb81f",
+      "release_title": "1. War_obs.xm"
+    }
+  },
+  {
+    "id": "scene-art",
+    "name": "art",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "art",
+      "file": "a&l-sndc.zip",
+      "bytes": 481791,
+      "sha256": "7e19d34fd8ae49dab67659b2f6478e75eff46cce780c6921ff6894838dfcc3fa",
+      "release_title": "LMN-SCI.XM"
+    }
+  },
+  {
+    "id": "scene-astral",
+    "name": "astral",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "astral",
+      "file": "ast-brfc.zip",
+      "bytes": 497106,
+      "sha256": "a94fbc9124b758bde091e5ffb3a3142947c8000a3da9dfd26471af9e4df40d1c",
+      "release_title": "AST-BRFC.XM"
+    }
+  },
+  {
+    "id": "scene-atn",
+    "name": "atn",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "atn",
+      "file": "bel_nost98.mp3",
+      "bytes": 6610788,
+      "sha256": "67a19d42fcc428bfcdbe7f3329772bd8fd5111af3ef06288e57e31ff084f73b0",
+      "release_title": "bel_nost98.mp3"
+    }
+  },
+  {
+    "id": "scene-aurinko",
+    "name": "aurinko",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "aurinko",
+      "file": "aur00003.zip",
+      "bytes": 153116,
+      "sha256": "15a0b8403ebc77aae5b5c7a6e9f520a8fa9d2f250f23d8666a55f68273592294",
+      "release_title": "HEREWE.S3M"
+    }
+  },
+  {
+    "id": "scene-avalanche_terrorists",
+    "name": "avalanche terrorists",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "avalanche_terrorists",
+      "file": "909_vs_dr_skess/avt010.zip",
+      "bytes": 2462981,
+      "sha256": "578e87b7bbbb24db194daa5f59891a0f030c169884359004f1fc224bb0c7f871",
+      "release_title": "SKVS909.IT"
+    }
+  },
+  {
+    "id": "scene-azure_sky",
+    "name": "azure sky",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "azure_sky",
+      "file": "as_bitch.zip",
+      "bytes": 74707,
+      "sha256": "0159d111ce2b15f1e4b74fc6df68cfbfccbcbaccebc3296cc3868978a5896395",
+      "release_title": "AS-BITCH.MOD"
+    }
+  },
+  {
+    "id": "scene-ban_this",
+    "name": "ban this",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "ban_this",
+      "file": "cheese.zip",
+      "bytes": 241939,
+      "sha256": "57cd374d84ec72809b6b6cfc9d0d9315e597756623d319c534b3ad8764c0e4f2",
+      "release_title": "CHEESE.S3M"
+    }
+  },
+  {
+    "id": "scene-bass-squad",
+    "name": "bass squad",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "bass-squad",
+      "file": "tst001.mp3",
+      "bytes": 1317312,
+      "sha256": "f0ea21bbefd908313b68b370abc07adcfaa336c89f2fca8efb39395268243ba8",
+      "release_title": "tst001.mp3"
+    }
+  },
+  {
+    "id": "scene-beam",
+    "name": "beam",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "beam",
+      "file": "anm_furt.zip",
+      "bytes": 282281,
+      "sha256": "50bb9995ec271d5559dbc6fe1f6254f65cf58b84ced52724fbc7e69820e4be8a",
+      "release_title": "ANM_FURT.IT"
+    }
+  },
+  {
+    "id": "scene-beta_group",
+    "name": "beta group",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "beta_group",
+      "file": "riding.zip",
+      "bytes": 368185,
+      "sha256": "4ab70a5f114a0ba1667a96504886d7b7c60d5362b0e79a5157f00481bf47f8c3",
+      "release_title": "RIDING.S3M"
+    }
+  },
+  {
+    "id": "scene-big_boom_productions",
+    "name": "big boom productions",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "big_boom_productions",
+      "file": "dj_jeroen/basremix.zip",
+      "bytes": 356140,
+      "sha256": "3bd51b2484b39d66efe5766a8b5018bc923423061e4adfb5b57b0d52396f638e",
+      "release_title": "BASREMIX.IT"
+    }
+  },
+  {
+    "id": "scene-binkcrsh",
+    "name": "binkcrsh",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "binkcrsh",
+      "file": "bk001_kill_dead_people_-_vullenview_ep/bk001_01_kdp_-_november_10th.mp3",
+      "bytes": 5365470,
+      "sha256": "24cde0015021c888a1e220e3b9d1aeb0fe3580d14f0d0d4d9da23412ae37f8b0",
+      "release_title": "bk001_01_kdp_-_november_10th.mp3"
+    }
+  },
+  {
+    "id": "scene-black_pyramid_inc",
+    "name": "black pyramid inc",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "black_pyramid_inc",
+      "file": "bpi-dp2.zip",
+      "bytes": 250309,
+      "sha256": "cf33871699026ac956e37392c52e720b82949e87202d28823b9122ed3a67253e",
+      "release_title": "DE_PAUS2.MOD"
+    }
+  },
+  {
+    "id": "scene-blackcascade",
+    "name": "blackcascade",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "blackcascade",
+      "file": "bc-1.zip",
+      "bytes": 1375508,
+      "sha256": "33ff79ed96c65c3827e5f599f076a2f4b1ee2cdb2c699a0de2aabd895bc54961",
+      "release_title": "BC1-5.S3M"
+    }
+  },
+  {
+    "id": "scene-bmp",
+    "name": "bmp",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "bmp",
+      "file": "flux/flux001.zip",
+      "bytes": 2680387,
+      "sha256": "e80d2ade07c82d40a4201c6493a6d180a681bf42bc88984f42c844df2d48fd69",
+      "release_title": "Ph_splff.xm"
+    }
+  },
+  {
+    "id": "scene-bng",
+    "name": "bng",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "bng",
+      "file": "bng00003.zip",
+      "bytes": 61894,
+      "sha256": "7f512f08444f1daaa9f4adcb7a0869dcee6c39f4b8b13d374e1cc8eb6faca9b4",
+      "release_title": "JUGURTTI.XM"
+    }
+  },
+  {
+    "id": "scene-bohema",
+    "name": "bohema",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "bohema",
+      "file": "bo-001.zip",
+      "bytes": 55963,
+      "sha256": "f1203cb4d98ab80f40ec169f25b3e4ee3768b3684afbea752aa54dde6464d970",
+      "release_title": "kln_subnobous_9-3.mod"
+    }
+  },
+  {
+    "id": "scene-bolleke",
+    "name": "bolleke",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "bolleke",
+      "file": "fina_drm.zip",
+      "bytes": 142217,
+      "sha256": "3f94edd55a657db3a406f127606cdeae9848246a6aff464b54b82894684ca8e6",
+      "release_title": "FINA-DRM.S3M"
+    }
+  },
+  {
+    "id": "scene-brainlez_coders",
+    "name": "brainlez coders",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "brainlez_coders",
+      "file": "bc!_ori.zip",
+      "bytes": 92784,
+      "sha256": "bf14714b635b857eebe43a14ae2cb7d701936e2b81d3574ef8690444f8a2c95c",
+      "release_title": "ORIENTX.S3M"
+    }
+  },
+  {
+    "id": "scene-bureau_13",
+    "name": "bureau 13",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "bureau_13",
+      "file": "b13_0021.zip",
+      "bytes": 578821,
+      "sha256": "bcd7c06f8746f6ba6bba86e690cf954eed4f68ba5cdf1d5485b5085d3c0fb86e",
+      "release_title": "INTERACT.XM"
+    }
+  },
+  {
+    "id": "scene-bytefall_group",
+    "name": "bytefall group",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "bytefall_group",
+      "file": "bfg-ftp.zip",
+      "bytes": 51814,
+      "sha256": "2aee8e2bd21fd1f2f180ec24746aa67a4289f2a9ed3940045084cf5f3c1ac0bc",
+      "release_title": "FTP.S3M"
+    }
+  },
+  {
+    "id": "scene-camomille",
+    "name": "camomille",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "camomille",
+      "file": "[apg001]apegeninevolume1-05-cultudknes_epoq.mp3",
+      "bytes": 6119513,
+      "sha256": "25ffd361af48739e56f351f9e10d567861907b78f35d861e345f9b6905735f31",
+      "release_title": "[apg001]apegeninevolume1-05-cultudknes_epoq.mp3"
+    }
+  },
+  {
+    "id": "scene-cannaboid_experiences",
+    "name": "cannaboid experiences",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "cannaboid_experiences",
+      "file": "ce_class.zip",
+      "bytes": 883299,
+      "sha256": "a2ca8006a20c455daf22940cb20f1c337f242cce71346a7cf06a0ae584521110",
+      "release_title": "CE-CLASS.S3M"
+    }
+  },
+  {
+    "id": "scene-carcass_pc",
+    "name": "carcass pc",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "carcass_pc",
+      "file": "ccs-alph.zip",
+      "bytes": 18784,
+      "sha256": "048819c8177b36535f24e7575d5e4d28324f35567b9601c96eacdb8337777e6c",
+      "release_title": "V-ALPHA.IT"
+    }
+  },
+  {
+    "id": "scene-cbr",
+    "name": "cbr",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "cbr",
+      "file": "1997/cb-blue.zip",
+      "bytes": 681925,
+      "sha256": "1fcff540cd8998b7cb4216ae1a237fcd83932f7c9db5385d0fd616ceb28427a9",
+      "release_title": "BLUEEYED.IT"
+    }
+  },
+  {
+    "id": "scene-centibel",
+    "name": "centibel",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "centibel",
+      "file": "1.0/moulips_let.her.sleep.mp3",
+      "bytes": 3481078,
+      "sha256": "9c4b317b450c6937898c69d077ff83a1b872b956717d88c4453fa3917326075c",
+      "release_title": "moulips_let.her.sleep.mp3"
+    }
+  },
+  {
+    "id": "scene-chemical",
+    "name": "chemical",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "chemical",
+      "file": "fastcompo1/ahhjaa.zip",
+      "bytes": 506338,
+      "sha256": "843d5a4acf71b8fa8b25e83c65af1351048798ac1d00e63d687841c751ea31d8",
+      "release_title": "Ahhjaa.xm"
+    }
+  },
+  {
+    "id": "scene-chill_productions",
+    "name": "chill productions",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "chill_productions",
+      "file": "ms-unpub.zip",
+      "bytes": 6940232,
+      "sha256": "4aba84077479166d9d690318d76b4c959ff635ff2bd7213858375d7218a98eff",
+      "release_title": "GEIGER.XM"
+    }
+  },
+  {
+    "id": "scene-chippendales",
+    "name": "chippendales",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "chippendales",
+      "file": "cnd-0001.zip",
+      "bytes": 12564,
+      "sha256": "7eb120b7997a52d301fd8e1c38e46b0e1ef9d4877113e8fbce824e671fdd5f48",
+      "release_title": "Gimmemon.mod"
+    }
+  },
+  {
+    "id": "scene-chipztream",
+    "name": "chipztream",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "chipztream",
+      "file": "cloubers.zip",
+      "bytes": 7394,
+      "sha256": "c44509e308ad9d87a4322c1f6ee68a461532e8012865242e48cc81f4ff31a209",
+      "release_title": "CLOUBERS.XM"
+    }
+  },
+  {
+    "id": "scene-cjt",
+    "name": "cjt",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "cjt",
+      "file": "chaoz-roughtouch.mp3",
+      "bytes": 1423002,
+      "sha256": "eb9570ce2a010e64c649a9fbd0ed90099ab0255626f1b2c80999c2ca585f3a91",
+      "release_title": "chaoz-roughtouch.mp3"
+    }
+  },
+  {
+    "id": "scene-cloud_nine",
+    "name": "cloud nine",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "cloud_nine",
+      "file": "beyond.zip",
+      "bytes": 3223390,
+      "sha256": "67003b8f43709409038bffde10d12b198714127e39c348d889d204b94c24b2b3",
+      "release_title": "PHXR_EOL.XM"
+    }
+  },
+  {
+    "id": "scene-cls",
+    "name": "cls",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "cls",
+      "file": "cls-20.zip",
+      "bytes": 160074,
+      "sha256": "dad807ba1ef4b1dabb51e1762ab5f6cca2920bd083c69e53973dfc129caf4b7b",
+      "release_title": "ASGAARD.XM"
+    }
+  },
+  {
+    "id": "scene-clublantic",
+    "name": "clublantic",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "clublantic",
+      "file": "c-love.zip",
+      "bytes": 511452,
+      "sha256": "fcaf0ce5cf70058e7b923139769a70c8a220d7111080429c71e289611d851f45",
+      "release_title": "LOVESONG.S3M"
+    }
+  },
+  {
+    "id": "scene-commie",
+    "name": "commie",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "commie",
+      "file": "commie001-tolerant_sensor-sonar.mp3",
+      "bytes": 1529440,
+      "sha256": "f89cbec15af5d19545e70e062de4fef5bb7c3830739f438b19a080f3b47bc7da",
+      "release_title": "commie001-tolerant_sensor-sonar.mp3"
+    }
+  },
+  {
+    "id": "scene-corewatch",
+    "name": "corewatch",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "corewatch",
+      "file": "cw01_datastar_01_logische_operatoren.mp3",
+      "bytes": 4194758,
+      "sha256": "12606f00ce1a8f8e1f4e062258a034e3f32c42b0490171cdaa0fa95ffba58e12",
+      "release_title": "cw01_datastar_01_logische_operatoren.mp3"
+    }
+  },
+  {
+    "id": "scene-cornercut",
+    "name": "cornercut",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "cornercut",
+      "file": "001crc.zip",
+      "bytes": 33694,
+      "sha256": "e3926216082936f9a8c1653115df81d0f134fd7d957a25fd6ff2c8a7cd211186",
+      "release_title": "IRELICK0.IT"
+    }
+  },
+  {
+    "id": "scene-corrupt",
+    "name": "corrupt",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "corrupt",
+      "file": "bc-elsewhere.mp3",
+      "bytes": 5226624,
+      "sha256": "ccc4455042395d50aece92e10f2c32d192068399ccda6f7a5651b21c21d86a61",
+      "release_title": "bc-elsewhere.mp3"
+    }
+  },
+  {
+    "id": "scene-cosmic_pirates",
+    "name": "cosmic pirates",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "cosmic_pirates",
+      "file": "cpr-anne.lha",
+      "bytes": 196608,
+      "sha256": "226670e44a3a8b3cb69b5079620a5342763ac40bba8d5424ec3b86f323a70a10",
+      "release_title": "annexe_skywalk.mod"
+    }
+  },
+  {
+    "id": "scene-crazy_acid",
+    "name": "crazy acid",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "crazy_acid",
+      "file": "crz-12sn.lha",
+      "bytes": 346708,
+      "sha256": "806762d5a954b0d5730e234686596f48f61e4ba2db4ef87d7292f7fd6e88fdcd",
+      "release_title": "1-2-SNEE.MOD"
+    }
+  },
+  {
+    "id": "scene-crazy_music",
+    "name": "crazy music",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "crazy_music",
+      "file": "cm!mixi.zip",
+      "bytes": 129174,
+      "sha256": "2a9e366d5fd69318cbde59dd12c43d6d01872733613bbbc7247ce2167f5476f5",
+      "release_title": "MIXI.S3M"
+    }
+  },
+  {
+    "id": "scene-cryogen",
+    "name": "cryogen",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "cryogen",
+      "file": "crn_falc.zip",
+      "bytes": 177765,
+      "sha256": "41c4ae338bb576bd33cf70d161b57a2181ba43df71d2f38aada14d690be2085f",
+      "release_title": "FALCO.S3M"
+    }
+  },
+  {
+    "id": "scene-cryogenic",
+    "name": "cryogenic",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "cryogenic",
+      "file": "cry-250.zip",
+      "bytes": 100939,
+      "sha256": "85723dbcda9dd3b466b8c1a321b5f4d0c7aa880f8031e79206d13fe2073d7a0d",
+      "release_title": "CRY-250.XM"
+    }
+  },
+  {
+    "id": "scene-cutoff",
+    "name": "cutoff",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "cutoff",
+      "file": "jaz.mod",
+      "bytes": 438008,
+      "sha256": "a007cf0e41749108d75a285ebaa6fdc03e0e5c6aba89b278d200c7bc61d55398",
+      "release_title": "jaz.mod"
+    }
+  },
+  {
+    "id": "scene-cyber_dreams",
+    "name": "cyber dreams",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "cyber_dreams",
+      "file": "cbd-tsot.lha",
+      "bytes": 802683,
+      "sha256": "3ba2a17a989948bf6171e0f0aeab87122defe73bdbbb17dad8469bb37ae76fe4",
+      "release_title": "The_State_Of_Trance.xm"
+    }
+  },
+  {
+    "id": "scene-cyberfunk",
+    "name": "cyberfunk",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "cyberfunk",
+      "file": "alexandre/alexandre_bilodeau-connect.mp3",
+      "bytes": 4105323,
+      "sha256": "dbf7a6e84f6cad24c998e75424e008aea46c844fd27f6b2aa9431a732e1504f8",
+      "release_title": "alexandre_bilodeau-connect.mp3"
+    }
+  },
+  {
+    "id": "scene-cyberpunk",
+    "name": "cyberpunk",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "cyberpunk",
+      "file": "cp1_fly.mp3",
+      "bytes": 4918412,
+      "sha256": "0940ee8f01f5abce7d5f3458d126b2f00196dffec949404010e040fe76dec5aa",
+      "release_title": "cp1_fly.mp3"
+    }
+  },
+  {
+    "id": "scene-cyclone_music_department",
+    "name": "cyclone music department",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "cyclone_music_department",
+      "file": "4-tetsuo.zip",
+      "bytes": 428855,
+      "sha256": "da0c97b409b0059fe3fa7ece98cd82015b813102718ab682dd033b3ce6406ad6",
+      "release_title": "4-TETSUO.XM"
+    }
+  },
+  {
+    "id": "scene-d.leria",
+    "name": "d.leria",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "d.leria",
+      "file": "0drugfli.zip",
+      "bytes": 66013,
+      "sha256": "8ebbb5af86d7c2f5123771b728a84e34a1b4a71ee39bacde12102219bd2ec915",
+      "release_title": "0DRUGFLI.MOD"
+    }
+  },
+  {
+    "id": "scene-datamask",
+    "name": "datamask",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "datamask",
+      "file": "data_0001.zip",
+      "bytes": 4201426,
+      "sha256": "ef072e234edaf9529f4100cddf40d36cceaba572fc0c5e9e102afae5d4537fb6",
+      "release_title": "slevk.it"
+    }
+  },
+  {
+    "id": "scene-ddr",
+    "name": "ddr",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "ddr",
+      "file": "boogaloo.mp3",
+      "bytes": 3644708,
+      "sha256": "1638bac29395b9ba6637f2b5f9076420968a9f6e4e0889e295b75ecb7ba88a67",
+      "release_title": "boogaloo.mp3"
+    }
+  },
+  {
+    "id": "scene-decay",
+    "name": "decay",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "decay",
+      "file": "dcy_brab.zip",
+      "bytes": 169769,
+      "sha256": "9d6644406c154f237517cb473e44f490fd3b7a1df0dcacf1b00c2dc4f3c11347",
+      "release_title": "DCY_BRAB.XM"
+    }
+  },
+  {
+    "id": "scene-deep",
+    "name": "deep",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "deep",
+      "file": "dp_hiph2.zip",
+      "bytes": 1148635,
+      "sha256": "9236c1dffd5f668aa3b53964f7c1be11aee40e37b87b9673b34b21b47db63415",
+      "release_title": "RL.S3M"
+    }
+  },
+  {
+    "id": "scene-dees",
+    "name": "dees",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "dees",
+      "file": "dees_one/01-dees_-_flower_phun.mp3",
+      "bytes": 2487821,
+      "sha256": "8a70b4e740e37545e3564ec69264c64492b22396c56d86888bf4df6c45ce84ac",
+      "release_title": "01-dees_-_flower_phun.mp3"
+    }
+  },
+  {
+    "id": "scene-defiance",
+    "name": "defiance",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "defiance",
+      "file": "breakdwn.zip",
+      "bytes": 124950,
+      "sha256": "8ad5150ab904a7e63764d7864dbaca8d4c91ec9e9e47ede18161a0004b08f2c5",
+      "release_title": "BREAKDWN.S3M"
+    }
+  },
+  {
+    "id": "scene-dementia",
+    "name": "dementia",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "dementia",
+      "file": "d-7am.zip",
+      "bytes": 632042,
+      "sha256": "fa4cccabba5d179a4c5efe5ead4a2042a2c657c775f17b173ab95d55f5812573",
+      "release_title": "PATTERN.IT"
+    }
+  },
+  {
+    "id": "scene-destiny",
+    "name": "destiny",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "destiny",
+      "file": "dtn-anouque.mp3",
+      "bytes": 3180745,
+      "sha256": "f532c3fca647783e2c269cf981b912c1445065a23197ddeaa80ed79deceed212",
+      "release_title": "dtn-anouque.mp3"
+    }
+  },
+  {
+    "id": "scene-dhbb_david_hasselhoff_big_band",
+    "name": "dhbb david hasselhoff big band",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "dhbb_david_hasselhoff_big_band",
+      "file": "dhbb_-_ghosts_n_goblins.mp3",
+      "bytes": 4752976,
+      "sha256": "fc2299a5a7cbd0f783fb851eb5b68b5d1e039bd1b0f79065c0131d38a0ab116a",
+      "release_title": "dhbb_-_ghosts_n_goblins.mp3"
+    }
+  },
+  {
+    "id": "scene-die_datenbaecker",
+    "name": "die datenbaecker",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "die_datenbaecker",
+      "file": "ddb_fi.zip",
+      "bytes": 48661,
+      "sha256": "e5292f2e0488452f0473e263a19a991c0e3c360eef2736ff78c8c4011e665ecc",
+      "release_title": "D!-FI.XM"
+    }
+  },
+  {
+    "id": "scene-different",
+    "name": "different",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "different",
+      "file": "dif_1.zip",
+      "bytes": 83091,
+      "sha256": "383435cae8769c8dfd3050708e33d84fec341c135b7f0f11a86f31173c08a9af",
+      "release_title": "DIF-1.S3M"
+    }
+  },
+  {
+    "id": "scene-digital_dream_tyrants",
+    "name": "digital dream tyrants",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "digital_dream_tyrants",
+      "file": "c_dream.zip",
+      "bytes": 191142,
+      "sha256": "8c05843e3c8f9af520557562b7abc4a18f43609a1f9422a523a1058e66911cf3",
+      "release_title": "C-DREAM.S3M"
+    }
+  },
+  {
+    "id": "scene-digital_fishpullover",
+    "name": "digital fishpullover",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "digital_fishpullover",
+      "file": "2o3.zip",
+      "bytes": 955778,
+      "sha256": "3189bb30f350818ef13432796d057a10dfb9c2b53a67647482ecc83246dd821a",
+      "release_title": "2O3.it"
+    }
+  },
+  {
+    "id": "scene-digital_music_kings",
+    "name": "digital music kings",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "digital_music_kings",
+      "file": "asp_mhz.zip",
+      "bytes": 841598,
+      "sha256": "dec361fecf5a3d0167d9b3b12080b6f1d67313390dec06cdabbdb71a992d5db6",
+      "release_title": "ASP_MHZ.S3M"
+    }
+  },
+  {
+    "id": "scene-digital_underground",
+    "name": "digital underground",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "digital_underground",
+      "file": "dig_fun.zip",
+      "bytes": 848129,
+      "sha256": "6bc52f089214a11390e6d8d07cdb2b4f845ae0b9553908ca9c199ef297d71b22",
+      "release_title": "FUNCORE.S3M"
+    }
+  },
+  {
+    "id": "scene-dimension",
+    "name": "dimension",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "dimension",
+      "file": "dim0197a.zip",
+      "bytes": 1376093,
+      "sha256": "0cf9a9b0ca51cabfcd04d7bf4c8ad0ce5ac7011aecf3e0dbfc1e7ead62fa457c",
+      "release_title": "CALL.XM"
+    }
+  },
+  {
+    "id": "scene-divine_music_source",
+    "name": "divine music source",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "divine_music_source",
+      "file": "dms-440.zip",
+      "bytes": 788829,
+      "sha256": "4d518ec264553c9966b168b205ff59c45ecd8a6f56b8f42f8bf4fb1e491d6fe7",
+      "release_title": "DMS-440.XM"
+    }
+  },
+  {
+    "id": "scene-domestic",
+    "name": "domestic",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "domestic",
+      "file": "o_cake.zip",
+      "bytes": 596143,
+      "sha256": "42d0a94068da846a0113b229405362d2a017d4062076fc6ac31483505bb9b80e",
+      "release_title": "CAKE.XM"
+    }
+  },
+  {
+    "id": "scene-don_brasco_records",
+    "name": "don brasco records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "don_brasco_records",
+      "file": "apocalypse/hear.zip",
+      "bytes": 385111,
+      "sha256": "fed25275dbd51661746afe640b7d1683121e1f81a1a72f9ee8694a3ae245e7ff",
+      "release_title": "HEAR.XM"
+    }
+  },
+  {
+    "id": "scene-doom_core_productions",
+    "name": "doom core productions",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "doom_core_productions",
+      "file": "buntlac_vs_mayday_terror_squad/4mts.zip",
+      "bytes": 1364109,
+      "sha256": "3ee5980806e1affe21f5d24906eb6fb280b0473f7c1bf6408b16fbcae2894de9",
+      "release_title": "4MTS.XM"
+    }
+  },
+  {
+    "id": "scene-dp",
+    "name": "dp",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "dp",
+      "file": "icelizard_bladestone.zip",
+      "bytes": 956578,
+      "sha256": "c1e2613701095055631d465ca70155f854497fb788c8ee131d0b9e692f84995c",
+      "release_title": "BLADESTO.XM"
+    }
+  },
+  {
+    "id": "scene-dream_wave_project",
+    "name": "dream wave project",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "dream_wave_project",
+      "file": "dwp002.zip",
+      "bytes": 4885333,
+      "sha256": "c469a4e722668eb49a13a50e8a005392bfe217885575913b362cfe2029a0a113",
+      "release_title": "Nekativ - Psylloween.mp3"
+    }
+  },
+  {
+    "id": "scene-dream-x",
+    "name": "dream x",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "dream-x",
+      "file": "dx-dlam.zip",
+      "bytes": 702291,
+      "sha256": "3e48b0ce52da264754eaf62898eea67f358e7bf74b576aba9d5ed389b118b578",
+      "release_title": "DX-DLAM.XM"
+    }
+  },
+  {
+    "id": "scene-dreamsource_agency",
+    "name": "dreamsource agency",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "dreamsource_agency",
+      "file": "a30-2222.zip",
+      "bytes": 2285394,
+      "sha256": "c86f3d680e914f4912f3d54fc709799150b4e052bf2cadda8c9154abdfd7c988",
+      "release_title": "09104802.IT"
+    }
+  },
+  {
+    "id": "scene-dtr",
+    "name": "dtr",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "dtr",
+      "file": "dtr_goth.zip",
+      "bytes": 175582,
+      "sha256": "6da03052c21a07d913d143530b4c4f889ec7f749aef056c304dd27e8e257e295",
+      "release_title": "MAGIC.IT"
+    }
+  },
+  {
+    "id": "scene-dublin_gabber_records",
+    "name": "dublin gabber records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "dublin_gabber_records",
+      "file": "50_percent_of_the_lords_of_obscurity/dgr-lo~1.zip",
+      "bytes": 778465,
+      "sha256": "5be8270dee9478a41aec6a71cc3782a90fb2165921a96d99fc6b60125cba0138",
+      "release_title": "DGR-LO~1.XM"
+    }
+  },
+  {
+    "id": "scene-dutch_dimensions",
+    "name": "dutch dimensions",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "dutch_dimensions",
+      "file": "crasher/extrmx.zip",
+      "bytes": 613748,
+      "sha256": "163c1d49813f53437719c690a34dcb20e66167f8397dd43d67f55b94230e9396",
+      "release_title": "EXTRMX.XM"
+    }
+  },
+  {
+    "id": "scene-earlabs",
+    "name": "earlabs",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "earlabs",
+      "file": "dmdn_chiron_rising.mp3",
+      "bytes": 5564291,
+      "sha256": "e621b1d100cf72ae834dd6c7cd6c2b4de58752e2bbf96e65932bae1ef92b847f",
+      "release_title": "dmdn_chiron_rising.mp3"
+    }
+  },
+  {
+    "id": "scene-echo_off",
+    "name": "echo off",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "echo_off",
+      "file": "nf-stven.zip",
+      "bytes": 1166478,
+      "sha256": "5f77bc15326f4fecbba4b80af481f889aa791e3284ba17be188706725dd10024",
+      "release_title": "NF-STVEN.XM"
+    }
+  },
+  {
+    "id": "scene-eidolon",
+    "name": "eidolon",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "eidolon",
+      "file": "edl-001.zip",
+      "bytes": 185546,
+      "sha256": "f9f6939ffcd7cf45c3f70c1219da930ab84b6c82a438a7619d866153393f7ffb",
+      "release_title": "MSHOUSE.XM"
+    }
+  },
+  {
+    "id": "scene-ekg",
+    "name": "ekg",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "ekg",
+      "file": "ekg_mrpa.zip",
+      "bytes": 195398,
+      "sha256": "56746568692b39ef95db3f3f2668c767569a902d86a5e98e78bb72dec2c9c0ec",
+      "release_title": "MRPANU.MOD"
+    }
+  },
+  {
+    "id": "scene-elektrik_empire",
+    "name": "elektrik empire",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "elektrik_empire",
+      "file": "ele-buff.zip",
+      "bytes": 649190,
+      "sha256": "fe550a87e387d1f3395645acf143ea8a19d69f05ef402179bc31b02b0189cdf6",
+      "release_title": "ELE-BUFF.IT"
+    }
+  },
+  {
+    "id": "scene-enooze",
+    "name": "enooze",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "enooze",
+      "file": "enooze-120_interviews.zip",
+      "bytes": 4241762,
+      "sha256": "5663c05ced39770e4e987ebbe570654869fbf4220a5bbd216b1d77353db9617c",
+      "release_title": "horse_opera-under_the_sea.mp3"
+    }
+  },
+  {
+    "id": "scene-entity",
+    "name": "entity",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "entity",
+      "file": "ntt002-element.act-___/04-element.act-et_d_autre_choses_encore.mp3",
+      "bytes": 6189056,
+      "sha256": "2d005b327aaf979bb63a80e3b940a754aba0643f6b6f1af260ad6c9c09f1635e",
+      "release_title": "04-element.act-et_d_autre_choses_encore.mp3"
+    }
+  },
+  {
+    "id": "scene-epinicion",
+    "name": "epinicion",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "epinicion",
+      "file": "epi-jngl.zip",
+      "bytes": 138478,
+      "sha256": "cd5399caaffffaf5b34719399e6dd5f35a0291900e4721db0c207319c6b56f26",
+      "release_title": "JUNGLE.XM"
+    }
+  },
+  {
+    "id": "scene-etherial",
+    "name": "etherial",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "etherial",
+      "file": "eth-trav.zip",
+      "bytes": 217081,
+      "sha256": "6fffd09b3b582b18495eb0a95856c3da7dde8dabc89e405b9de0b8fd902d459e",
+      "release_title": "SP-TRAVE.IT"
+    }
+  },
+  {
+    "id": "scene-exotik_rekords",
+    "name": "exotik rekords",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "exotik_rekords",
+      "file": "exd-clos.zip",
+      "bytes": 1735282,
+      "sha256": "d4ed6a2a2d43488e9420ef6e046eccd0c72ba19e07b4f8ce38af801a4cf7778e",
+      "release_title": "SARCASTI.IT"
+    }
+  },
+  {
+    "id": "scene-eye-d-alistic",
+    "name": "eye d alistic",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "eye-d-alistic",
+      "file": "ed-airw.zip",
+      "bytes": 797460,
+      "sha256": "51ad1328f61fc62448c1e8fefb21a1c6edd34b63cd08a5f11806995008381c73",
+      "release_title": "ED-AIRW.S3M"
+    }
+  },
+  {
+    "id": "scene-fade",
+    "name": "fade",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "fade",
+      "file": "fadestudios_barjazz_test.mp3",
+      "bytes": 1460879,
+      "sha256": "6044d2e8103ef1ef730dda5f97b06805b4792223866742d94ad04c79164c1b9b",
+      "release_title": "fadestudios_barjazz_test.mp3"
+    }
+  },
+  {
+    "id": "scene-fairlight",
+    "name": "fairlight",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "fairlight",
+      "file": "andromeda.fairlight.030-ettv.mp3",
+      "bytes": 6682624,
+      "sha256": "cda21657e040930a3a991bf573eef34fb5da058a7914c6a0552a8f1fcade585e",
+      "release_title": "andromeda.fairlight.030-ettv.mp3"
+    }
+  },
+  {
+    "id": "scene-farb-rausch",
+    "name": "farb rausch",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "farb-rausch",
+      "file": "003_004-rp-raum_klang_und_design.mp3",
+      "bytes": 5056640,
+      "sha256": "847aa8151865a3a998e2cc36a5c092830626ebfdf45374de46df9eda1adc28ac",
+      "release_title": "003_004-rp-raum_klang_und_design.mp3"
+    }
+  },
+  {
+    "id": "scene-fat_cosmic_orgasm",
+    "name": "fat cosmic orgasm",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "fat_cosmic_orgasm",
+      "file": "fco_apho.zip",
+      "bytes": 800480,
+      "sha256": "33c1dadb1589d98e7c524016a724e295e543d02064a0ad8b7064fd7886cce8ea",
+      "release_title": "APHORCE.XM"
+    }
+  },
+  {
+    "id": "scene-fedcon",
+    "name": "fedcon",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "fedcon",
+      "file": "(g)2mw.zip",
+      "bytes": 169334,
+      "sha256": "2e4b812568e45ad3a9be8c6925f7d12bebb0bc3ef22cbfaa4f9c7a3ffe5091aa",
+      "release_title": "(G)2MW.S3M"
+    }
+  },
+  {
+    "id": "scene-ffp",
+    "name": "ffp",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "ffp",
+      "file": "ff96ds02.zip",
+      "bytes": 163375,
+      "sha256": "eede9c1561178701cbb7dac805d9cddfe9eb33ddd1cc18fcc2c57b67dc1327f7",
+      "release_title": "DOS-02.XM"
+    }
+  },
+  {
+    "id": "scene-flange",
+    "name": "flange",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "flange",
+      "file": "trackpack1.zip",
+      "bytes": 2874864,
+      "sha256": "2b5062a00fd28e3b58be3ce5c05f670ef3ad2adfe7cf2dab2b0dc2c30b6340db",
+      "release_title": "MRD-SCRA.S3M"
+    }
+  },
+  {
+    "id": "scene-flow.inc",
+    "name": "flow.inc",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "flow.inc",
+      "file": "flow-01.zip",
+      "bytes": 512580,
+      "sha256": "206aee11234192081580aa1e7cc449b8ab92b5fdbb57519a4ad9a6a1d9b7f268",
+      "release_title": "MODIFID.XM"
+    }
+  },
+  {
+    "id": "scene-fm",
+    "name": "fm",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "fm",
+      "file": "fm-2year.zip",
+      "bytes": 1826745,
+      "sha256": "266f83161d9cba0bae283e441a5fb745a9bd3fa4e9e480577f14044e08f7bca3",
+      "release_title": "amber.it"
+    }
+  },
+  {
+    "id": "scene-foolish",
+    "name": "foolish",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "foolish",
+      "file": "oo-8nosu.zip",
+      "bytes": 59436,
+      "sha256": "e568ae0304d1f056508b99e50852e30df31e58f57a122e7bd9d496559276d69c",
+      "release_title": "OO-8NOSU.XM"
+    }
+  },
+  {
+    "id": "scene-fq-music",
+    "name": "fq music",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "fq-music",
+      "file": "4sw.zip",
+      "bytes": 151110,
+      "sha256": "62ad92c1829b816705f18e2e39bdbcd56ee4b746d59988b3f39dfaf322e974e8",
+      "release_title": "4sw.it"
+    }
+  },
+  {
+    "id": "scene-fridge",
+    "name": "fridge",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "fridge",
+      "file": "fdg-001.zip",
+      "bytes": 881843,
+      "sha256": "c5377dc34420f9894b8aed8b0a3b1661fe6b1200461c749ca910e4c49e5495ab",
+      "release_title": "MRPH_SDQ.XM"
+    }
+  },
+  {
+    "id": "scene-fusion_music_crew",
+    "name": "fusion music crew",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "fusion_music_crew",
+      "file": "acidslex/fmc_uw.mp3",
+      "bytes": 5124308,
+      "sha256": "a8837a09ede5ad2572ef3f815a800b391f0c8209f7f1191f31b4d2c5a4fa6a76",
+      "release_title": "fmc_uw.mp3"
+    }
+  },
+  {
+    "id": "scene-gabber_army",
+    "name": "gabber army",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "gabber_army",
+      "file": "apocalypse/shutup.zip",
+      "bytes": 351838,
+      "sha256": "bd39831740d5c2a0b3ddca5e7082599e450982786caae9a44836d00771ab06b9",
+      "release_title": "SHUTUP.XM"
+    }
+  },
+  {
+    "id": "scene-gabberheads",
+    "name": "gabberheads",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "gabberheads",
+      "file": "caleb/cal_usey.zip",
+      "bytes": 250601,
+      "sha256": "496926f3844c649b113773388c4d7159863baea323f07495feba9e9bdb4d7b67",
+      "release_title": "CAL_USEY.XM"
+    }
+  },
+  {
+    "id": "scene-genkisound",
+    "name": "genkisound",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "genkisound",
+      "file": "axelasher_gabba_front_berlin_&_rotello/gfb_rot1.zip",
+      "bytes": 1294425,
+      "sha256": "f0c07cd4e18e3333a2f58e2e5fc9b9186b3e7aaa6be4fbce4d276c74329cabf7",
+      "release_title": "GFB_ROT1.XM"
+    }
+  },
+  {
+    "id": "scene-go1891",
+    "name": "go1891",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "go1891",
+      "file": "dubrovnik-marcello_weidemann.mp3",
+      "bytes": 6714509,
+      "sha256": "3f6a88e6635a0bc48efd0baa73d644a69710bc3bac421cf12542f8a74060ff2e",
+      "release_title": "dubrovnik-marcello_weidemann.mp3"
+    }
+  },
+  {
+    "id": "scene-good_vibes",
+    "name": "good vibes",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "good_vibes",
+      "file": "gv-bllig.zip",
+      "bytes": 846406,
+      "sha256": "feb2c0dee09cea62128dfa46c21b41f8c2679c798ca63e7ed371da0d2eb3f48d",
+      "release_title": "BLACKL.XM"
+    }
+  },
+  {
+    "id": "scene-gravemotion",
+    "name": "gravemotion",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "gravemotion",
+      "file": "silence/backhell.xm",
+      "bytes": 659241,
+      "sha256": "494fc8b95258255969424f393914fa87b21ff99718080529e16c67ce1d1412be",
+      "release_title": "backhell.xm"
+    }
+  },
+  {
+    "id": "scene-groove",
+    "name": "groove",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "groove",
+      "file": "grv_abbe.zip",
+      "bytes": 117500,
+      "sha256": "4a831ce982a817e35aaca12672efb231fbfb22a62511878c63aabb7c7e60488a",
+      "release_title": "grv-abbe.xm"
+    }
+  },
+  {
+    "id": "scene-gumiflex",
+    "name": "gumiflex",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "gumiflex",
+      "file": "cyberoti.zip",
+      "bytes": 174119,
+      "sha256": "71bb6b3dda84fc298d45fabefdde4b53e2e7ffc4a46be5d7e6b5c9a34549ef05",
+      "release_title": "CYBEROTI.S3M"
+    }
+  },
+  {
+    "id": "scene-hallucinogen",
+    "name": "hallucinogen",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "hallucinogen",
+      "file": "doyrhrt.zip",
+      "bytes": 254718,
+      "sha256": "632a21d77105886502af8f1e25b472df87edbb5c5a4192daaa9e2638167960b6",
+      "release_title": "PM#DHDP2.XM"
+    }
+  },
+  {
+    "id": "scene-hard_behaviour_excitation",
+    "name": "hard behaviour excitation",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "hard_behaviour_excitation",
+      "file": "2thebeat.zip",
+      "bytes": 1017441,
+      "sha256": "7be9ff5987183bb4d5361986bfc78d1f3d2c76268ea9a87af077efe216749987",
+      "release_title": "2THEBEAT.S3M"
+    }
+  },
+  {
+    "id": "scene-hardassez",
+    "name": "hardassez",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "hardassez",
+      "file": "hard_001.zip",
+      "bytes": 1081216,
+      "sha256": "555540ec0e27097b3a1d88c29d301905bc1a35dde297b1df8d8d776afd8b64ed",
+      "release_title": "OBS_BBBB.IT"
+    }
+  },
+  {
+    "id": "scene-hardcore_power_productions",
+    "name": "hardcore power productions",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "hardcore_power_productions",
+      "file": "c-drop.zip",
+      "bytes": 500721,
+      "sha256": "f21645f0e5c61b3c50ca468daebe485a2e6dc35b6cf0d09145b0f77137996843",
+      "release_title": "CGS-DROP.S3M"
+    }
+  },
+  {
+    "id": "scene-hbg",
+    "name": "hbg",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "hbg",
+      "file": "cvr-actv.zip",
+      "bytes": 413341,
+      "sha256": "b5e19df8ca1df3c30de41b5dc2a474d646ca33c02114fcd906a1f045e16bcc9f",
+      "release_title": "CVR-ACTV.IT"
+    }
+  },
+  {
+    "id": "scene-hedfone",
+    "name": "hedfone",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "hedfone",
+      "file": "hf001b.mp3",
+      "bytes": 3813090,
+      "sha256": "4ddffb851acb236ed9ea158bb1a9ba109ce9e80c4e511668b84d997290e67261",
+      "release_title": "hf001b.mp3"
+    }
+  },
+  {
+    "id": "scene-hellterror_records",
+    "name": "hellterror records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "hellterror_records",
+      "file": "atmosfear/fear-atf.zip",
+      "bytes": 2032093,
+      "sha256": "2061e2d6e58a75064a1bb2eed5b9199e985405c8ecb699f3f2221a2bd5afb2b4",
+      "release_title": "FEAR-ATF.IT"
+    }
+  },
+  {
+    "id": "scene-hellven",
+    "name": "hellven",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "hellven",
+      "file": "hv023_-_xerxes_-_eclipsed.mp3",
+      "bytes": 6833192,
+      "sha256": "fb2005511cf899190db84854749a474d7176b67f686f94b8af9b5b12f8bc176d",
+      "release_title": "hv023_-_xerxes_-_eclipsed.mp3"
+    }
+  },
+  {
+    "id": "scene-hippocamp",
+    "name": "hippocamp",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "hippocamp",
+      "file": "hc001/hc001_01_aodpi_by_iermoc.mp3",
+      "bytes": 935331,
+      "sha256": "f90513e180cfcda5e4c1c4de01236769c865db235c2ebc09dac01bbfe3af3334",
+      "release_title": "hc001_01_aodpi_by_iermoc.mp3"
+    }
+  },
+  {
+    "id": "scene-housetek",
+    "name": "housetek",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "housetek",
+      "file": "htek_95.zip",
+      "bytes": 219057,
+      "sha256": "9cd7d09cfd4d6cc2ecc0dd88f54bd1700db0ed4e20a3bd8ef1b4ca54c981d153",
+      "release_title": "HTEK95.MOD"
+    }
+  },
+  {
+    "id": "scene-hypernova",
+    "name": "hypernova",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "hypernova",
+      "file": "frozface.zip",
+      "bytes": 111427,
+      "sha256": "e505d00a94631d9c4e6e7c05fdd04f8810ac18c9a3699a5e4684089e5b638391",
+      "release_title": "FROZFACE.MOD"
+    }
+  },
+  {
+    "id": "scene-hypersonik",
+    "name": "hypersonik",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "hypersonik",
+      "file": "buntlac_vs_hypersonik/no_content_(with_buntlac).zip",
+      "bytes": 1128365,
+      "sha256": "7aba9f6d6d66426c4a954476a9f406eafebc41644bdd8361851284b37b5d6579",
+      "release_title": "No Content (With Buntlac).it"
+    }
+  },
+  {
+    "id": "scene-ideology",
+    "name": "ideology",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "ideology",
+      "file": "id001/id001_01_-_intro.mp3",
+      "bytes": 566104,
+      "sha256": "f28375cd3caecd15eaa5ae8ccb84b491c47c7a3b3d531bf8efe9a1846a6b8e35",
+      "release_title": "id001_01_-_intro.mp3"
+    }
+  },
+  {
+    "id": "scene-ignorance",
+    "name": "ignorance",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "ignorance",
+      "file": "ign-dful.zip",
+      "bytes": 3450509,
+      "sha256": "6866fa1385db0ca17a35e3222f60067e322d550f4de0c4649daa2599adead4e0",
+      "release_title": "silence_blacktron-delightful.mp3"
+    }
+  },
+  {
+    "id": "scene-ihs-squad",
+    "name": "ihs squad",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "ihs-squad",
+      "file": "da_vulture-dark_damnation.mp3",
+      "bytes": 4854724,
+      "sha256": "f31fa22b1ed20570bddf6ed8e25fee37f159ddc1f077ea21ceda622d46e7b9f2",
+      "release_title": "da_vulture-dark_damnation.mp3"
+    }
+  },
+  {
+    "id": "scene-immortal_coil",
+    "name": "immortal coil",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "immortal_coil",
+      "file": "ic-forln.mp3",
+      "bytes": 4141184,
+      "sha256": "adbbf45b89f2edc3e6328dee15af150d3a9ab25a176d4e2cb61c1eb9ba0b8859",
+      "release_title": "ic-forln.mp3"
+    }
+  },
+  {
+    "id": "scene-imnotok",
+    "name": "imnotok",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "imnotok",
+      "file": "abt_7_6_03-202pm.mp3",
+      "bytes": 5624903,
+      "sha256": "d3763191381c8519875661854d36f0422ec0fc408b5bf2060395248a8059b168",
+      "release_title": "abt_7_6_03-202pm.mp3"
+    }
+  },
+  {
     "id": "incompetech",
     "name": "Incompetech (Kevin MacLeod)",
     "scope": "general",
@@ -151,6 +2379,1190 @@
     }
   },
   {
+    "id": "scene-industrial_death_productions",
+    "name": "industrial death productions",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "industrial_death_productions",
+      "file": "castrom_vs_violentus/idp016_castrom_vs_violentus-don't_want_no_industry.zip",
+      "bytes": 738174,
+      "sha256": "04314344e1d852342434a4f52528fe8213c434ddcd4c8d54fbef111c618e22a4",
+      "release_title": "IDP016 Castrom vs Violentus - Don't Want No Industry.xm"
+    }
+  },
+  {
+    "id": "scene-infinite",
+    "name": "infinite",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "infinite",
+      "file": "av/i_av_adl.zip",
+      "bytes": 367565,
+      "sha256": "5a7b6f5dbe4aee670d6b2ec9148a5681ae247b6d1c50a9e60db9c67e2e9e454a",
+      "release_title": "i_av_adl.xm"
+    }
+  },
+  {
+    "id": "scene-infinity",
+    "name": "infinity",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "infinity",
+      "file": "wilm_dootsan-fabshion_tv.zip",
+      "bytes": 6418262,
+      "sha256": "ee899d758c02ab056e4bd825b54130527c6d1959c92f2c96fb4cb93ad21d69a9",
+      "release_title": "wilm_dootsan-fabshion_tv.ogg"
+    }
+  },
+  {
+    "id": "scene-inque",
+    "name": "inque",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "inque",
+      "file": "izard-64k_antiphore.mp3",
+      "bytes": 4096713,
+      "sha256": "62f5207063da9947f23a4a9aff628d331448cc3f95c5333dc0b331b49647785a",
+      "release_title": "izard-64k_antiphore.mp3"
+    }
+  },
+  {
+    "id": "scene-insane_frequencies",
+    "name": "insane frequencies",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "insane_frequencies",
+      "file": "ray-ins.zip",
+      "bytes": 44728,
+      "sha256": "50a46296e6af5e62a03bc5a93df82d26a052caddccacbf835be7039eed44ce81",
+      "release_title": "RAY-INS.S3M"
+    }
+  },
+  {
+    "id": "scene-inside",
+    "name": "inside",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "inside",
+      "file": "a-o_afri.zip",
+      "bytes": 770192,
+      "sha256": "1b83f171e84036eb01f649a4adb6d5a3fe06cb5aa34b1e4774b01a6db26ac05d",
+      "release_title": "AFRICANO.XM"
+    }
+  },
+  {
+    "id": "scene-interlaced_bytes",
+    "name": "interlaced bytes",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "interlaced_bytes",
+      "file": "ib_swc64.zip",
+      "bytes": 12581,
+      "sha256": "015df787b4e1cf6030f7138ba90e368c3a9a95ed306eb66e86f62cb80392f93a",
+      "release_title": "SW-C64.XM"
+    }
+  },
+  {
+    "id": "scene-internal_sensation",
+    "name": "internal sensation",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "internal_sensation",
+      "file": "is-pure.zip",
+      "bytes": 321433,
+      "sha256": "cf5edccaa6e45a9181647183632dbc2670c7e6eba9da1fccf4a238d4c5d8898d",
+      "release_title": "GF!PURE.IT"
+    }
+  },
+  {
+    "id": "scene-jade",
+    "name": "jade",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "jade",
+      "file": "gems_2.zip",
+      "bytes": 1374572,
+      "sha256": "696f7144b4913698fb149cb1b3f88d9f73964ee5d54efe37a29c8230924b49ff",
+      "release_title": "FREE.S3M"
+    }
+  },
+  {
+    "id": "scene-jecoute",
+    "name": "jecoute",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "jecoute",
+      "file": "business.zip",
+      "bytes": 514051,
+      "sha256": "1e2c83395e81b2dd443a16d0cac5ee8ef6a78d03e9d0c66eab9211f2a967aaf1",
+      "release_title": "BUSINESS.XM"
+    }
+  },
+  {
+    "id": "scene-kahvicollective",
+    "name": "kahvicollective",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "kahvicollective",
+      "file": "01_coax-meeting_the_faun.ogg",
+      "bytes": 1920158,
+      "sha256": "a6f58cdc43ac7e9fe546336e9d7aac2ae9da3aac0c6629928bc089f41cbe20b7",
+      "release_title": "01_coax-meeting_the_faun.ogg"
+    }
+  },
+  {
+    "id": "scene-kcn",
+    "name": "kcn",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "kcn",
+      "file": "en_route.mp3",
+      "bytes": 151040,
+      "sha256": "fa6ddb79a6cc580a53e8ff8068a4a3dc27cf951f3683000b428c6096800569d3",
+      "release_title": "en_route.mp3"
+    }
+  },
+  {
+    "id": "scene-kfmf",
+    "name": "kfmf",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "kfmf",
+      "file": "k_wagon.zip",
+      "bytes": 289471,
+      "sha256": "eb01b8d33fea6577220d707980c8e1e238142813095df9c4c9adaa65ab49e51d",
+      "release_title": "K_WAGON.MTM"
+    }
+  },
+  {
+    "id": "scene-kibosh",
+    "name": "kibosh",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "kibosh",
+      "file": "ffaces.zip",
+      "bytes": 2407884,
+      "sha256": "cd5e08c78d3fa79f08b44a57ca7ff1564fe3e6933996a44cb2f324083fe8fe16",
+      "release_title": "ffaces.xm"
+    }
+  },
+  {
+    "id": "scene-kikapu",
+    "name": "kikapu",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "kikapu",
+      "file": "kaneel-and-tao-monochrome.mp3",
+      "bytes": 7090176,
+      "sha256": "fddf4bd4d2784ea1e2983302a2950ab2adc6c557183c0e2abf5e1f076b2cfe9e",
+      "release_title": "kaneel-and-tao-monochrome.mp3"
+    }
+  },
+  {
+    "id": "scene-kilobite",
+    "name": "kilobite",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "kilobite",
+      "file": "fishbone.zip",
+      "bytes": 34363,
+      "sha256": "47928559cb4072e02d38680a1fad991f0c3a2218e120d2b732753e26f41c6fb7",
+      "release_title": "FISHBONE.XM"
+    }
+  },
+  {
+    "id": "scene-klymax",
+    "name": "klymax",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "klymax",
+      "file": "2dah.zip",
+      "bytes": 1017042,
+      "sha256": "71b43c42d86cfbeb5b151354d7a1a54ee76fc2ce5762ee669be10254ba831386",
+      "release_title": "Kx-djs25.it"
+    }
+  },
+  {
+    "id": "scene-kombo",
+    "name": "kombo",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "kombo",
+      "file": "aqualogic.zip",
+      "bytes": 476988,
+      "sha256": "4c1e972851249e45192fd6a9bf8086a9ab9d9190734a089f4848095b6e3bf711",
+      "release_title": "AQUALOG.XM"
+    }
+  },
+  {
+    "id": "scene-kosmic",
+    "name": "kosmic",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "kosmic",
+      "file": "1992/acid_klf.zip",
+      "bytes": 104091,
+      "sha256": "39c1e104f8125bef92eaf81b05a5724ab3897c0bb774a73090a7d256bf666889",
+      "release_title": "ACID_KLF.MOD"
+    }
+  },
+  {
+    "id": "scene-kyoto",
+    "name": "kyoto",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "kyoto",
+      "file": "kr001-02_-_squeek-white_line.ogg",
+      "bytes": 4435106,
+      "sha256": "21403350d0811c76b7f4909b43111aa01624ab5d423fa6f85c144a1276d65e7e",
+      "release_title": "kr001-02_-_squeek-white_line.ogg"
+    }
+  },
+  {
+    "id": "scene-language_lab",
+    "name": "language lab",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "language_lab",
+      "file": "ll063_realsmokers-nightvisions.mp3",
+      "bytes": 4931293,
+      "sha256": "546991ef7a639e9447d0809702b7da8d0292af2d5066d6a582568837161f85e3",
+      "release_title": "ll063_realsmokers-nightvisions.mp3"
+    }
+  },
+  {
+    "id": "scene-lego",
+    "name": "lego",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "lego",
+      "file": "mod/aliced.zip",
+      "bytes": 233847,
+      "sha256": "580b1f7b4defe593a77412e0a73598e013f906fdff06ae156ec60fe6b929e3d6",
+      "release_title": "aliced.mod"
+    }
+  },
+  {
+    "id": "scene-level-d",
+    "name": "level d",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "level-d",
+      "file": "lvd-0208.zip",
+      "bytes": 363453,
+      "sha256": "1d7e06f5cd9f9eb44f612650739fd4620043f79b2f0d7fc29cc40dec573f14a9",
+      "release_title": "020884.xm"
+    }
+  },
+  {
+    "id": "scene-liquid",
+    "name": "liquid",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "liquid",
+      "file": "an_outta.zip",
+      "bytes": 870503,
+      "sha256": "f30b8ad618d8e452e422a2406937d8ec6c5dd52016aa44071b14325e58c2fc19",
+      "release_title": "AN_OUTTA.S3M"
+    }
+  },
+  {
+    "id": "scene-liquid_skies",
+    "name": "liquid skies",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "liquid_skies",
+      "file": "lqs-015.zip",
+      "bytes": 537032,
+      "sha256": "28a87bcbdc008634a65b0213b1504f54b00aba0cd6df8551db4e48359822bdaa",
+      "release_title": "lcr-tranquilizer.xm"
+    }
+  },
+  {
+    "id": "scene-logic",
+    "name": "logic",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "logic",
+      "file": "lgc-2ndw.zip",
+      "bytes": 674383,
+      "sha256": "ff63f175197f7f7fef178556d9c4081a3e0dd3a59c6aa1aefcb934dd56a97530",
+      "release_title": "LGC-2NDW.XM"
+    }
+  },
+  {
+    "id": "scene-lok",
+    "name": "lok",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "lok",
+      "file": "lok_4tha.zip",
+      "bytes": 4219436,
+      "sha256": "be29a25429d1a5503d9f37744717d0e13f412b3661deba79f088d476b0fd22ac",
+      "release_title": "MTZ_STIN.XM"
+    }
+  },
+  {
+    "id": "scene-low_level_logic",
+    "name": "low level logic",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "low_level_logic",
+      "file": "l3-001.zip",
+      "bytes": 579794,
+      "sha256": "538c5fe6103e7e6576f229d77849ca68b2e5870e2a1f3c0e736e6707d3a87552",
+      "release_title": "L3-advan.it"
+    }
+  },
+  {
+    "id": "scene-madnoise_records",
+    "name": "madnoise records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "madnoise_records",
+      "file": "destin.zip",
+      "bytes": 791192,
+      "sha256": "83dc09fdbf09b798010a1fb7201b44a69d267f467986097c86a99b556d6f1075",
+      "release_title": "DESTIN.XM"
+    }
+  },
+  {
+    "id": "scene-magneticteam",
+    "name": "magneticteam",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "magneticteam",
+      "file": "punisher_delight.zip",
+      "bytes": 69310,
+      "sha256": "11dd1b0fe38485a6deeeed4141a41b78be4ab27de3bb4f203ba429d6f0cc47e0",
+      "release_title": "Punisher_Delight.mod"
+    }
+  },
+  {
+    "id": "scene-mah",
+    "name": "mah",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "mah",
+      "file": "mah-brb.zip",
+      "bytes": 501233,
+      "sha256": "558342bcad3a13cf469b9ab232a9c5e737155674541d4695a86a5cb14c218fe9",
+      "release_title": "!~BROK8.XM"
+    }
+  },
+  {
+    "id": "scene-mannisdomination",
+    "name": "mannisdomination",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "mannisdomination",
+      "file": "sm-gangs.zip",
+      "bytes": 518004,
+      "sha256": "38453e86958e3645ceaa4892d701c54b640eb765a2302477ba671430d87163c6",
+      "release_title": "SM-GANGS.XM"
+    }
+  },
+  {
+    "id": "scene-mascha_records",
+    "name": "mascha records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "mascha_records",
+      "file": "anc/abs.zip",
+      "bytes": 2384851,
+      "sha256": "73e634941614bdcf4b5091692f66f551f0205350fbfcb2d6f5606de2aba539db",
+      "release_title": "Absence.xm"
+    }
+  },
+  {
+    "id": "scene-mazurka",
+    "name": "mazurka",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "mazurka",
+      "file": "ds_xtc.zip",
+      "bytes": 183019,
+      "sha256": "8c6e0390fdd9c22b77174ee6da702eb7d65833fc43da70722a10280e4c5876bf",
+      "release_title": "XTC.S3M"
+    }
+  },
+  {
+    "id": "scene-media_whore_records",
+    "name": "media whore records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "media_whore_records",
+      "file": "chroma-brides_(silverchair_r-mx).mp3",
+      "bytes": 6421548,
+      "sha256": "f29b35545c6a51a7e8dda2232a190b93d7b1b863e3df3769040570635f2180d5",
+      "release_title": "chroma-brides_(silverchair_r-mx).mp3"
+    }
+  },
+  {
+    "id": "scene-members_of_mayday",
+    "name": "members of mayday",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "members_of_mayday",
+      "file": "inf_frie.zip",
+      "bytes": 1036978,
+      "sha256": "9355eb96f5fd383555cbf81ba901a2b8567ab2a582a020554df00fde6c8f6194",
+      "release_title": "INF_FRIE.MTM"
+    }
+  },
+  {
+    "id": "scene-mephtik",
+    "name": "mephtik",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "mephtik",
+      "file": "mephtik,_remnants_of/arcubalis-con_fuego.it",
+      "bytes": 2008670,
+      "sha256": "2e6e08b14a691f5bb2630a9e1bb8eb00b2e72608e9a7cc8731a61677ea78b39c",
+      "release_title": "arcubalis-con_fuego.it"
+    }
+  },
+  {
+    "id": "scene-metempsychosis",
+    "name": "metempsychosis",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "metempsychosis",
+      "file": "[in]anace-seems_like_nothing_(give_life_mix_by_mr_eel).ogg",
+      "bytes": 2626388,
+      "sha256": "c680457af47aff38cb811a3d785b1e734e1af0c057f22bb77027f7e7fc2f8073",
+      "release_title": "[in]anace-seems_like_nothing_(give_life_mix_by_mr_eel).ogg"
+    }
+  },
+  {
+    "id": "scene-miasmah",
+    "name": "miasmah",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "miasmah",
+      "file": "mia11_vic_oneturn5_remix.mp3",
+      "bytes": 3557662,
+      "sha256": "820b9f7fb9387fb8b11d3c52ed12a9f3d46326367586375e218d282196258d64",
+      "release_title": "mia11_vic_oneturn5_remix.mp3"
+    }
+  },
+  {
+    "id": "scene-microbio",
+    "name": "microbio",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "microbio",
+      "file": "bio_01/01-bio_01lpv1.mp3",
+      "bytes": 145450,
+      "sha256": "ff9314cafc51e86560911f10c4c0a09b27b33d7e4c7cc9a11cbbcb2a65e3e38e",
+      "release_title": "01-bio_01lpv1.mp3"
+    }
+  },
+  {
+    "id": "scene-milk",
+    "name": "milk",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "milk",
+      "file": "03_h.kyllonen_-_little_sister_2.mp3",
+      "bytes": 5438821,
+      "sha256": "ec7e5659d559e1ed1e36f6faf5fc77a3d67fae24f39eeeb6436a2b281fe785df",
+      "release_title": "03_h.kyllonen_-_little_sister_2.mp3"
+    }
+  },
+  {
+    "id": "scene-mono",
+    "name": "mono",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "mono",
+      "file": "00/vim-chip-van-winkle-best-of.zip",
+      "bytes": 259663,
+      "sha256": "41cb00876547f281a6a970541facff1c07cd646552faa2fcacbd3d3d512fbf39",
+      "release_title": "AIR0TWST.MOD"
+    }
+  },
+  {
+    "id": "scene-moonshine",
+    "name": "moonshine",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "moonshine",
+      "file": "partyinsparks.zip",
+      "bytes": 123163,
+      "sha256": "73d9925d13032b79a5be994adaefed090b941f193b80c4d5b2ba1385836c5e22",
+      "release_title": "partyinsparks.mod"
+    }
+  },
+  {
+    "id": "scene-moplayaz",
+    "name": "moplayaz",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "moplayaz",
+      "file": "mvp-001a.zip",
+      "bytes": 7322504,
+      "sha256": "9ae23ffe696f34011d338f1b82e2e3aea591832f85e3a27caf74c1cc0506ae55",
+      "release_title": "mvp001a_mad-e_-_innerspace_Travel.mp3"
+    }
+  },
+  {
+    "id": "scene-morbid_minds",
+    "name": "morbid minds",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "morbid_minds",
+      "file": "mm_acidd.zip",
+      "bytes": 324866,
+      "sha256": "6bc9b47757206ae1bf5d9056039c410476e7510aa1eeda191720d33bee38d361",
+      "release_title": "ACIDDRIL.XM"
+    }
+  },
+  {
+    "id": "scene-mori",
+    "name": "mori",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "mori",
+      "file": "b3.ogg",
+      "bytes": 4035842,
+      "sha256": "9c3028528ea746262c03ffcfe0d4da3f5c428796531b4fc7fdb6caa14a958966",
+      "release_title": "b3.ogg"
+    }
+  },
+  {
+    "id": "scene-mosquito_bass_crew",
+    "name": "mosquito bass crew",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "mosquito_bass_crew",
+      "file": "blaz.zip",
+      "bytes": 2563175,
+      "sha256": "829257c630834eb763682a3c1f1646a43aba10377095665750a48e5e60da9d14",
+      "release_title": "4_16bit.xm"
+    }
+  },
+  {
+    "id": "scene-mozicart",
+    "name": "mozicart",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "mozicart",
+      "file": "moz-0001.zip",
+      "bytes": 1168510,
+      "sha256": "8e7701155d86d18a38bd5b1b59a452b9ef84d4af6a27dd1de854139165a25377",
+      "release_title": "PSY-DEVA.S3M"
+    }
+  },
+  {
+    "id": "scene-murder_yacht_school",
+    "name": "murder yacht school",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "murder_yacht_school",
+      "file": "jet_jaguar/justice.zip",
+      "bytes": 726799,
+      "sha256": "311f9ac940bdd59207e78778373e78236dd884fa4f3eecadad339e8b8748ea69",
+      "release_title": "justice.XM"
+    }
+  },
+  {
+    "id": "scene-mushroom_records",
+    "name": "mushroom records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "mushroom_records",
+      "file": "mush0022.zip",
+      "bytes": 747562,
+      "sha256": "5d04819cda916bc93b991ec048c75f97bb34799841ac1b435f8e938979600a50",
+      "release_title": "(REL)GHO.IT"
+    }
+  },
+  {
+    "id": "scene-music_zone",
+    "name": "music zone",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "music_zone",
+      "file": "mz-chr96.zip",
+      "bytes": 174875,
+      "sha256": "1cae90116a1d5a5eac3b7733d3780cb2f753f13b81ef923410c1e9f2c7d73d6a",
+      "release_title": "MZ-CHR96.XM"
+    }
+  },
+  {
+    "id": "scene-mute",
+    "name": "mute",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "mute",
+      "file": "a8xhlvbr.mp3",
+      "bytes": 3723976,
+      "sha256": "683d1aebb04e4b7cdcc2e2a6312cfe2c5efa3885511fb2ddaaed6390b372fd65",
+      "release_title": "a8xhlvbr.mp3"
+    }
+  },
+  {
+    "id": "scene-muttonheads",
+    "name": "muttonheads",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "muttonheads",
+      "file": "mths_disturbance.mp3",
+      "bytes": 5323550,
+      "sha256": "622310a4dfee80fbb4940f35c7ce1e808c9e0e2d4dc35987f479611f1748f1ff",
+      "release_title": "mths_disturbance.mp3"
+    }
+  },
+  {
+    "id": "scene-n_factor",
+    "name": "n factor",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "n_factor",
+      "file": "n_f_murd.zip",
+      "bytes": 589404,
+      "sha256": "bbf9f2b388a72e80b87fc9f1dafc63e5d9eac45be42a7e28232ad52bc8b2bbe4",
+      "release_title": "MURDER_2.S3M"
+    }
+  },
+  {
+    "id": "scene-n-zone",
+    "name": "n zone",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "n-zone",
+      "file": "female3.zip",
+      "bytes": 315060,
+      "sha256": "7e1a320a6c0e016a297176318aa8474d196b9491711ae42d6af9d4315ea96b1a",
+      "release_title": "FEMALE3.XM"
+    }
+  },
+  {
+    "id": "scene-napalm_ultimate_killing_experience",
+    "name": "napalm ultimate killing experience",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "napalm_ultimate_killing_experience",
+      "file": "nk_jopp.zip",
+      "bytes": 10926,
+      "sha256": "b622e4dc6dd011ce509abe6a9f6a60f4cd84747a7815e3b102302c10ec3f6667",
+      "release_title": "JOPLIN.S3M"
+    }
+  },
+  {
+    "id": "scene-nashmeja",
+    "name": "nashmeja",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "nashmeja",
+      "file": "nm101-affecting_your_real-life-01-ks-intro-the_energy.ogg",
+      "bytes": 4250681,
+      "sha256": "94063c28f7f126f5112e5acb26c0541f1f85849176cdbc8581319f7161451ca0",
+      "release_title": "nm101-affecting_your_real-life-01-ks-intro-the_energy.ogg"
+    }
+  },
+  {
+    "id": "scene-nearly_gods",
+    "name": "nearly gods",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "nearly_gods",
+      "file": "crux.zip",
+      "bytes": 9180,
+      "sha256": "78fd95e3112f282c3dd02497286a4c3bd441b0799734a7d00d4951ddca02eafd",
+      "release_title": "CRUX.S3M"
+    }
+  },
+  {
+    "id": "scene-neferiu",
+    "name": "neferiu",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "neferiu",
+      "file": "07-stateofalover.mp3",
+      "bytes": 5303800,
+      "sha256": "7560ae057226a0aea3800f54628416d5a329dd049b963531a56d073b38db8668",
+      "release_title": "07-stateofalover.mp3"
+    }
+  },
+  {
+    "id": "scene-nenfiir_sadefrex",
+    "name": "nenfiir sadefrex",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "nenfiir_sadefrex",
+      "file": "ns-euji_acha-mindview.mp3",
+      "bytes": 5668992,
+      "sha256": "5e8a87078e183761d92def810a2adfb01cf1bb4ed1333a44e58b7a43085ce26e",
+      "release_title": "ns-euji_acha-mindview.mp3"
+    }
+  },
+  {
+    "id": "scene-new_hardcore_mixers",
+    "name": "new hardcore mixers",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "new_hardcore_mixers",
+      "file": "nhm-atmo.zip",
+      "bytes": 608148,
+      "sha256": "59e13f4c7a950e175554d4d46721c1da86a461cdf49b24d0c2978e570569cf49",
+      "release_title": "DP-ATMOS.IT"
+    }
+  },
+  {
+    "id": "scene-new_power_generation",
+    "name": "new power generation",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "new_power_generation",
+      "file": "anynpg.zip",
+      "bytes": 197263,
+      "sha256": "c56b8043ae6ebd87cc315d6aeb488069de4fd40169e56e6286303ca06f0076c3",
+      "release_title": "ANYNPG.MOD"
+    }
+  },
+  {
+    "id": "scene-nexsound",
+    "name": "nexsound",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "nexsound",
+      "file": "01-eu-j_tekk.mp3",
+      "bytes": 5976064,
+      "sha256": "3af50153a461efb66821e29f211d93b52fb2faf3b9eb642868991566227d2c8d",
+      "release_title": "01-eu-j_tekk.mp3"
+    }
+  },
+  {
+    "id": "scene-night55",
+    "name": "night55",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "night55",
+      "file": "n55-fuel.zip",
+      "bytes": 506864,
+      "sha256": "de6d902b7e7bf9c0835f056c025f2bbd9e415e07daaed63a925163e967b22555",
+      "release_title": "N55-FUEL.XM"
+    }
+  },
+  {
+    "id": "scene-no_mo",
+    "name": "no mo",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "no_mo",
+      "file": "no_put.lha",
+      "bytes": 655155,
+      "sha256": "b1277a63dec3f7d718917dc9f5977070030e7fbbf9ddc5bef68f46368a22b04f",
+      "release_title": "EYEZ.XM"
+    }
+  },
+  {
+    "id": "scene-nosferatu",
+    "name": "nosferatu",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "nosferatu",
+      "file": "1mr_time.zip",
+      "bytes": 973048,
+      "sha256": "35924dfe9824d0c8f2de8b645f8e63b5a0684925ca31a61860e2401e00c28813",
+      "release_title": "1MR_TIME.XM"
+    }
+  },
+  {
+    "id": "scene-nse",
+    "name": "nse",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "nse",
+      "file": "nse_010325_002_nula_-_kasyjo_xm.zip",
+      "bytes": 25387,
+      "sha256": "825441e98d49eab253cf98d2bb5adbde978c13e59c199b94bb3c1720a4980f6b",
+      "release_title": "nse_25032001_noola_-_kasyjo.xm"
+    }
+  },
+  {
+    "id": "scene-nubiproof",
+    "name": "nubiproof",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "nubiproof",
+      "file": "nubi.000_scop-nubiproof.mp3",
+      "bytes": 6582272,
+      "sha256": "54e3989f52a1d57d426be1778b2d1bc17b61df79cb953c49a6f672331bfe108a",
+      "release_title": "nubi.000_scop-nubiproof.mp3"
+    }
+  },
+  {
+    "id": "scene-observatory_online",
+    "name": "observatory online",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "observatory_online",
+      "file": "os001/os001-01_-_i_am_robot_and_proud_-_count_to_six.ogg",
+      "bytes": 3665839,
+      "sha256": "33526846eced8ac0b4202bdcd147fa2a751ba5c540f6af2106a7a5d2751c2bee",
+      "release_title": "os001-01_-_i_am_robot_and_proud_-_count_to_six.ogg"
+    }
+  },
+  {
+    "id": "scene-obsidian",
+    "name": "obsidian",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "obsidian",
+      "file": "ascensn.it",
+      "bytes": 653917,
+      "sha256": "862458a68053f4a46af4f270844cbfdd52163caa4993438e3694cd725aba8245",
+      "release_title": "ascensn.it"
+    }
+  },
+  {
+    "id": "scene-octagone",
+    "name": "octagone",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "octagone",
+      "file": "[in]anace-ferrit.mp3",
+      "bytes": 3651584,
+      "sha256": "80b5c895e2a19fcb31e5bffcfa537a4cdb4e10909c76493dad7d0722bd02ed90",
+      "release_title": "[in]anace-ferrit.mp3"
+    }
+  },
+  {
+    "id": "scene-ogredung",
+    "name": "ogredung",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "ogredung",
+      "file": "od008_-_purusha_-_leaving_the_candygirl.mp3",
+      "bytes": 3045376,
+      "sha256": "17e473252987911e63adc39630f7b01321eac6cf2ef14c46454196591b5b8258",
+      "release_title": "od008_-_purusha_-_leaving_the_candygirl.mp3"
+    }
+  },
+  {
+    "id": "scene-one_touch_records",
+    "name": "one touch records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "one_touch_records",
+      "file": "otr019.zip",
+      "bytes": 191612,
+      "sha256": "a2064a2717495bbbccc16e0b2d6084b46470b06d966c556e1c7c3a99528ac5ed",
+      "release_title": "SUBRAUM.XM"
+    }
+  },
+  {
+    "id": "scene-onyx",
+    "name": "onyx",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "onyx",
+      "file": "nx_1b97.zip",
+      "bytes": 1281616,
+      "sha256": "67e095e0ad607bce24662c434c050c22ed7043c4a1004a5928b88f191190ea83",
+      "release_title": "Nx_1b97.xm"
+    }
+  },
+  {
     "id": "open-music-archive",
     "name": "Open Music Archive",
     "scope": "general",
@@ -169,6 +3581,1542 @@
       "sha256": "8a81f92476e16bc9c09049f0a9b576fc57e4872180e6ba8dc5129802816f8e81",
       "release_title": "In The Dark-Flashes",
       "license_claim": "Public Domain"
+    }
+  },
+  {
+    "id": "scene-pandemia",
+    "name": "pandemia",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "pandemia",
+      "file": "1997/crux_faf.zip",
+      "bytes": 549020,
+      "sha256": "e74923e008c9f322d2eff03072c750e4e31ac16d4ca97c4cf28c8b246f109723",
+      "release_title": "FAFNIR.XM"
+    }
+  },
+  {
+    "id": "scene-paper",
+    "name": "paper",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "paper",
+      "file": "008b.mp3",
+      "bytes": 4589568,
+      "sha256": "036b5bee9f3e97e1e6a89527b4e1c75877beaa884f4e457b1ae34e7b4a1a5d7c",
+      "release_title": "008b.mp3"
+    }
+  },
+  {
+    "id": "scene-park",
+    "name": "park",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "park",
+      "file": "01_melancholik_ep/parkstudios_-_i_didnt_mean_to_high.mp3",
+      "bytes": 5896192,
+      "sha256": "8b7bbbe447ba2ea2ff5ab174cc8e91c8d62dd518df5771c89aa7484c5f212346",
+      "release_title": "parkstudios_-_i_didnt_mean_to_high.mp3"
+    }
+  },
+  {
+    "id": "scene-penisoft",
+    "name": "penisoft",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "penisoft",
+      "file": "they_die.zip",
+      "bytes": 80560,
+      "sha256": "860d28ad937fb3365e204d08287d3888b89d4847dc346f178a01a557ceab25fc",
+      "release_title": "They_Die.mod"
+    }
+  },
+  {
+    "id": "scene-people_from_mars",
+    "name": "people from mars",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "people_from_mars",
+      "file": "fl_fatc.zip",
+      "bytes": 858551,
+      "sha256": "35a242304330478af266f40d4ec9743d9109b546c03f4a212196a99585d752d3",
+      "release_title": "FATCAP.S3M"
+    }
+  },
+  {
+    "id": "scene-pepper",
+    "name": "pepper",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "pepper",
+      "file": "d_tracks.zip",
+      "bytes": 680874,
+      "sha256": "31920a11fa63a9ed8c51af75daf86a89cf9f52158dfe304ed9e5530aa930d1a8",
+      "release_title": "DT-PT1.XM"
+    }
+  },
+  {
+    "id": "scene-phd",
+    "name": "phd",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "phd",
+      "file": "phd_rose.mp3",
+      "bytes": 6994964,
+      "sha256": "4cbace23e397658f57c763bf2b0892792dc521904b6648072ba9b744c61776de",
+      "release_title": "phd_rose.mp3"
+    }
+  },
+  {
+    "id": "scene-phokuz",
+    "name": "phokuz",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "phokuz",
+      "file": "phokuz-cheesefreak.mp3",
+      "bytes": 4495206,
+      "sha256": "e77147e47800860fe9b9736caed54a9157af5d923c02d605a49de6a43137ff0e",
+      "release_title": "phokuz-cheesefreak.mp3"
+    }
+  },
+  {
+    "id": "scene-phrenetic_outworld_traders",
+    "name": "phrenetic outworld traders",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "phrenetic_outworld_traders",
+      "file": "pot#yea.zip",
+      "bytes": 133681,
+      "sha256": "abde380d929c2b2ab1bc1b84fc9968f9c828cd1ed92e629f77a2eddd7c293e52",
+      "release_title": "POT#YEA.XM"
+    }
+  },
+  {
+    "id": "scene-plataforma_ltw",
+    "name": "plataforma ltw",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "plataforma_ltw",
+      "file": "cdr_label/ltw0001/03_wrtng_d.mp3",
+      "bytes": 5472771,
+      "sha256": "ab9f0cbba763bd624f88f18f82833e5c3fb8754be6a762e484c7a21bcc6b748e",
+      "release_title": "03_wrtng_d.mp3"
+    }
+  },
+  {
+    "id": "scene-platin",
+    "name": "platin",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "platin",
+      "file": "pltn_mp3-03-mazze-nice_to_be_with_u.zip",
+      "bytes": 5086048,
+      "sha256": "daf6797f71308c61c547d8e2cb30e1fe622cdebe8d6c5363c1e5220775301d71",
+      "release_title": "PLTN_MP3-03-mazze-nice_to_be_with_u.mp3"
+    }
+  },
+  {
+    "id": "scene-play_these_records",
+    "name": "play these records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "play_these_records",
+      "file": "ptr-79ci.zip",
+      "bytes": 237621,
+      "sha256": "27308348936d2615ecec31ffc84ccd9eca85cfb5bfdec7de78c53c1d61fd5594",
+      "release_title": "79ci.xm"
+    }
+  },
+  {
+    "id": "scene-poise_records",
+    "name": "poise records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "poise_records",
+      "file": "mods/lha/psr-bsp.lha",
+      "bytes": 235781,
+      "sha256": "1e56197b657bb8953bfd2a35bd4d6cd8776cc9754ecd3749780680f48c3f5446",
+      "release_title": "GJA-BSP.MOD"
+    }
+  },
+  {
+    "id": "scene-polar_base_records",
+    "name": "polar base records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "polar_base_records",
+      "file": "fro-amaz.zip",
+      "bytes": 1061760,
+      "sha256": "43456cf7af8ccf08546db94e7512f1f322f992b8e18470943742440cdbff078d",
+      "release_title": "Fro-amaz.xm"
+    }
+  },
+  {
+    "id": "scene-powertrance",
+    "name": "powertrance",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "powertrance",
+      "file": "pt001-ke.zip",
+      "bytes": 5803018,
+      "sha256": "19b165ff7dde61b0e0389b9777f7a5d382d910870c375f20dab5de8c5633e5f8",
+      "release_title": "kinetic.energy.mp3"
+    }
+  },
+  {
+    "id": "scene-process_five",
+    "name": "process five",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "process_five",
+      "file": "crm-girl.zip",
+      "bytes": 446453,
+      "sha256": "fee5fd53b9092687a724d2ba8a86003e38f02684fa6725feac3c351b7a7b7161",
+      "release_title": "GIRL.MOD"
+    }
+  },
+  {
+    "id": "scene-procretion",
+    "name": "procretion",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "procretion",
+      "file": "pcn_defi.zip",
+      "bytes": 276387,
+      "sha256": "f37ef26072b133cf26eae4bc0d42d1986a049157ac2d701f9e9236ab62ac38e4",
+      "release_title": "DEFIBLIR.XM"
+    }
+  },
+  {
+    "id": "scene-project_x",
+    "name": "project x",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "project_x",
+      "file": "px!_imab.zip",
+      "bytes": 259556,
+      "sha256": "651c6875935b2973236baf19a1a8280ab5bcd5d45bfefb2d9a2560ac00c75dca",
+      "release_title": "NW_IMABO.XM"
+    }
+  },
+  {
+    "id": "scene-pure",
+    "name": "pure",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "pure",
+      "file": "pure_m4a.zip",
+      "bytes": 497182,
+      "sha256": "0d6c091b038b2906e310bed714e01e788b2febc16cb29246b01bae6e26a49174",
+      "release_title": "PARADISE.XM"
+    }
+  },
+  {
+    "id": "scene-push",
+    "name": "push",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "push",
+      "file": "push01ad.zip",
+      "bytes": 1351469,
+      "sha256": "123260842325eecf499ce04b2f3330f36810bfde86f57e9a225c10624708e8c6",
+      "release_title": "KN-PCTN.XM"
+    }
+  },
+  {
+    "id": "scene-push_the_button",
+    "name": "push the button",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "push_the_button",
+      "file": "ptb01/01_fwe.mp3",
+      "bytes": 4419577,
+      "sha256": "1989821553c15af0c1f36dda6d925791f9aae13afd7632cca491cc36b406c99c",
+      "release_title": "01_fwe.mp3"
+    }
+  },
+  {
+    "id": "scene-qportti",
+    "name": "qportti",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "qportti",
+      "file": "qp_katharsis.mp3",
+      "bytes": 6454253,
+      "sha256": "01c8a21d83c40b0c72f7bcd6fe887e1a99d0bf257b1e8ea864016838e26a7975",
+      "release_title": "qp_katharsis.mp3"
+    }
+  },
+  {
+    "id": "scene-radical_rhythms",
+    "name": "radical rhythms",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "radical_rhythms",
+      "file": "agn-b20v.zip",
+      "bytes": 739581,
+      "sha256": "77022933da32a4e165b0e5eabfeafd216dec281db7e2035ec16846b9d6ab166e",
+      "release_title": "AGN-B20V.XM"
+    }
+  },
+  {
+    "id": "scene-raketenbrot",
+    "name": "raketenbrot",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "raketenbrot",
+      "file": "raketenbrot001.zip",
+      "bytes": 73404,
+      "sha256": "9b603c31283935a27b406effed840826436c10b8b3a4b5f24ff101f738e43744",
+      "release_title": "01 - Renate Hat Geburtstag.mp3"
+    }
+  },
+  {
+    "id": "scene-random_playing_records",
+    "name": "random playing records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "random_playing_records",
+      "file": "rpr_001.zip",
+      "bytes": 90841,
+      "sha256": "ac3121ff00458eeda1e39c10c0d5605121819135077818c866578d89625291f1",
+      "release_title": "RPR-001.IT"
+    }
+  },
+  {
+    "id": "scene-ravebusters",
+    "name": "ravebusters",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "ravebusters",
+      "file": "dax/0001_babdobbel_dobbelin.zip",
+      "bytes": 90879,
+      "sha256": "3da6f27689e3cb2eec5238c1cb4dcd4fc96dc887eba8afce749aec039fdf94f9",
+      "release_title": "babdobbel_dobbelin.mod"
+    }
+  },
+  {
+    "id": "scene-rbi",
+    "name": "rbi",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "rbi",
+      "file": "bassie/jb_check.zip",
+      "bytes": 537225,
+      "sha256": "6353adc4f22e318f18ccf8f664a9fc358ef03720edd7928a42d8e23b90438299",
+      "release_title": "JB_CHECK.IT"
+    }
+  },
+  {
+    "id": "scene-realaudio",
+    "name": "realaudio",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "realaudio",
+      "file": "[raam002]_01-lomov_-_solveig.mp3",
+      "bytes": 5800122,
+      "sha256": "e90b693aa9eb818a393bfc0c13a6b0d58c184740826ad576d4249d53754edc01",
+      "release_title": "[raam002]_01-lomov_-_solveig.mp3"
+    }
+  },
+  {
+    "id": "scene-rebound",
+    "name": "rebound",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "rebound",
+      "file": "breaksinc/rbd-2stp.zip",
+      "bytes": 606197,
+      "sha256": "13aa5fab08d711b62884c58f236964b6596da2654904e0a7d3d9ed2210a39a9b",
+      "release_title": "2STEP8WB.IT"
+    }
+  },
+  {
+    "id": "scene-relief",
+    "name": "relief",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "relief",
+      "file": "rlf-001.zip",
+      "bytes": 4610970,
+      "sha256": "18bdfe500b8a13a4d2e3135e97056ba8a5caa654ba362f923f5e0c7b70e24942",
+      "release_title": "speed_-_remix.mp3"
+    }
+  },
+  {
+    "id": "scene-retinascan",
+    "name": "retinascan",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "retinascan",
+      "file": "cd01-store-nanotope/cd01-01-repol_introl.mp3",
+      "bytes": 4430062,
+      "sha256": "8667163560ac9ef94299d6454b878f9bf7bc65ba312c4bfe28de085f5f6a9966",
+      "release_title": "cd01-01-repol_introl.mp3"
+    }
+  },
+  {
+    "id": "scene-revelation",
+    "name": "revelation",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "revelation",
+      "file": "rvl-ari.zip",
+      "bytes": 179675,
+      "sha256": "d42f5f08e71abe3ea84f7c683ab6aea6cf871c07d20436fa386105092e818270",
+      "release_title": "ARI.S3M"
+    }
+  },
+  {
+    "id": "scene-rhythm_toolworks",
+    "name": "rhythm toolworks",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "rhythm_toolworks",
+      "file": "005-imperio-cyberdream.mp3",
+      "bytes": 16384,
+      "sha256": "c8c345152a7f562095d3d42eebc737695caa71c4135d0b071d81168fd2cd63fe",
+      "release_title": "005-imperio-cyberdream.mp3"
+    }
+  },
+  {
+    "id": "scene-rno",
+    "name": "rno",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "rno",
+      "file": "rno-l010.zip",
+      "bytes": 4984589,
+      "sha256": "3e59b3b6028c18070fd562efd43f5854cddd14cfba0243ca629fd163802230bf",
+      "release_title": "CIE-Forward.mp3"
+    }
+  },
+  {
+    "id": "scene-ronin_collective",
+    "name": "ronin collective",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "ronin_collective",
+      "file": "rc001-02_lawnmowingdayformatians-grandma.mp3",
+      "bytes": 4112718,
+      "sha256": "a19a447d75abc6fee75debfa3522d71dca7290de72394d4d49ec799d1a2ec510",
+      "release_title": "rc001-02_lawnmowingdayformatians-grandma.mp3"
+    }
+  },
+  {
+    "id": "scene-ruff_engine",
+    "name": "ruff engine",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "ruff_engine",
+      "file": "re-001.zip",
+      "bytes": 950374,
+      "sha256": "98b614df84a293e0654d5283f141eecca4aff7acd7183aecdaa33c9559a6d6a7",
+      "release_title": "CHZ-AOG.IT"
+    }
+  },
+  {
+    "id": "scene-sands",
+    "name": "sands",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "sands",
+      "file": "fs_ar.mp3",
+      "bytes": 6905144,
+      "sha256": "27b966bd0dc8ba18a4c0b7024a8d733c58b37589123e0840e79ecb4974023817",
+      "release_title": "fs_ar.mp3"
+    }
+  },
+  {
+    "id": "scene-schleudertrauma",
+    "name": "schleudertrauma",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "schleudertrauma",
+      "file": "st-040_1.mp3",
+      "bytes": 7295532,
+      "sha256": "f727eb15aa164edccd3c5c9cc0940a9152824bd310b90741e61e1cb42e1d6671",
+      "release_title": "st-040_1.mp3"
+    }
+  },
+  {
+    "id": "scene-scientific",
+    "name": "scientific",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "scientific",
+      "file": "dj_mixes/(scientific_dj_mix)_deepflow,_maverick,_centrik-pixel_party_live_set.mp3",
+      "bytes": 7307264,
+      "sha256": "4f9bb8187899751e6581ae9c6119b0b7ecdbc40db1c5d6eb73061d05715c1b6b",
+      "release_title": "(scientific_dj_mix)_deepflow,_maverick,_centrik-pixel_party_live_set.mp3"
+    }
+  },
+  {
+    "id": "scene-scp",
+    "name": "scp",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "scp",
+      "file": "datastorm/dsnf-unt.zip",
+      "bytes": 2726932,
+      "sha256": "4d8b29a064eca34063d58e7cc982236a96ed7d93910a28950d57b15e6fc4d7f4",
+      "release_title": "DSNF-UNT.IT"
+    }
+  },
+  {
+    "id": "scene-sdi",
+    "name": "sdi",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "sdi",
+      "file": "sdi-ap#1.zip",
+      "bytes": 453698,
+      "sha256": "d8240e1b76fb4f765c85dbf3b592a05842988850a98d7977d89b905be45096df",
+      "release_title": "SR_PARTE.XM"
+    }
+  },
+  {
+    "id": "scene-smoke",
+    "name": "smoke",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "smoke",
+      "file": "1310.zip",
+      "bytes": 137117,
+      "sha256": "6107bda096f6881166b6ee0b259127560cc9a5c41845ea25999ab309c3c74adc",
+      "release_title": "1310.XM"
+    }
+  },
+  {
+    "id": "scene-sound_alliance",
+    "name": "sound alliance",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "sound_alliance",
+      "file": "1995/abit.xm",
+      "bytes": 95205,
+      "sha256": "3f6e228e3344e1d564c26e4d2696bfca1a9d3703208006f40d980471b2ed43b5",
+      "release_title": "abit.xm"
+    }
+  },
+  {
+    "id": "scene-ssrec",
+    "name": "ssrec",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "ssrec",
+      "file": "m-tone01.zip",
+      "bytes": 1243997,
+      "sha256": "ad5fe7a5b26253bd1c3fa4d73e66ea4fef0d472c56a9efe3a86fa0ce8070519a",
+      "release_title": "M-TONE.XM"
+    }
+  },
+  {
+    "id": "scene-sss",
+    "name": "sss",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "sss",
+      "file": "tz_coven.mp3",
+      "bytes": 5480843,
+      "sha256": "5e36c870aa2334afde87dc34a60b9a01eb57dc1cfec26f30aa5baf2f57c42c6e",
+      "release_title": "tz_coven.mp3"
+    }
+  },
+  {
+    "id": "scene-starving_but_happy",
+    "name": "starving but happy",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "starving_but_happy",
+      "file": "01._anorak-ambyam.mp3",
+      "bytes": 3807232,
+      "sha256": "3c1cd4aa664e47c12f22ca0d6287ee6511d2210920813219dccc419af5cd9b70",
+      "release_title": "01._anorak-ambyam.mp3"
+    }
+  },
+  {
+    "id": "scene-stoned_brain_recordz",
+    "name": "stoned brain recordz",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "stoned_brain_recordz",
+      "file": "dm-eway.zip",
+      "bytes": 219125,
+      "sha256": "82c4539094fbea7fecc98dc4e84c5cacc8ff559cb4e47f0d7688c10685ab416a",
+      "release_title": "DM-EWAY.XM"
+    }
+  },
+  {
+    "id": "scene-streamline",
+    "name": "streamline",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "streamline",
+      "file": "sv-dsk2.zip",
+      "bytes": 575246,
+      "sha256": "68920aa8f7ed685e4e99bd9cdf1bf73ac80e79f1db2a29daae9a8fb8df95ad97",
+      "release_title": "SV-RAPE.XM"
+    }
+  },
+  {
+    "id": "scene-sublogic",
+    "name": "sublogic",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "sublogic",
+      "file": "middleage/cadra-locked_and_broken-01-made_in_korea.ogg",
+      "bytes": 5579722,
+      "sha256": "f7ec3f4d12f1f91c35d4f9eb79cf70e51aeec966e470b3790474cafb26259ea6",
+      "release_title": "cadra-locked_and_broken-01-made_in_korea.ogg"
+    }
+  },
+  {
+    "id": "scene-subsonic",
+    "name": "subsonic",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "subsonic",
+      "file": "ss_acdmn.zip",
+      "bytes": 167430,
+      "sha256": "d4c6b1fb128310c147bdfc14c653bc0f7726df0a8245d30153f998f6efeaa7bd",
+      "release_title": "D52_ACDM.XM"
+    }
+  },
+  {
+    "id": "scene-subton",
+    "name": "subton",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "subton",
+      "file": "mp3/aronboy.mp3",
+      "bytes": 4539608,
+      "sha256": "4feb89962f655bba92268ef539d34c965faaa1d08c79bd5637635880a17d5887",
+      "release_title": "aronboy.mp3"
+    }
+  },
+  {
+    "id": "scene-sunlikamelo-d",
+    "name": "sunlikamelo d",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "sunlikamelo-d",
+      "file": "slk001.zip",
+      "bytes": 3090147,
+      "sha256": "b8bd2397082b9b50930ae061dc2e27da42329be6df92e7d926cf35396586d539",
+      "release_title": "OddArithmetic.mp3"
+    }
+  },
+  {
+    "id": "scene-surround",
+    "name": "surround",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "surround",
+      "file": "g-p-seq.zip",
+      "bytes": 4826302,
+      "sha256": "15298b605cd3b4932b56261f80c62d2441a49c6a0f9b1733bd2b0423ce7ea9cb",
+      "release_title": "P&G-seq.mp3"
+    }
+  },
+  {
+    "id": "scene-synsun",
+    "name": "synsun",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "synsun",
+      "file": "604.mp3",
+      "bytes": 4862420,
+      "sha256": "31c307bf05e3079c4835712e372db226824920c9934f4958610de3bf4f865e75",
+      "release_title": "604.mp3"
+    }
+  },
+  {
+    "id": "scene-synthesis",
+    "name": "synthesis",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "synthesis",
+      "file": "sts-bmrm.zip",
+      "bytes": 1640653,
+      "sha256": "eb48d2a52f5996643348cf181ebe9adad225a4350ab99dc31d997692b223a942",
+      "release_title": "(SP)BMRX.IT"
+    }
+  },
+  {
+    "id": "scene-t-rex",
+    "name": "t rex",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "t-rex",
+      "file": "amg-gans.zip",
+      "bytes": 629875,
+      "sha256": "683cbd2d9c64811092f9d5fbd81d718c089fb6a5f473b1abe7b97461fbf3f8ea",
+      "release_title": "AMG-GANS.IT"
+    }
+  },
+  {
+    "id": "scene-tame",
+    "name": "tame",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "tame",
+      "file": "tame-001.zip",
+      "bytes": 1953923,
+      "sha256": "44784ed0e95e0dff9da07c68de7586fca76a0ac3ef3641344263c899a0c7883b",
+      "release_title": "dat-sile.xm"
+    }
+  },
+  {
+    "id": "scene-te",
+    "name": "te",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "te",
+      "file": "te-10sec.zip",
+      "bytes": 1590580,
+      "sha256": "ea39935dba36f4a01017e396ba5522eea9bf626c82791fadec6062bc7cddd6d4",
+      "release_title": "te-10sec.xm"
+    }
+  },
+  {
+    "id": "scene-technodump",
+    "name": "technodump",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "technodump",
+      "file": "the_scinema/deep_ridge.zip",
+      "bytes": 3859270,
+      "sha256": "670336ed5aa988aa7743bb1bf56f8a97e3e9429b290ee595f9334fe786a6ec35",
+      "release_title": "the scinema - deep ridge.mp3"
+    }
+  },
+  {
+    "id": "scene-tehdas",
+    "name": "tehdas",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "tehdas",
+      "file": "tds-chek.zip",
+      "bytes": 267242,
+      "sha256": "9b8d3fb43d4c7b5ce827c8e5c13c5782c1d5ca782b945e051f1a1e8b418dacbd",
+      "release_title": "CHECK.XM"
+    }
+  },
+  {
+    "id": "scene-tequila",
+    "name": "tequila",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "tequila",
+      "file": "tql-0001.zip",
+      "bytes": 16755,
+      "sha256": "979fd8966a3a462cff0c6c450c9cff0d0897b187ff0443b119c771bc7f111d51",
+      "release_title": "BREACH.MOD"
+    }
+  },
+  {
+    "id": "scene-the_factory",
+    "name": "the factory",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "the_factory",
+      "file": "chur_hhr.zip",
+      "bytes": 946608,
+      "sha256": "14cdb4d396d23a4b9c6f280c5a8de6c588852a1175581032de25a79ac6350e0b",
+      "release_title": "CHUR-HHR.S3M"
+    }
+  },
+  {
+    "id": "scene-the_jilted_generation",
+    "name": "the jilted generation",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "the_jilted_generation",
+      "file": "j_fever.zip",
+      "bytes": 105374,
+      "sha256": "d2bad29b2a8ec85ec15a994e52fded9987556068ddf9dd1320212eaa6570eda2",
+      "release_title": "J_FEVER.S3M"
+    }
+  },
+  {
+    "id": "scene-the_rave_maniacs",
+    "name": "the rave maniacs",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "the_rave_maniacs",
+      "file": "maxximum.zip",
+      "bytes": 27949,
+      "sha256": "35a3a3da104b2f7b3ec0eb1b7cda9bb8f32ebc6c04541bec2150b2dd4e82e696",
+      "release_title": "MAXXIMUM.S3M"
+    }
+  },
+  {
+    "id": "scene-the_x_seed",
+    "name": "the x seed",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "the_x_seed",
+      "file": "xsd-araw.zip",
+      "bytes": 867960,
+      "sha256": "cfb198911be1be11d408d12d49015993c10e348a1ff4c62c957ed32ecd29efba",
+      "release_title": "AR_AWAY8.IT"
+    }
+  },
+  {
+    "id": "scene-theralite",
+    "name": "theralite",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "theralite",
+      "file": "1998/tlt_050.zip",
+      "bytes": 536674,
+      "sha256": "998ce2cd333ac6d71d386d4ffea168c9ba8e4c2f5ef8dbbd5aa70318623c1933",
+      "release_title": "wb-mrb.it"
+    }
+  },
+  {
+    "id": "scene-thg",
+    "name": "thg",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "thg",
+      "file": "imp_mkog.zip",
+      "bytes": 143655,
+      "sha256": "5241b0130a5129cfcf2d93fb5c5c8022f66642eeb46deb51d1025c6b06ce51b1",
+      "release_title": "IMP_MKOG.XM"
+    }
+  },
+  {
+    "id": "scene-thinner",
+    "name": "thinner",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "thinner",
+      "file": "[thn001]_b2_digitalverein-abends_am_gasturm.mp3",
+      "bytes": 6120638,
+      "sha256": "cb3a99410d90f565233f3aab4429acbcab7f5695e1a21303c47a88707c92377c",
+      "release_title": "[thn001]_b2_digitalverein-abends_am_gasturm.mp3"
+    }
+  },
+  {
+    "id": "scene-tm",
+    "name": "tm",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "tm",
+      "file": "tm-anymo.zip",
+      "bytes": 165399,
+      "sha256": "8fb346cee33a475fb6b685a741abcc18f6185733be93b823e7251cb4448aea0c",
+      "release_title": "ANYMOTIO.S3M"
+    }
+  },
+  {
+    "id": "scene-tokyodawn",
+    "name": "tokyodawn",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "tokyodawn",
+      "file": "tdr02-causes&forces-all_those_lies.ogg",
+      "bytes": 3224138,
+      "sha256": "cc0ed075c7803c3dbbbe521e83cbaa95b750e789ebb14c2606fd034b02a74c60",
+      "release_title": "tdr02-causes&forces-all_those_lies.ogg"
+    }
+  },
+  {
+    "id": "scene-tonatom",
+    "name": "tonatom",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "tonatom",
+      "file": "001/[tonatom.001]_01_alcyon_nebelbank.mp3",
+      "bytes": 7290880,
+      "sha256": "dfd7d6812c1a0a7fa7c5c35dcdd28edbd3c91efd68557373e679134fa698f50f",
+      "release_title": "[tonatom.001]_01_alcyon_nebelbank.mp3"
+    }
+  },
+  {
+    "id": "scene-toxic_trip_and_ram",
+    "name": "toxic trip and ram",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "toxic_trip_and_ram",
+      "file": "txt_2upt.zip",
+      "bytes": 1003598,
+      "sha256": "26a514e6af82f0004e3692d0c0b6ea2723104c26f2f4ee44681d32f25d552255",
+      "release_title": "TXT-2UPT.XM"
+    }
+  },
+  {
+    "id": "scene-tracker_alliance",
+    "name": "tracker alliance",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "tracker_alliance",
+      "file": "autogabber/brain_damage.zip",
+      "bytes": 174333,
+      "sha256": "ee5fdc4e156a3870cbcf15035481060f319d2877e9b6f024ac14afe8f017499c",
+      "release_title": "BDAMAGE.IT"
+    }
+  },
+  {
+    "id": "scene-trance-o-mania",
+    "name": "trance o mania",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "trance-o-mania",
+      "file": "abass.zip",
+      "bytes": 251057,
+      "sha256": "ab234c70375c8c09d7ce375f8fe8e7a0904e598f1d3e15b39928ffd5554ddc5b",
+      "release_title": "CD_HARD.S3M"
+    }
+  },
+  {
+    "id": "scene-traxtreme",
+    "name": "traxtreme",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "traxtreme",
+      "file": "da_predictor_and_scultracker/space.zip",
+      "bytes": 1048826,
+      "sha256": "2a0fb543395fb50d2dee215c03b32a52c978a1dde187347d094ae176c4545cb7",
+      "release_title": "SPACE.IT"
+    }
+  },
+  {
+    "id": "scene-trinity_music",
+    "name": "trinity music",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "trinity_music",
+      "file": "trin_gor.zip",
+      "bytes": 555052,
+      "sha256": "6be74a9b0da7bb873c2c56879993c2b007567cc74d78a077cb598ca84f0952f3",
+      "release_title": "REL-020.IT"
+    }
+  },
+  {
+    "id": "scene-trip",
+    "name": "trip",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "trip",
+      "file": "i.zen___j__rg-power_of_celtic.it",
+      "bytes": 4325452,
+      "sha256": "dee60bb9dc6b81347136f93159c0ca3bc0da24d68ea6b1e0747e251339406192",
+      "release_title": "i.zen___j__rg-power_of_celtic.it"
+    }
+  },
+  {
+    "id": "scene-twist",
+    "name": "twist",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "twist",
+      "file": "tw-acid.zip",
+      "bytes": 530622,
+      "sha256": "99ffe663fe39fa0ede13a6ab0d5e69f174643e752b452f032e821542acd00fc9",
+      "release_title": "TW-ACID.IT"
+    }
+  },
+  {
+    "id": "scene-ucp",
+    "name": "ucp",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "ucp",
+      "file": "4millight/do_it.zip",
+      "bytes": 1904666,
+      "sha256": "900e2a3e3466b1a8ceee2fd395da57a61c768765fb44e32d5b283e054423f8df",
+      "release_title": "(4M)D0IT.XM"
+    }
+  },
+  {
+    "id": "scene-ufa",
+    "name": "ufa",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "ufa",
+      "file": "ufa-2pak.zip",
+      "bytes": 587416,
+      "sha256": "56f74146c449fac751a9d6256f51fa734ba5249caef7dd24f86b13e171c75e17",
+      "release_title": "TNIY144X.XM"
+    }
+  },
+  {
+    "id": "scene-ultra_violent_records",
+    "name": "ultra violent records",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "ultra_violent_records",
+      "file": "anti-s~1.zip",
+      "bytes": 984393,
+      "sha256": "21f7d17ec45f60f305e59aeec3bda2152b79acad4fa70f54a94cc672383c6aa7",
+      "release_title": "ANTI-S~1.IT"
+    }
+  },
+  {
+    "id": "scene-umi",
+    "name": "umi",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "umi",
+      "file": "apple.zip",
+      "bytes": 128371,
+      "sha256": "3a535cbe57864724eee7557a6f604cb413aac95312b013d312ac10d9303a2734",
+      "release_title": "APPLE.S3M"
+    }
+  },
+  {
+    "id": "scene-underground_tracker_scene",
+    "name": "underground tracker scene",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "underground_tracker_scene",
+      "file": "bsw_crst.zip",
+      "bytes": 683755,
+      "sha256": "f29b66cdd61afb0222dff6b71a13e87f135469296ca12e4575498ef4f90f49ff",
+      "release_title": "BSW_CRST.XM"
+    }
+  },
+  {
+    "id": "scene-united_elements_of_hate",
+    "name": "united elements of hate",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "united_elements_of_hate",
+      "file": "clc-3632/clc_brai.zip",
+      "bytes": 221431,
+      "sha256": "9d0ba247e054379bd3021f95caea60a49da7bb35621c87a58e24301a2c150b1f",
+      "release_title": "CLC_BRAI.XM"
+    }
+  },
+  {
+    "id": "scene-uran97",
+    "name": "uran97",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "uran97",
+      "file": "001/uran97-chrisbarky-luv_u.mp3",
+      "bytes": 5603328,
+      "sha256": "2bf33a19aa69316f31cf5a3311f1b35f32d60df6538c5a18bf688e8fc7fc408b",
+      "release_title": "uran97-chrisbarky-luv_u.mp3"
+    }
+  },
+  {
+    "id": "scene-void",
+    "name": "void",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "void",
+      "file": "koningin.zip",
+      "bytes": 986228,
+      "sha256": "5b28a059cace1657255990648673852b440efb0a5a4a8a14bc53107be6e26662",
+      "release_title": "KONINGIN.XM"
+    }
+  },
+  {
+    "id": "scene-voodoo",
+    "name": "voodoo",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "voodoo",
+      "file": "vdo_2rmx.zip",
+      "bytes": 377620,
+      "sha256": "f05c7dd3e5ec22c28efd117a16d0fad59df5402a36a89d094909f538bab8ab1f",
+      "release_title": "2rmxsoul.xm"
+    }
+  },
+  {
+    "id": "scene-weltherrschaft",
+    "name": "weltherrschaft",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "weltherrschaft",
+      "file": "glitch-mp3/weltherrschaft-kopfkrank.mp3",
+      "bytes": 5363840,
+      "sha256": "53108d622f1b127514153cd9c176ab71a839d29bce2e6251c313c2671c64625a",
+      "release_title": "weltherrschaft-kopfkrank.mp3"
+    }
+  },
+  {
+    "id": "scene-x-treme_dreams",
+    "name": "x treme dreams",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "x-treme_dreams",
+      "file": "xtd_040.zip",
+      "bytes": 311427,
+      "sha256": "138ebb4b4e912a71dd23a94b9a39b3444b3963d90ccd9d43adf699d0eaad0462",
+      "release_title": "XTD040.XM"
+    }
+  },
+  {
+    "id": "scene-xfusion",
+    "name": "xfusion",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "xfusion",
+      "file": "xfs-sunl.zip",
+      "bytes": 75260,
+      "sha256": "9218e3767a49a54404fa52cb316064a2766c130752c59f8cba5bbb85b72c27ec",
+      "release_title": "SUNLESS.XM"
+    }
+  },
+  {
+    "id": "scene-xm_palace",
+    "name": "xm palace",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "xm_palace",
+      "file": "dj_beryllium/da_radio_station.zip",
+      "bytes": 952364,
+      "sha256": "b9fd21df0523188ea5a6cc184296c79ca53168727caf39bf047e52fbf9959dc8",
+      "release_title": "DARADIO.XM"
+    }
+  },
+  {
+    "id": "scene-xplizit",
+    "name": "xplizit",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "xplizit",
+      "file": "xhr-01.zip",
+      "bytes": 5596423,
+      "sha256": "f3ed4e1186884380c4ba2d8865c284eb5dc9dced1bb40671eda56fbcdce5035e",
+      "release_title": "aTOM!c - Cocainewar @ Thunderdome.mp3"
+    }
+  },
+  {
+    "id": "scene-yaphan",
+    "name": "yaphan",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "yaphan",
+      "file": "col-chillsid.zip",
+      "bytes": 84417,
+      "sha256": "ee2b938244e4ec1aadd11673c194c2432e1cbc3c7c2c46cb711096d1f047f777",
+      "release_title": "col-chillsid.xm"
+    }
+  },
+  {
+    "id": "scene-yomirecords",
+    "name": "yomirecords",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "demoscene"
+    ],
+    "verified_sample": {
+      "item": "yomirecords",
+      "file": "yomi001_01_progressiveparade-botb.mp3",
+      "bytes": 4583552,
+      "sha256": "f9450f2be7db18f227beede45326cf58dce4d37b5db0338dba85d45d526e50be",
+      "release_title": "yomi001_01_progressiveparade-botb.mp3"
+    }
+  },
+  {
+    "id": "scene-ziankali",
+    "name": "ziankali",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "ziankali",
+      "file": "darcore/justes.zip",
+      "bytes": 307028,
+      "sha256": "71536d76f42ce2e31c7353b7e8874fb03233f77423c29bcf2885e305e2779502",
+      "release_title": "DARCORE4.XM"
+    }
+  },
+  {
+    "id": "scene-zznic",
+    "name": "zznic",
+    "scope": "general",
+    "backend": "scene_archive",
+    "genres": [
+      "tracker-music"
+    ],
+    "verified_sample": {
+      "item": "zznic",
+      "file": "sad-332.zip",
+      "bytes": 166001,
+      "sha256": "4c3998b9b50c833db7f3c4e5f06fb81782c08db501fd611096bb16487cfa6389",
+      "release_title": "332_3.3.2.mod"
     }
   }
 ]

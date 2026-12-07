@@ -1,4 +1,5 @@
 //! Independently selectable music catalogs and their public audio references.
+mod andalusian;
 mod incompetech;
 mod open_music_archive;
 mod scene;
@@ -87,9 +88,16 @@ pub(super) fn list(
 pub(super) async fn search(
     source_id: &str,
     query: Option<&str>,
+    offset: usize,
     limit: usize,
     cancel: &CancellationToken,
 ) -> Result<Value, &'static str> {
+    if source_id == andalusian::ID {
+        return andalusian::search(query, offset, limit);
+    }
+    if offset != 0 {
+        return Err("catalog_pagination_not_supported");
+    }
     if source_id == COMMONS_ID {
         return commons_arabic(query, limit, cancel).await;
     }
@@ -362,8 +370,18 @@ pub(super) fn archive_files(
     {
         return Err("archive_item_not_downloadable");
     }
-    let license =
-        archive_license(metadata).ok_or("archive_item_has_no_recognized_license_claim")?;
+    let item_license = archive_license(metadata);
+    let corpus_license = source_id == Some(andalusian::ID) && andalusian::includes(identifier);
+    let (license, license_source) = if let Some(license) = &item_license {
+        (
+            license.as_str(),
+            format!("https://archive.org/details/{identifier}"),
+        )
+    } else if corpus_license {
+        (andalusian::LICENSE, andalusian::LICENSE_SOURCE.to_owned())
+    } else {
+        return Err("archive_item_has_no_recognized_license_claim");
+    };
     let files = data["files"].as_array().ok_or("invalid_archive_manifest")?;
     let mut matching = files
         .iter()
@@ -376,7 +394,7 @@ pub(super) fn archive_files(
     Ok(
         json!({"state":"completed","backend":"internet_archive","source_id":source_id,
         "identifier":identifier,"title":metadata["title"],"artist":metadata["creator"],
-        "license_claim":license.as_str(),"source_url":format!("https://archive.org/details/{identifier}"),
+        "license_claim":license,"license_source":license_source,"source_url":format!("https://archive.org/details/{identifier}"),
         "truncated":matching.next().is_some(),"files":rows}),
     )
 }
@@ -493,5 +511,20 @@ mod tests {
         file["file_urls"]["original"] =
             json!("https://elsewhere.example/files/original/foreign.mp3");
         assert!(ncstate_attachment(&file, 42).is_none());
+    }
+
+    #[test]
+    fn corpus_license_requires_a_known_recording_and_its_selected_collection() {
+        let id = "BrihiOrchestra_RTM1960s_DarjIstihlal";
+        let item = json!({
+            "metadata":{"identifier":id,"mediatype":"audio","collection":[andalusian::ID]},
+            "files":[{"name":"song.mp3","size":"8"}]
+        });
+        assert!(archive_files(&item, id, None, None, 1).is_err());
+        let selected = archive_files(&item, id, Some(andalusian::ID), None, 1).unwrap();
+        assert_eq!(selected["license_source"], andalusian::LICENSE_SOURCE);
+        let mut foreign = item;
+        foreign["metadata"]["identifier"] = json!("foreign");
+        assert!(archive_files(&foreign, "foreign", Some(andalusian::ID), None, 1).is_err());
     }
 }

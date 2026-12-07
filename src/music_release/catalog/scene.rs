@@ -216,4 +216,22 @@ mod tests {
         assert_eq!(rows[2]["file_kind"], "music_archive");
         assert!(encode_path(&root, "dir/../foreign.mod").is_none());
     }
+
+    #[test]
+    fn every_registered_scene_group_exposes_its_recorded_download() {
+        for catalog in super::super::registry()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.backend == "scene_archive")
+        {
+            let group = catalog.id.strip_prefix("scene-").unwrap();
+            let sample = catalog.verified_sample.as_ref().unwrap();
+            assert_eq!(sample.item, group);
+            let row = recorded_asset(sample, &group_root(group).unwrap())
+                .unwrap_or_else(|| panic!("Invalid verified Scene reference for {group}"));
+            assert_eq!(row["size_bytes"], sample.bytes);
+            assert_eq!(row["sha256"], sample.sha256);
+            assert_eq!(row["reference"]["kind"], "https");
+        }
+    }
 }
