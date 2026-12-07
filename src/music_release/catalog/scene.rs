@@ -46,9 +46,31 @@ fn file_kind(name: &str) -> Option<&'static str> {
     let extension = lower.rsplit_once('.')?.1;
     if media_kind(name) == "audio" {
         Some("audio")
-    } else if matches!(extension, "mod" | "xm" | "it" | "s3m" | "mptm") {
+    } else if matches!(
+        extension,
+        "mod"
+            | "xm"
+            | "it"
+            | "s3m"
+            | "mptm"
+            | "mtm"
+            | "med"
+            | "ult"
+            | "669"
+            | "stm"
+            | "mo3"
+            | "umx"
+            | "m15"
+            | "okt"
+            | "far"
+            | "dsm"
+            | "amf"
+            | "gdm"
+            | "ahx"
+            | "digi"
+    ) {
         Some("tracker_module")
-    } else if extension == "zip"
+    } else if matches!(extension, "zip" | "lha" | "lzh" | "rar" | "7z")
         && !["(exe)", "win32", "sfx.", "_windows", "-windows"]
             .iter()
             .any(|term| lower.contains(term))
