@@ -57,6 +57,23 @@
     ]
   },
   {
+    "id": "ncstate-arab-music",
+    "name": "NC State Collection of 20th Century Arab Music",
+    "scope": "arabic",
+    "backend": "ncstate_omeka",
+    "genres": [
+      "traditional",
+      "historical"
+    ],
+    "verified_sample": {
+      "item": "847",
+      "file": "Naji Hilal Andrew Shanikovsky America Ya Hilweh.mp3",
+      "bytes": 2322598,
+      "sha256": "04f8ac7832953e7870ac225b8f699991a215de9413b0f2dd97b618219e3f14cb",
+      "release_title": "America Ya Hilwa"
+    }
+  },
+  {
     "id": "ncstate-lebanese-78",
     "name": "NC State Angele Hobeiche-Kmeid-Ellis Collection",
     "scope": "arabic",

@@ -6,15 +6,18 @@ mod scene;
 
 use super::{archive_identifier, archive_license, fetch, quoted};
 use crate::torrent::media_kind;
+use futures_util::future::join_all;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 use tokio_util::sync::CancellationToken;
 
 const COMMONS_ID: &str = "commons-arabic-songs";
-const NCSTATE_ID: &str = "ncstate-lebanese-78";
 const NCSTATE_HOST: &str = "lebanesestudies.omeka.chass.ncsu.edu";
-const NCSTATE_COLLECTION: u64 = 127;
+const NCSTATE_COLLECTIONS: [(&str, u64); 2] =
+    [("ncstate-lebanese-78", 127), ("ncstate-arab-music", 31)];
+const NCSTATE_PAGE_SIZE: usize = 5;
+const NCSTATE_METADATA_LIMIT: usize = 100;
 const REGISTRY: &str = include_str!("../../resources/music-catalogs.json");
 static CATALOGS: OnceLock<Result<Vec<Catalog>, serde_json::Error>> = OnceLock::new();
 
@@ -95,14 +98,14 @@ pub(super) async fn search(
     if source_id == andalusian::ID {
         return andalusian::search(query, offset, limit);
     }
+    if let Some((_, collection)) = NCSTATE_COLLECTIONS.iter().find(|(id, _)| *id == source_id) {
+        return ncstate_arabic(source_id, *collection, query, offset, limit, cancel).await;
+    }
     if offset != 0 {
         return Err("catalog_pagination_not_supported");
     }
     if source_id == COMMONS_ID {
         return commons_arabic(query, limit, cancel).await;
-    }
-    if source_id == NCSTATE_ID {
-        return ncstate_arabic(query, limit, cancel).await;
     }
     if source_id == open_music_archive::ID {
         return open_music_archive::search(query, limit, cancel).await;
@@ -227,14 +230,38 @@ fn ncstate_attachment(file: &Value, item: u64) -> Option<Value> {
     }))
 }
 
+fn ncstate_recording(item: &Value, collection: u64) -> Option<(u64, &str, Option<&str>, &str)> {
+    if item["collection"]["id"] != collection
+        || item["public"] != true
+        || !omeka_field(item, "Language")?
+            .trim()
+            .eq_ignore_ascii_case("arabic")
+        || !omeka_field(item, "Type")?
+            .trim()
+            .eq_ignore_ascii_case("sound")
+    {
+        return None;
+    }
+    let rights = omeka_field(item, "Rights").filter(|rights| !rights.trim().is_empty())?;
+    Some((
+        item["id"].as_u64()?,
+        omeka_field(item, "Title")?,
+        omeka_field(item, "Creator"),
+        rights,
+    ))
+}
+
 async fn ncstate_arabic(
+    source_id: &str,
+    collection: u64,
     query: Option<&str>,
+    offset: usize,
     limit: usize,
     cancel: &CancellationToken,
 ) -> Result<Value, &'static str> {
     let mut params = vec![
-        ("collection", NCSTATE_COLLECTION.to_string()),
-        ("per_page", "20".into()),
+        ("collection", collection.to_string()),
+        ("per_page", NCSTATE_METADATA_LIMIT.to_string()),
     ];
     if let Some(query) = query {
         params.push(("search", query.trim().to_owned()));
@@ -243,51 +270,52 @@ async fn ncstate_arabic(
         .map_err(|_| "invalid_ncstate_request")?;
     let data = fetch(url, cancel).await?;
     let items = data.as_array().ok_or("invalid_ncstate_catalog_response")?;
-    let candidates = items.iter().filter_map(|item| {
-        if item["collection"]["id"] != NCSTATE_COLLECTION
-            || item["public"] != true
-            || !omeka_field(item, "Language")?
-                .trim()
-                .eq_ignore_ascii_case("arabic")
-        {
-            return None;
-        }
-        let rights = omeka_field(item, "Rights").filter(|rights| !rights.trim().is_empty())?;
-        Some((item["id"].as_u64()?, omeka_field(item, "Title")?, rights))
-    });
+    let candidates: Vec<_> = items
+        .iter()
+        .filter_map(|item| ncstate_recording(item, collection))
+        .collect();
+    let total = candidates.len();
+    let selected = candidates
+        .into_iter()
+        .skip(offset)
+        .take(limit.min(NCSTATE_PAGE_SIZE));
+    let mut requests = Vec::new();
+    for (id, title, artist, rights) in selected {
+        requests.push(async move {
+            let url = reqwest::Url::parse(&format!("https://{NCSTATE_HOST}/api/files?item={id}"))
+                .map_err(|_| "invalid_ncstate_request")?;
+            let attached = fetch(url, cancel).await?;
+            let files: Vec<_> = attached
+                .as_array()
+                .ok_or("invalid_ncstate_files_response")?
+                .iter()
+                .filter_map(|file| ncstate_attachment(file, id))
+                .collect();
+            Ok::<_, &'static str>((!files.is_empty()).then(|| {
+                json!({
+                    "identifier":id, "title":title, "artist":artist, "rights":rights,
+                    "source_url":format!("https://{NCSTATE_HOST}/items/show/{id}"), "files":files
+                })
+            }))
+        });
+    }
+    let attachments = join_all(requests).await;
+    let next = offset.saturating_add(attachments.len());
     let mut rows = Vec::new();
-    let mut partial = items.len() == 20;
-    for (index, (id, title, rights)) in candidates.enumerate() {
-        if index >= limit.min(5) {
-            partial = true;
-            break;
-        }
-        let url = reqwest::Url::parse(&format!("https://{NCSTATE_HOST}/api/files?item={id}"))
-            .map_err(|_| "invalid_ncstate_request")?;
-        let attached = match fetch(url, cancel).await {
-            Ok(attached) => attached,
+    let mut partial = items.len() == NCSTATE_METADATA_LIMIT;
+    for attachment in attachments {
+        match attachment {
+            Ok(Some(row)) => rows.push(row),
+            Ok(None) => {}
             Err("cancelled") => return Err("cancelled"),
-            Err(_) => {
-                partial = true;
-                continue;
-            }
-        };
-        let files: Vec<_> = attached
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|file| ncstate_attachment(file, id))
-            .take(8)
-            .collect();
-        if !files.is_empty() {
-            rows.push(json!({"identifier":id,"title":title,"rights":rights,
-                "source_url":format!("https://{NCSTATE_HOST}/items/show/{id}"),"files":files}));
+            Err(_) => partial = true,
         }
     }
-    Ok(
-        json!({"state":if partial {"partial"} else {"completed"},"backend":"ncstate_omeka",
-        "source_id":NCSTATE_ID,"releases":rows}),
-    )
+    Ok(json!({
+        "state":if partial {"partial"} else {"completed"}, "backend":"ncstate_omeka",
+        "source_id":source_id, "offset":offset, "total_candidates":total,
+        "next_offset":(next < total).then_some(next), "releases":rows
+    }))
 }
 
 fn flag(value: &Value) -> bool {
@@ -500,6 +528,23 @@ mod tests {
         assert!(rows.iter().all(|catalog| archive_identifier(&catalog.id)));
         assert_eq!(list(false, None, 0, 1).unwrap()["next_offset"], 1);
         assert!(list(false, None, usize::MAX, 1).unwrap()["next_offset"].is_null());
+    }
+
+    #[test]
+    fn ncstate_only_lists_documented_public_arabic_sound() {
+        let mut item = json!({"id":847,"public":true,"collection":{"id":31},"element_texts":[
+            {"element":{"name":"Title"},"text":"America Ya Hilwa"},
+            {"element":{"name":"Language"},"text":"Arabic"},
+            {"element":{"name":"Type"},"text":"Sound"},
+            {"element":{"name":"Rights"},"text":"Educational use with source credit"}
+        ]});
+        assert_eq!(ncstate_recording(&item, 31).unwrap().0, 847);
+        assert!(ncstate_recording(&item, 127).is_none());
+        item["element_texts"][2]["text"] = json!("Image");
+        assert!(ncstate_recording(&item, 31).is_none());
+        item["element_texts"][2]["text"] = json!("Sound");
+        item["element_texts"][3]["text"] = json!("");
+        assert!(ncstate_recording(&item, 31).is_none());
     }
 
     #[test]
