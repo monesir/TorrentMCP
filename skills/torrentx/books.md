@@ -24,7 +24,7 @@ With `language`, Open Library requires an edition in that three-letter
 catalog language. `matching_editions` contains edition records whose
 returned metadata lists that language. A matching catalog record identifies
 the edition and its language, while file availability and text inspection
-are separate checks. Aliases and the language filter apply to Open Library.
+are separate checks. Aliases and the language filter also work with the Arabic search mode below.
 
 Search with `category:"books"`, using title, author, and a requested edition,
 translation or narrator when known. Use measured source evidence. BT4G
@@ -58,15 +58,23 @@ live drivers** (`archive_collection`, `archive_query`, `islamhouse`,
 - Browse or filter available Arabic sources and categories:
   `{"action":"list_sources","category":"novels","format":"pdf","limit":20}`
   or `{"action":"list_sources","query":"القرآن"}`
-- Search across the default Arabic mega-sources in one call:
+- Search across the default Arabic sources in one call:
   `{"action":"search","source":"arabic","title":"الأيام","author":"طه حسين"}`
+  The response labels title, author and part-number evidence when available.
+- Search a translated edition by its original title and required language:
+  `{"action":"search","source":"arabic","title":"The Little Prince","title_aliases":["الأمير الصغير"],"language":"ara"}`
+  Results need language evidence in the returned item or edition metadata.
 - Search within a specific genre/category:
   `{"action":"search","source":"arabic","title":"الطب","category":"medicine","limit":12}`
 - Search specific source IDs (up to 8 in parallel):
   `{"action":"search","source":"arabic","title":"كليلة ودمنة","arabic_sources":["wikisource_ar","ia_col_ketabpedia","ia_arabic_books"]}`
-- Resolve exact direct HTTPS download files (`.pdf`, `.epub`, `.mp3`, `.zip`) for an Archive.org, Wikisource, Zenodo, or IslamHouse item:
-  `{"action":"resolve_download","source_id":"ia_col_ketabpedia","identifier":"<item_identifier>"}`
-  Pass any returned direct HTTPS `url` to `download` with `reference:{"kind":"https","url":"..."}`.
+- Select a result and call its `resolve_download` request when available:
+  `{"action":"resolve_download","source_id":"wikisource_ar","identifier":"كليلة ودمنة (الأميرية، 1937)"}`.
+  `download_candidates` are publisher claims. The resolver checks a bounded
+  file prefix from supported download hosts and returns verified files in
+  `files`. Use a verified file's `url` with
+  `download` as `reference:{"kind":"https","uri":"..."}`.
+  Publisher links outside the supported hosts remain candidates.
 
 When you have a candidate torrent, request `torrent_files` with
 `book_filter:{"formats":["epub","pdf"]}`. Use `["audiobook"]` to list audio

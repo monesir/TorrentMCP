@@ -8,6 +8,7 @@ use std::{
     sync::OnceLock,
 };
 use tokio_util::sync::CancellationToken;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use url::Url;
 
 const MAX_API_BYTES: usize = 2 * 1024 * 1024;
@@ -62,16 +63,15 @@ pub(crate) fn list_sources(
     let cat_filter = category.map(|s| s.trim().to_ascii_lowercase());
     let drv_filter = driver.map(|s| s.trim().to_ascii_lowercase());
     let fmt_filter = format.map(|s| s.trim().to_ascii_lowercase());
-    let q_norm = query
-        .map(normalize_arabic)
-        .filter(|s| !s.is_empty());
+    let q_norm = query.map(normalize_arabic).filter(|s| !s.is_empty());
 
     let mut categories: BTreeMap<&str, (&str, usize, u64)> = BTreeMap::new();
     let mut drivers: BTreeMap<&str, usize> = BTreeMap::new();
     for src in all {
-        let entry = categories
-            .entry(src.category.as_str())
-            .or_insert((src.category_ar.as_str(), 0, 0));
+        let entry =
+            categories
+                .entry(src.category.as_str())
+                .or_insert((src.category_ar.as_str(), 0, 0));
         entry.1 += 1;
         entry.2 = entry.2.saturating_add(src.estimated_items);
         *drivers.entry(src.driver.as_str()).or_insert(0) += 1;
@@ -151,11 +151,18 @@ pub(crate) fn list_sources(
     }))
 }
 
+pub(crate) struct ArabicSearchOptions<'a> {
+    pub title_aliases: &'a [String],
+    pub author_aliases: &'a [String],
+    pub language: Option<&'a str>,
+}
+
 pub(crate) async fn search(
     title: &str,
     author: Option<&str>,
     category: Option<&str>,
     requested_sources: &[String],
+    options: ArabicSearchOptions<'_>,
     limit: usize,
     cancel: &CancellationToken,
 ) -> Result<Value, &'static str> {
@@ -164,17 +171,49 @@ pub(crate) async fn search(
         return Err("too_many_arabic_sources");
     }
 
-    let selected = select_sources(category, requested_sources)?;
-    let per_source = limit.clamp(3, 12);
-
+    let titles = super::catalog::variants(Some(title), options.title_aliases)?;
+    let authors = super::catalog::variants(author, options.author_aliases)?;
+    if let Some(code) = options.language {
+        super::catalog::validate_language(code)?;
+    }
+    let mut selected = select_sources(category, requested_sources)?;
+    if requested_sources.is_empty()
+        && category.is_none()
+        && (options.language.is_some() || !options.title_aliases.is_empty())
+        && let Some(identity) = catalog().iter().find(|src| src.id == "open_library_ar")
+    {
+        selected.push(identity);
+    }
+    let per_source = limit.clamp(8, 12);
+    let local_title = titles
+        .iter()
+        .find(|word| has_arabic(word))
+        .copied()
+        .unwrap_or(title);
+    let local_author = authors
+        .iter()
+        .find(|word| has_arabic(word))
+        .or(authors.first())
+        .copied();
+    let options = &options;
     let futures = selected.iter().map(|src| async move {
-        let res = search_one(src, title, author, per_source, cancel).await;
+        let res = search_one(
+            src,
+            title,
+            author,
+            local_title,
+            local_author,
+            per_source,
+            options,
+            cancel,
+        )
+        .await;
         (src, res)
     });
     let outcomes = join_all(futures).await;
 
     let mut queried_sources = Vec::with_capacity(outcomes.len());
-    let mut per_source_buckets: Vec<Vec<Value>> = Vec::new();
+    let mut candidates = Vec::new();
 
     for (src, outcome) in outcomes {
         match outcome {
@@ -187,9 +226,7 @@ pub(crate) async fn search(
                     "status": "ok",
                     "result_count": items.len(),
                 }));
-                if !items.is_empty() {
-                    per_source_buckets.push(items);
-                }
+                candidates.extend(items);
             }
             Err(code) => {
                 queried_sources.push(json!({
@@ -205,38 +242,13 @@ pub(crate) async fn search(
         }
     }
 
-    // Round-robin interleave results across responding sources so every source is represented
-    let mut releases = Vec::new();
-    let mut seen_urls = HashSet::new();
-    let mut round = 0usize;
-    while releases.len() < limit {
-        let mut added_in_round = false;
-        for bucket in &per_source_buckets {
-            if let Some(item) = bucket.get(round) {
-                added_in_round = true;
-                let key = item["source_url"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
-                if key.is_empty() || seen_urls.insert(key) {
-                    releases.push(item.clone());
-                    if releases.len() >= limit {
-                        break;
-                    }
-                }
-            }
-        }
-        if !added_in_round {
-            break;
-        }
-        round += 1;
-    }
-
+    let releases = rank_candidates(candidates, &titles, &authors, options.language, limit);
     Ok(json!({
         "state": "completed",
         "source": "arabic",
         "scope": "arabic_book_release",
         "catalog_size": catalog().len(),
+        "requested_language": options.language,
         "queried_sources": queried_sources,
         "releases": releases,
     }))
@@ -302,9 +314,12 @@ fn select_sources(
 
 async fn search_one(
     src: &ArabicBookSource,
+    primary_title: &str,
+    primary_author: Option<&str>,
     title: &str,
     author: Option<&str>,
     limit: usize,
+    options: &ArabicSearchOptions<'_>,
     cancel: &CancellationToken,
 ) -> Result<Vec<Value>, &'static str> {
     match src.driver.as_str() {
@@ -321,11 +336,11 @@ async fn search_one(
         "turath" => search_turath(src, title, limit, cancel).await,
         "open_library_ar" => {
             let res = super::catalog::search(
-                title,
-                author,
-                &[],
-                &[],
-                Some("ara"),
+                primary_title,
+                primary_author,
+                options.title_aliases,
+                options.author_aliases,
+                options.language.or(Some("ara")),
                 limit,
                 cancel,
             )
@@ -346,6 +361,8 @@ async fn search_one(
                         "year": w["first_publish_year"],
                         "source_url": w["source_url"],
                         "matching_editions": w["matching_editions"],
+                        "catalog_title_match": true,
+                        "catalog_author_match": w["author_match"] == "matched",
                     })
                 })
                 .collect())
@@ -368,7 +385,7 @@ async fn search_one(
                         "title": r["title"],
                         "byline": r["byline"],
                         "source_url": r["source_url"],
-                        "download_url": format!("https://www.gutenberg.org/ebooks/{id}.epub3.images"),
+                        "languages": ["ara"],
                         "text_reference": r["text_reference"],
                     })
                 })
@@ -380,6 +397,7 @@ async fn search_one(
                 .as_array()
                 .into_iter()
                 .flatten()
+                .filter(|record| language_is(&record["language"], "ara"))
                 .map(|r| {
                     json!({
                         "source_id": src.id,
@@ -390,6 +408,7 @@ async fn search_one(
                         "title": r["title"],
                         "authors": r["authors"],
                         "source_url": r["source_url"],
+                        "languages": ["ara"],
                         "download_url": r["audio_zip_url"],
                     })
                 })
@@ -407,7 +426,7 @@ async fn search_archive(
     cancel: &CancellationToken,
 ) -> Result<Vec<Value>, &'static str> {
     let clean_title = sanitize_solr(title);
-    let mut terms = format!("title:\"{clean_title}\"^4 OR title:({clean_title})^2 OR ({clean_title})");
+    let mut terms = format!("title:\"{clean_title}\"^4 OR title:({clean_title})");
     if let Some(auth) = author.map(sanitize_solr).filter(|s| !s.is_empty()) {
         terms = format!(
             "(title:\"{clean_title}\" AND creator:({auth}))^6 OR (({terms}) AND ({auth}))^2 OR ({terms})"
@@ -438,6 +457,7 @@ async fn search_archive(
         .append_pair("fl[]", "creator")
         .append_pair("fl[]", "date")
         .append_pair("fl[]", "mediatype")
+        .append_pair("fl[]", "language")
         .append_pair("fl[]", "downloads")
         .append_pair("rows", &limit.to_string())
         .append_pair("page", "1")
@@ -466,6 +486,7 @@ async fn search_archive(
             "authors": authors,
             "date": string_or_first(&doc["date"]),
             "mediatype": label(&doc["mediatype"]),
+            "languages": string_list(&doc["language"]),
             "downloads": doc["downloads"].as_u64(),
             "source_url": format!("https://archive.org/details/{ident}"),
             "download_directory_url": format!("https://archive.org/download/{ident}"),
@@ -538,7 +559,10 @@ async fn search_islamhouse(
             })
             .collect();
         let primary_url = downloads.first().and_then(|d| d["url"].as_str());
-        let id = item["id"].as_u64().map(|v| v.to_string()).unwrap_or_default();
+        let id = item["id"]
+            .as_u64()
+            .map(|v| v.to_string())
+            .unwrap_or_default();
         scored.push((
             title_hits * 3 + auth_hits,
             json!({
@@ -705,6 +729,7 @@ async fn search_openalex(
             "title": work_title,
             "authors": authors,
             "year": work["publication_year"].as_u64(),
+            "languages": string_list(&work["language"]),
             "source_url": landing,
             "download_url": primary_dl,
             "download_urls": download_urls,
@@ -848,7 +873,10 @@ async fn search_zenodo(
             .filter_map(|f| {
                 let u = label(&f["links"]["self"])?;
                 let key = label(&f["key"]).unwrap_or("file");
-                let ext = key.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_else(|| "bin".to_owned());
+                let ext = key
+                    .rsplit_once('.')
+                    .map(|(_, e)| e.to_ascii_lowercase())
+                    .unwrap_or_else(|| "bin".to_owned());
                 Some(json!({
                     "filename": key,
                     "format": ext,
@@ -858,7 +886,10 @@ async fn search_zenodo(
             })
             .collect();
         let primary = files.first().and_then(|f| f["url"].as_str());
-        let id = hit["id"].as_u64().map(|v| v.to_string()).unwrap_or_default();
+        let id = hit["id"]
+            .as_u64()
+            .map(|v| v.to_string())
+            .unwrap_or_default();
         out.push(json!({
             "source_id": src.id,
             "source_name_ar": src.name_ar,
@@ -868,6 +899,8 @@ async fn search_zenodo(
             "title": rec_title,
             "authors": authors,
             "date": label(&hit["metadata"]["publication_date"]),
+            "languages": hit["metadata"]["languages"].as_array().into_iter().flatten()
+                .filter_map(|language| label(&language["id"])).collect::<Vec<_>>(),
             "source_url": label(&hit["links"]["self_html"]).unwrap_or("https://zenodo.org/"),
             "download_url": primary,
             "download_urls": files,
@@ -958,7 +991,7 @@ pub(crate) async fn resolve_download(
         .find(|s| s.id == source_id.trim())
         .ok_or("unknown_arabic_book_source")?;
 
-    match src.driver.as_str() {
+    let report = match src.driver.as_str() {
         "archive_collection" | "archive_query" => {
             if !ident
                 .bytes()
@@ -979,6 +1012,9 @@ pub(crate) async fn resolve_download(
                 .ok_or("invalid_catalog_response")?;
             let mut downloads = Vec::new();
             for file in files {
+                if file["private"] == true || file["private"] == "true" {
+                    continue;
+                }
                 let Some(name) = label(&file["name"]) else {
                     continue;
                 };
@@ -1050,16 +1086,73 @@ pub(crate) async fn resolve_download(
                 "files": downloads,
             }))
         }
-        "wikisource_ar" => Ok(json!({
-            "state": "completed",
-            "source_id": src.id,
-            "driver": src.driver,
-            "identifier": ident,
-            "files": [
-                {"filename": format!("{ident}.epub"), "format": "epub", "url": wikisource_export_url(ident, "epub")},
-                {"filename": format!("{ident}.pdf"), "format": "pdf", "url": wikisource_export_url(ident, "pdf")},
-            ],
-        })),
+        "wikisource_ar" => {
+            let mut query = Url::parse("https://ar.wikisource.org/w/api.php").expect("fixed URL");
+            query
+                .query_pairs_mut()
+                .append_pair("action", "query")
+                .append_pair("titles", ident)
+                .append_pair("redirects", "1")
+                .append_pair("format", "json")
+                .append_pair("formatversion", "2");
+            let bytes = fetch_bytes(query, MAX_API_BYTES, cancel).await?;
+            let body: Value =
+                serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+            let page = body["query"]["pages"]
+                .as_array()
+                .and_then(|pages| pages.first())
+                .ok_or("invalid_catalog_response")?;
+            if page["missing"] == true || page["invalid"] == true || page["ns"] != 0 {
+                return Err("book_not_found");
+            }
+            let title = label(&page["title"]).ok_or("invalid_catalog_response")?;
+            Ok(json!({
+                "state": "completed", "source_id": src.id, "driver": src.driver, "identifier": title,
+                "files": [
+                    {"filename": format!("{title}.epub"), "format":"epub", "url":wikisource_export_url(title, "epub")},
+                    {"filename": format!("{title}.pdf"), "format":"pdf", "url":wikisource_export_url(title, "pdf")},
+                ]
+            }))
+        }
+        "gutenberg_ar" => {
+            let id = ident
+                .parse::<u32>()
+                .ok()
+                .filter(|value| *value > 0)
+                .ok_or("invalid_catalog_query")?;
+            let url = super::open_editions::gutenberg_epub(id, cancel).await?;
+            Ok(json!({
+                "state": "completed", "source_id": src.id, "driver": src.driver, "identifier": ident,
+                "files":[{"filename":format!("{id}.epub"),"format":"epub","url":url.as_str()}]
+            }))
+        }
+        "librivox_ar" => {
+            let id = ident
+                .parse::<u64>()
+                .ok()
+                .filter(|value| *value > 0)
+                .ok_or("invalid_catalog_query")?;
+            let mut api =
+                Url::parse("https://librivox.org/api/feed/audiobooks/").expect("fixed URL");
+            api.query_pairs_mut()
+                .append_pair("id", &id.to_string())
+                .append_pair("format", "json");
+            let bytes = fetch_bytes(api, MAX_API_BYTES, cancel).await?;
+            let body: Value =
+                serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+            let record = body["books"]
+                .as_array()
+                .and_then(|books| books.first())
+                .ok_or("book_not_found")?;
+            if !language_is(&record["language"], "ara") {
+                return Err("recording_language_mismatch");
+            }
+            let url = label(&record["url_zip_file"]).ok_or("book_download_unavailable")?;
+            Ok(json!({
+                "state":"completed","source_id":src.id,"driver":src.driver,"identifier":ident,
+                "files":[{"filename":format!("{id}.zip"),"format":"zip","url":url}]
+            }))
+        }
         "zenodo_ar" => {
             if !ident.bytes().all(|b| b.is_ascii_digit()) {
                 return Err("invalid_catalog_query");
@@ -1130,6 +1223,204 @@ pub(crate) async fn resolve_download(
             }))
         }
         _ => Err("resolve_download_not_supported_for_driver"),
+    }?;
+    super::download_probe::verify(report, cancel).await
+}
+
+fn has_arabic(title: &str) -> bool {
+    title
+        .chars()
+        .any(|ch| ('\u{0621}'..='\u{064a}').contains(&ch))
+}
+
+fn language_is(value: &Value, code: &str) -> bool {
+    let Some(value) = value.as_str() else {
+        return false;
+    };
+    let actual = value.trim().to_ascii_lowercase();
+    actual == code
+        || matches!(
+            (code, actual.as_str()),
+            ("ara", "ar" | "arabic" | "العربية")
+                | ("eng", "en" | "english")
+                | ("fre" | "fra", "fr" | "fre" | "fra" | "french")
+        )
+}
+
+fn contains_phrase(haystack: &str, phrase: &str) -> bool {
+    !phrase.is_empty()
+        && haystack.match_indices(phrase).any(|(at, _)| {
+            let end = at + phrase.len();
+            (at == 0 || haystack.as_bytes()[at - 1] == b' ')
+                && (end == haystack.len() || haystack.as_bytes()[end] == b' ')
+        })
+}
+
+fn rank_candidates(
+    rows: Vec<Value>,
+    titles: &[&str],
+    authors: &[&str],
+    language: Option<&str>,
+    limit: usize,
+) -> Vec<Value> {
+    let titles = titles
+        .iter()
+        .map(|title| normalize_arabic(title))
+        .collect::<Vec<_>>();
+    let authors = authors
+        .iter()
+        .map(|author| normalize_arabic(author))
+        .collect::<Vec<_>>();
+    let mut ranked = rows
+        .into_iter()
+        .filter_map(|mut item| {
+            let title = normalize_arabic(item["title"].as_str()?);
+            let exact = titles.contains(&title);
+            let phrase = titles.iter().any(|name| contains_phrase(&title, name));
+            let primary_title = &titles[0];
+            let primary_match = contains_phrase(&title, primary_title)
+                || item["matching_editions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|edition| edition["title"].as_str())
+                    .any(|edition| contains_phrase(&normalize_arabic(edition), primary_title));
+            let catalog = item["catalog_title_match"] == true;
+            if !exact && !phrase && !catalog {
+                return None;
+            }
+            if let Some(code) = language {
+                let editions = item["matching_editions"]
+                    .as_array()
+                    .is_some_and(|editions| !editions.is_empty());
+                let recorded = item["languages"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|actual| language_is(actual, code));
+                if !editions && !recorded {
+                    return None;
+                }
+            }
+            let byline = string_list(&item["authors"]);
+            let author_match = item["catalog_author_match"] == true
+                || byline.iter().any(|name| {
+                    let normalized = normalize_arabic(name);
+                    authors
+                        .iter()
+                        .any(|author| contains_phrase(&normalized, author))
+                });
+            let title_author = authors.iter().any(|author| contains_phrase(&title, author));
+            if !authors.is_empty() && !author_match && !title_author && !exact && !catalog {
+                return None;
+            }
+            let partial = [
+                "الجزء",
+                "الكتاب الاول",
+                "الكتاب الثاني",
+                "المجلد",
+                "part",
+                "volume",
+            ]
+            .iter()
+            .any(|part| contains_phrase(&title, part));
+            item["title_match"] = json!(if exact {
+                "exact"
+            } else if phrase {
+                "phrase"
+            } else {
+                "catalog"
+            });
+            item["author_match"] = json!(if authors.is_empty() {
+                "not_requested"
+            } else if author_match {
+                "matched"
+            } else if title_author {
+                "title_claim"
+            } else {
+                "unverified"
+            });
+            if partial {
+                item["coverage"] = json!("part_claim");
+            }
+            if let Some(map) = item.as_object_mut() {
+                map.remove("catalog_title_match");
+                map.remove("catalog_author_match");
+            }
+            Some((
+                (
+                    author_match,
+                    title_author,
+                    !partial,
+                    exact,
+                    primary_match,
+                    catalog,
+                ),
+                item,
+            ))
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut seen = HashSet::new();
+    ranked
+        .into_iter()
+        .map(|(_, mut item)| {
+            mark_link_candidates(&mut item);
+            item
+        })
+        .filter(|item| {
+            let url = item["source_url"].as_str().unwrap_or_default();
+            url.is_empty() || seen.insert(url.to_owned())
+        })
+        .take(limit)
+        .collect()
+}
+
+fn mark_link_candidates(item: &mut Value) {
+    let Some(map) = item.as_object_mut() else {
+        return;
+    };
+    let primary = map.remove("download_url");
+    let mut files = map
+        .remove("download_urls")
+        .and_then(|mut rows| rows.as_array_mut().map(std::mem::take))
+        .unwrap_or_default();
+    if files.is_empty()
+        && let Some(url) = primary.filter(Value::is_string)
+    {
+        files.push(json!({"url":url}));
+    }
+    let driver = map
+        .get("driver")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let resolver = matches!(
+        driver,
+        "archive_collection"
+            | "archive_query"
+            | "wikisource_ar"
+            | "zenodo_ar"
+            | "islamhouse"
+            | "islamhouse_category"
+            | "gutenberg_ar"
+            | "librivox_ar"
+    );
+    if resolver
+        && let (Some(source), Some(identifier)) = (map.get("source_id"), map.get("identifier"))
+    {
+        map.insert(
+            "resolve_download".to_owned(),
+            json!({"action":"resolve_download","source_id":source,"identifier":identifier}),
+        );
+    }
+    files.retain(|entry| {
+        entry["url"]
+            .as_str()
+            .is_some_and(|url| url.starts_with("https://"))
+            && entry["format"] != "html"
+    });
+    if !files.is_empty() {
+        map.insert("download_candidates".to_owned(), Value::Array(files));
     }
 }
 
@@ -1159,14 +1450,14 @@ fn sanitize_solr(raw: &str) -> String {
 
 fn normalize_arabic(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
+    for ch in input.nfd().filter(|ch| !is_combining_mark(*ch)) {
         let mapped = match ch {
             // Strip Arabic diacritics (tashkeel) and tatweel
             '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{0640}' => continue,
             'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
             'ى' => 'ي',
             'ة' => 'ه',
-            c if c.is_alphanumeric() => c.to_ascii_lowercase(),
+            c if c.is_alphanumeric() => c.to_lowercase().next().unwrap_or(c),
             _ => ' ',
         };
         out.push(mapped);
@@ -1215,13 +1506,33 @@ mod tests {
         let mut categories = HashSet::new();
         let mut drivers = HashSet::new();
         for src in all {
-            assert!(ids.insert(src.id.as_str()), "duplicate source id {}", src.id);
+            assert!(
+                ids.insert(src.id.as_str()),
+                "duplicate source id {}",
+                src.id
+            );
             assert!(!src.name_ar.trim().is_empty());
             assert!(!src.formats.is_empty());
-            assert!(src.estimated_items > 0, "zero estimated_items for {}", src.id);
-            assert!(src.source_url.starts_with("https://"), "non-https url for {}", src.id);
-            assert!(!src.name_ar.contains("بدون نص") && !src.name_ar.contains("غير مكتملة"), "maintenance category leaked: {}", src.id);
-            assert!(!src.id.contains("no_preview") && !src.id.contains("phonesoftware"), "non-book collection leaked: {}", src.id);
+            assert!(
+                src.estimated_items > 0,
+                "zero estimated_items for {}",
+                src.id
+            );
+            assert!(
+                src.source_url.starts_with("https://"),
+                "non-https url for {}",
+                src.id
+            );
+            assert!(
+                !src.name_ar.contains("بدون نص") && !src.name_ar.contains("غير مكتملة"),
+                "maintenance category leaked: {}",
+                src.id
+            );
+            assert!(
+                !src.id.contains("no_preview") && !src.id.contains("phonesoftware"),
+                "non-book collection leaked: {}",
+                src.id
+            );
             categories.insert(src.category.as_str());
             drivers.insert(src.driver.as_str());
         }
@@ -1269,6 +1580,38 @@ mod tests {
 
         let q_res = list_sources(None, None, None, Some("القرآن"), 10, 0).unwrap();
         assert!(q_res["matching_sources"].as_u64().unwrap() >= 1);
+    }
+
+    #[test]
+    fn ranks_book_identity_and_language_from_metadata() {
+        let rows = vec![
+            json!({"title":"الأيام النضرة","authors":["اسم مختلف"],"languages":["ara"]}),
+            json!({"title":"الأيام الكتاب الأول طه حسين","languages":["Arabic"]}),
+            json!({"title":"الأيام","authors":["Ṭāhā Ḥusayn"],"languages":["ar"]}),
+            json!({"title":"الأيام","authors":["طه حسين"],"languages":["en"]}),
+            json!({"title":"الأيام","authors":["طه حسين"]}),
+        ];
+        let result = rank_candidates(
+            rows,
+            &["الأيام"],
+            &["طه حسين", "Taha Husayn"],
+            Some("ara"),
+            10,
+        );
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0]["author_match"], "matched");
+        assert_eq!(result[0]["title_match"], "exact");
+        assert_eq!(result[1]["coverage"], "part_claim");
+    }
+
+    #[test]
+    fn distinguishes_catalog_link_candidates_from_verified_downloads() {
+        let mut row = json!({"driver":"wikisource_ar","source_id":"wikisource_ar","identifier":"كتاب",
+                             "download_url":"https://ws-export.wmcloud.org/somebook"});
+        mark_link_candidates(&mut row);
+        assert_eq!(row["download_candidates"].as_array().unwrap().len(), 1);
+        assert!(row.get("download_url").is_none());
+        assert_eq!(row["resolve_download"]["identifier"], "كتاب");
     }
 
     #[test]

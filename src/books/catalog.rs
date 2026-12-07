@@ -16,9 +16,8 @@ pub(super) async fn search(
     cancel: &CancellationToken,
 ) -> Result<Value, &'static str> {
     validate_query(title, author, limit)?;
-    if language.is_some_and(|code| code.len() != 3 || !code.bytes().all(|c| c.is_ascii_lowercase()))
-    {
-        return Err("invalid_catalog_language");
+    if let Some(code) = language {
+        validate_language(code)?;
     }
     let titles = variants(Some(title), title_aliases)?;
     let authors = variants(author, author_aliases)?;
@@ -37,7 +36,15 @@ pub(super) async fn search(
     work_results(&body, &authors, language)
 }
 
-fn variants<'a>(
+pub(super) fn validate_language(code: &str) -> Result<(), &'static str> {
+    if code.len() == 3 && code.bytes().all(|c| c.is_ascii_lowercase()) {
+        Ok(())
+    } else {
+        Err("invalid_catalog_language")
+    }
+}
+
+pub(super) fn variants<'a>(
     primary: Option<&'a str>,
     aliases: &'a [String],
 ) -> Result<Vec<&'a str>, &'static str> {

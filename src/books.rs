@@ -2,6 +2,7 @@
 mod arabic_sources;
 mod catalog;
 mod comparison;
+mod download_probe;
 mod inspection;
 mod open_editions;
 
@@ -287,21 +288,20 @@ pub(crate) async fn call(input: Value, cancel: CancellationToken) -> Value {
             limit,
         } => match source {
             SearchSource::Arabic => {
-                if language.is_some() {
-                    Err("catalog_language_requires_open_library")
-                } else if !title_aliases.is_empty() || !author_aliases.is_empty() {
-                    Err("catalog_aliases_require_open_library")
-                } else {
-                    arabic_sources::search(
-                        &title,
-                        author.as_deref(),
-                        category.as_deref(),
-                        &arabic_sources,
-                        limit,
-                        &cancel,
-                    )
-                    .await
-                }
+                arabic_sources::search(
+                    &title,
+                    author.as_deref(),
+                    category.as_deref(),
+                    &arabic_sources,
+                    arabic_sources::ArabicSearchOptions {
+                        title_aliases: &title_aliases,
+                        author_aliases: &author_aliases,
+                        language: language.as_deref(),
+                    },
+                    limit,
+                    &cancel,
+                )
+                .await
             }
             _ if category.is_some() || !arabic_sources.is_empty() => {
                 Err("arabic_filters_require_arabic_source")
@@ -376,15 +376,15 @@ pub(crate) fn schema() -> Value {
         "action":{"type":"string","enum":["search","list_sources","resolve_download","edition","inspect","compare_text"]},
         "title":{"type":"string","maxLength":160},"author":{"type":"string","maxLength":160},
         "title_aliases":{"type":"array","maxItems":4,"items":{"type":"string","maxLength":160},
-            "description":"Alternate titles in the same Open Library search."},
+            "description":"Alternate titles in the same Open Library or Arabic source search."},
         "author_aliases":{"type":"array","maxItems":4,"items":{"type":"string","maxLength":160},
-            "description":"Alternate author spellings in the same Open Library search."},
+            "description":"Alternate author spellings in the same Open Library or Arabic source search."},
         "language":{"type":"string","pattern":"^[a-z]{3}$",
-            "description":"Required edition language in Open Library, e.g. ara, eng or fre. Search with the original title when known."},
+            "description":"Required catalog language in Open Library or Arabic source search, e.g. ara, eng or fre. Search with the original title when known."},
         "category":{"type":"string","maxLength":64,
             "description":"Arabic book genre/category slug (for source:'arabic' or action:'list_sources'), e.g. novels, literature, history, science, medicine, computer_science, quran_tafsir, audiobooks."},
         "arabic_sources":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":80},
-            "description":"Specific source IDs from the 600+ Arabic book sources catalog (for source:'arabic')."},
+            "description":"Specific source IDs from the Arabic book sources catalog (for source:'arabic')."},
         "driver":{"type":"string","maxLength":40,
             "description":"Filter Arabic sources by driver in list_sources (e.g. archive_collection, archive_query, islamhouse, wikisource_ar, openalex_ar, doaj_ar, zenodo_ar, turath)."},
         "format":{"type":"string","maxLength":16,
