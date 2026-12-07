@@ -144,7 +144,7 @@ pub(super) async fn download(
     if result["submissions"].as_array().is_some_and(|attempts| {
         attempts
             .iter()
-            .any(|attempt| attempt["state"] == "submitted")
+            .any(|attempt| attempt["state"] == "submitted" && attempt["completion_proof_id"].is_null())
     }) {
         result["download_protection"] = json!({
             "verdict":"not_scanned",

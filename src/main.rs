@@ -283,6 +283,7 @@ async fn execute(cli: Cli) -> Result<u8, SearchError> {
     #[cfg(windows)]
     if let Action::Aria2Worker { profile, proof_id, target, program, arguments } = &cli.command {
         torrent_search::execution::run_aria2_worker(profile, proof_id, target, program, arguments)
+            .await
             .map_err(SearchError::Runtime)?;
         return Ok(0);
     }

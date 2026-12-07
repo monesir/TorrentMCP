@@ -180,45 +180,20 @@ async fn aria2(
     let Some(executable) = configured_program("aria2c.exe") else {
         return failed(requested, filename);
     };
-    let (argv, actual_name) = aria2_arguments(url, directory, filename, magnet, torbox);
-    if !magnet && let Some(name) = actual_name {
-        return submit_with_proof(
-            &executable,
-            &argv,
-            &directory.join(name),
-            profile,
-            filename,
-            cancel,
-        )
-        .await;
+    if magnet {
+        return json!({"filename":filename,"client":"Aria2","state":"failed",
+            "error":{"code":"unsupported_protected_transfer",
+            "message":"Use the native selected-file downloader or an external torrent client for a magnet."}});
     }
-    let claim = send_wmi(&executable, &argv, cancel).await;
-    let (pid, method) = match claim {
-        Wmi::Accepted(pid) => (pid, "wmi"),
-        Wmi::Rejected => {
-            if cancel.is_cancelled() {
-                return json!({"state":"cancelled"});
-            }
-            let Ok(child) = command(&executable, &argv)
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-            else {
-                return failed(requested, filename);
-            };
-            (child.id().expect("spawned aria2 process ID"), "process")
-        }
-        Wmi::Unknown => {
-            let mut attempt = failed(requested, filename);
-            attempt["side_effects_unknown"] = json!(true);
-            attempt["error"] = json!({"code":"downloader_acknowledgement_uncertain",
-                "message":"Aria2 launch acknowledgement was unavailable. Check the downloader before submitting again."});
-            return attempt;
-        }
-    };
-    json!({"filename":filename,"client":"Aria2","state":"submitted",
-        "process_id":pid,"launch_method":method})
+    let fallback_name = url::Url::parse(url).ok().and_then(|url| {
+        url.path_segments()?.next_back().and_then(aria2_filename)
+    });
+    let (argv, actual_name) = aria2_arguments(
+        url, directory, filename.or(fallback_name.as_deref()).or(Some("download.bin")), false, torbox,
+    );
+    let Some(name) = actual_name else { return failed(requested, filename); };
+    submit_with_proof(&executable, &argv, &directory.join(name), profile, filename, cancel).await
 }
-
 async fn submit_with_proof(
     downloader: &Path,
     args: &[OsString],
@@ -234,7 +209,9 @@ async fn submit_with_proof(
     ) else {
         return failed("Aria2", filename);
     };
-    let Some(parent) = target.parent().and_then(|p| p.canonicalize().ok()) else {
+    let Some(parent) = target.parent()
+        .filter(|p| crate::season_audit::path_within_root(p).is_ok())
+        .and_then(|p| p.canonicalize().ok()) else {
         return failed("Aria2", filename);
     };
     let Some(name) = target.file_name() else {

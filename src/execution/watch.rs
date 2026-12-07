@@ -418,7 +418,10 @@ fn verify(
                         );
                         exited = true;
                     }
-                    Some("starting" | "running") => (),
+                    Some("starting" | "running" | "scanning") => (),
+                    Some("protection_failed") => {
+                        return Err("Download protection stopped publication; no postprocessing".into());
+                    }
                     Some("failed" | "launch_failed") => {
                         return Err("aria2 exited unsuccessfully; no postprocessing".into());
                     }

@@ -198,16 +198,26 @@ pub(super) async fn scan_and_publish(
     size: u64,
     sha256: [u8; 32],
 ) -> std::io::Result<Value> {
-    checked_publish(staged, target, size, sha256, |path| scan(path)).await
+    checked_publish(staged, target, size, Some(sha256), |path| scan(path))
+        .await
+        .map(|(receipt, _)| receipt)
+}
+
+pub(super) async fn scan_download(
+    staged: &Path,
+    target: &Path,
+    size: u64,
+) -> std::io::Result<(Value, Option<FileSnapshot>)> {
+    checked_publish(staged, target, size, None, |path| scan(path)).await
 }
 
 async fn checked_publish<'a, F, S>(
     staged: &'a Path,
     target: &Path,
     size: u64,
-    sha256: [u8; 32],
+    sha256: Option<[u8; 32]>,
     scanner: S,
-) -> std::io::Result<Value>
+) -> std::io::Result<(Value, Option<FileSnapshot>)>
 where
     S: FnOnce(&'a Path) -> F,
     F: std::future::Future<Output = Verdict>,
@@ -215,12 +225,16 @@ where
     let parent = target
         .parent()
         .ok_or_else(|| std::io::Error::other("Missing destination directory"))?;
-    if staged.parent() != Some(parent)
+    let staged_dir = staged
+        .parent()
+        .ok_or_else(|| std::io::Error::other("Missing staging directory"))?;
+    if (staged_dir != parent && staged_dir.parent() != Some(parent))
         || !fs::symlink_metadata(staged)
             .is_ok_and(|meta| meta.is_file() && !crate::season_audit::is_link(&meta))
     {
         return Err(std::io::Error::other("Unsafe download staging path"));
     }
+    crate::season_audit::path_within_root(staged_dir).map_err(std::io::Error::other)?;
     let file = lock_read(staged)?;
     let snapshot = FileSnapshot::from_file(&file)?;
     if !snapshot.matches(&file, size) {
@@ -231,6 +245,9 @@ where
         let mut header = [0; 64];
         reader.seek(SeekFrom::Start(0))?;
         let count = reader.read(&mut header)?;
+        let Some(sha256) = sha256 else {
+            return Ok((header, count));
+        };
         let mut digest = Sha256::new();
         digest.update(&header[..count]);
         let mut chunk = vec![0; 256 * 1024];
@@ -278,8 +295,9 @@ where
             ));
         }
         receipt["published_identity_verified"] = json!(true);
+        return Ok((receipt, Some(snapshot)));
     }
-    Ok(receipt)
+    Ok((receipt, None))
 }
 
 #[cfg(test)]
@@ -334,7 +352,7 @@ mod tests {
                 &staged,
                 &final_path,
                 data.len() as u64,
-                [0; 32],
+                Some([0; 32]),
                 |_| async { panic!("The scanner must not receive mismatched bytes") }
             )
             .await
@@ -342,20 +360,23 @@ mod tests {
         );
         assert!(!final_path.exists());
         for verdict in [Verdict::Detected, Verdict::Unavailable, Verdict::TimedOut] {
-            let result =
-                checked_publish(&staged, &final_path, data.len() as u64, digest, |_| async {
-                    verdict
-                })
-                .await
-                .unwrap();
-            assert_ne!(result["policy"], "allowed");
+            let result = checked_publish(
+                &staged,
+                &final_path,
+                data.len() as u64,
+                Some(digest),
+                |_| async { verdict },
+            )
+            .await
+            .unwrap();
+            assert_ne!(result.0["policy"], "allowed");
             assert!(!final_path.exists());
         }
         let result = checked_publish(
             &staged,
             &final_path,
             data.len() as u64,
-            digest,
+            Some(digest),
             |path| async move {
                 assert_eq!(fs::read(path).unwrap(), data);
                 assert!(fs::OpenOptions::new().write(true).open(path).is_err());
@@ -364,12 +385,16 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(result["published_identity_verified"], true);
+        assert_eq!(result.0["published_identity_verified"], true);
         assert_eq!(fs::read(&final_path).unwrap(), data);
         assert!(
-            checked_publish(&staged, &final_path, data.len() as u64, digest, |_| async {
-                Verdict::NoThreatReported
-            })
+            checked_publish(
+                &staged,
+                &final_path,
+                data.len() as u64,
+                Some(digest),
+                |_| async { Verdict::NoThreatReported }
+            )
             .await
             .is_err()
         );

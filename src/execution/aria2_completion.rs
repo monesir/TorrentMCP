@@ -90,7 +90,7 @@ impl FileSnapshot {
     }
 }
 
-pub fn run(
+pub async fn run(
     profile: &Path,
     id: &str,
     target: &Path,
@@ -116,8 +116,36 @@ pub fn run(
         &path,
         &json!({ "state": "starting", "target_path": target }),
     )?;
+    let parent = target.parent().ok_or("Missing aria2 destination")?;
+    let stage = match crate::season_audit::path_within_root(parent).and_then(|_| {
+        tempfile::Builder::new()
+            .prefix(".torrentx-aria2-")
+            .tempdir_in(parent)
+            .map_err(|e| e.to_string())
+    }) {
+        Ok(stage) => stage,
+        Err(_) => {
+            return write(
+                &path,
+                &json!({"state":"launch_failed","target_path":target}),
+            );
+        }
+    };
+    let staged_file = stage.path().join("payload.part");
+    if fs::symlink_metadata(target).is_ok() {
+        return write(
+            &path,
+            &json!({"state":"launch_failed","target_path":target,"error":{"code":"destination_exists"}}),
+        );
+    }
     let child = Command::new(program)
         .args(args)
+        .arg("--no-conf=true")
+        .arg("--allow-overwrite=false")
+        .arg("--dir")
+        .arg(stage.path())
+        .arg("--out")
+        .arg("payload.part")
         .creation_flags(0x08000000)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -141,8 +169,23 @@ pub fn run(
     );
     let exit = child.wait().ok().and_then(|status| status.code());
     let final_record = if exit == Some(0) {
-        if let Some(snapshot) = completed_snapshot(target) {
-            json!({"state":"completed","target_path":target,"process_id":pid,"file":snapshot})
+        if let Some(snapshot) = completed_snapshot(&staged_file) {
+            let _ = write(
+                &path,
+                &json!({"state":"scanning","target_path":target,"process_id":pid}),
+            );
+            match super::download_protection::scan_download(&staged_file, target, snapshot.bytes)
+                .await
+            {
+                Ok((protection, Some(snapshot))) => {
+                    json!({"state":"completed","target_path":target,
+                    "process_id":pid,"file":snapshot,"download_protection":protection})
+                }
+                Ok((protection, None)) => json!({"state":"protection_failed","target_path":target,
+                    "process_id":pid,"download_protection":protection}),
+                Err(_) => json!({"state":"protection_failed","target_path":target,
+                    "process_id":pid,"download_protection":{"verdict":"inconclusive","policy":"held"}}),
+            }
         } else {
             json!({"state":"verification_failed","target_path":target,"process_id":pid})
         }

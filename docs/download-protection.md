@@ -5,7 +5,8 @@ TorrentX checks files downloaded through the native `torrent_file` route (one ex
 | Route | TorrentX protection |
 | --- | --- |
 | Native exact-file P2P download | Scan and deny publication on detection, uncertainty, executable signatures or recognized archives |
-| Local HTTPS and Debrid links handed to aria2, IDM or FDM | Submission only for protection purposes. `download_protection.verdict=not_scanned` on the direct download receipt |
+| Local HTTPS and Debrid links downloaded by aria2 | The worker uses a private staging directory and scans before publishing. Use `execution_status` for `download_progress.download_protection` and completion evidence |
+| Local HTTPS and Debrid links handed to IDM or FDM | Submission only for protection purposes. `download_protection.verdict=not_scanned` on the direct download receipt |
 | Whole torrent handed to qBittorrent | The client writes the files. The direct download receipt reports `not_scanned` |
 | Remote SSH download | The remote client owns the output. This gate does not scan it |
 | Provider library, direct playback and TV handoff | No staged local file for this gate |

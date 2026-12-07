@@ -223,6 +223,10 @@ async fn read_in(directory: Option<&Path>, arguments: &Map<String, Value>) -> Va
                 if let Some(target) = verified_target {
                     result.insert("target_path".into(), target);
                 }
+            } else if progress["state"] == "download_failed" {
+                result.insert("state".into(), json!("failed"));
+                result.insert("error".into(), json!({"code":"download_failed",
+                    "message":"A download did not complete or pass publication checks. See download_progress."}));
             }
             result.insert("completion_confirmed".into(), json!(completed));
             result.insert("download_progress".into(), progress);
@@ -254,6 +258,7 @@ fn download_progress(profile: &Path, submissions: &[Value], not_submitted: u64) 
     let mut completed = 0;
     let mut failed = 0;
     let mut downloading = 0;
+    let mut protection = Vec::new();
     for item in submissions {
         if item["state"] == "failed" {
             failed += 1;
@@ -290,6 +295,9 @@ fn download_progress(profile: &Path, submissions: &[Value], not_submitted: u64) 
         {
             continue;
         }
+        if proof["download_protection"].is_object() {
+            protection.push(json!({"file":item["filename"],"protection":proof["download_protection"]}));
+        }
         match proof["state"].as_str() {
             Some("completed") => {
                 if serde_json::from_value::<FileSnapshot>(proof["file"].clone())
@@ -298,8 +306,8 @@ fn download_progress(profile: &Path, submissions: &[Value], not_submitted: u64) 
                     completed += 1;
                 }
             }
-            Some("failed" | "verification_failed") => failed += 1,
-            Some("running") => downloading += 1,
+            Some("failed" | "verification_failed" | "protection_failed") => failed += 1,
+            Some("running" | "scanning") => downloading += 1,
             _ => {}
         }
     }
@@ -313,7 +321,11 @@ fn download_progress(profile: &Path, submissions: &[Value], not_submitted: u64) 
     } else {
         "submitted"
     };
-    json!({"state":state,"files_total":total,"files_completed":completed,"files_failed":failed})
+    let mut progress = json!({"state":state,"files_total":total,"files_completed":completed,"files_failed":failed});
+    if !protection.is_empty() {
+        progress["download_protection"] = json!(protection);
+    }
+    progress
 }
 
 #[cfg(test)]
