@@ -386,7 +386,7 @@ pub(crate) fn schema() -> Value {
         "arabic_sources":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":80},
             "description":"Specific source IDs from the 600+ Arabic book sources catalog (for source:'arabic')."},
         "driver":{"type":"string","maxLength":40,
-            "description":"Filter Arabic sources by driver in list_sources (e.g. archive_collection, archive_query, islamhouse, wikisource_ar, openalex_ar, zenodo_ar, turath)."},
+            "description":"Filter Arabic sources by driver in list_sources (e.g. archive_collection, archive_query, islamhouse, wikisource_ar, openalex_ar, doaj_ar, zenodo_ar, turath)."},
         "format":{"type":"string","maxLength":16,
             "description":"Filter Arabic sources by format in list_sources (e.g. pdf, epub, mp3)."},
         "query":{"type":"string","maxLength":160,

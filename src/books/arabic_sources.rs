@@ -19,6 +19,7 @@ const DEFAULT_ARABIC_SOURCES: &[&str] = &[
     "ia_col_ketabpedia",
     "wikisource_ar",
     "openalex_ar_books",
+    "doaj_ar_all",
     "islamhouse_books",
     "zenodo_ar_books",
 ];
@@ -315,6 +316,7 @@ async fn search_one(
         }
         "wikisource_ar" => search_wikisource(src, title, author, limit, cancel).await,
         "openalex_ar" => search_openalex(src, title, author, limit, cancel).await,
+        "doaj_ar" => search_doaj(src, title, author, limit, cancel).await,
         "zenodo_ar" => search_zenodo(src, title, author, limit, cancel).await,
         "turath" => search_turath(src, title, limit, cancel).await,
         "open_library_ar" => {
@@ -481,9 +483,9 @@ async fn search_islamhouse(
         let cat_id = src.config["category_id"]
             .as_str()
             .ok_or("invalid_source_config")?;
-        format!("{ISLAMHOUSE_BASE}/get-category-items/{cat_id}/{section}/ar/ar/1/25/json")
+        format!("{ISLAMHOUSE_BASE}/get-category-items/{cat_id}/{section}/ar/ar/1/50/json")
     } else {
-        format!("{ISLAMHOUSE_BASE}/{section}/ar/ar/1/25/json")
+        format!("{ISLAMHOUSE_BASE}/{section}/ar/ar/1/50/json")
     };
     let url = Url::parse(&url_str).map_err(|_| "invalid_source_config")?;
     let bytes = fetch_bytes(url, MAX_API_BYTES, cancel).await?;
@@ -681,6 +683,89 @@ async fn search_openalex(
             "source_url": landing,
             "download_url": pdf_url,
             "download_urls": download_urls,
+        }));
+    }
+    Ok(out)
+}
+
+async fn search_doaj(
+    src: &ArabicBookSource,
+    title: &str,
+    author: Option<&str>,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Vec<Value>, &'static str> {
+    let clean_title = sanitize_solr(title);
+    let mut clauses = vec!["bibjson.journal.language:AR".to_owned()];
+    if let Some(issn) = src.config["issn"].as_str() {
+        clauses.push(format!("bibjson.journal.issns:\"{issn}\""));
+    }
+    if !clean_title.is_empty() {
+        clauses.push(format!("({clean_title})"));
+    }
+    if let Some(auth) = author.map(sanitize_solr).filter(|s| !s.is_empty()) {
+        clauses.push(format!("({auth})"));
+    }
+    let query_str = clauses.join(" AND ");
+    let mut url = Url::parse("https://doaj.org/api/search/articles/").expect("fixed URL");
+    url.path_segments_mut()
+        .expect("mutable path")
+        .pop_if_empty()
+        .push(&query_str);
+    url.query_pairs_mut()
+        .append_pair("pageSize", &limit.to_string());
+
+    let bytes = fetch_bytes(url, MAX_API_BYTES, cancel).await?;
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
+    let results = body["results"]
+        .as_array()
+        .ok_or("invalid_catalog_response")?;
+
+    let mut out = Vec::with_capacity(results.len());
+    for row in results {
+        let bj = &row["bibjson"];
+        let Some(work_title) = label(&bj["title"]) else {
+            continue;
+        };
+        let authors: Vec<String> = bj["author"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(12)
+            .filter_map(|a| label(&a["name"]).map(str::to_owned))
+            .collect();
+        let downloads: Vec<Value> = bj["link"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|link| {
+                if link["type"].as_str() != Some("fulltext") {
+                    return None;
+                }
+                let u = label(&link["url"])?;
+                if !u.starts_with("https://") && !u.starts_with("http://") {
+                    return None;
+                }
+                let fmt = label(&link["content_type"])
+                    .unwrap_or("pdf")
+                    .to_ascii_lowercase();
+                Some(json!({"format": fmt, "url": u}))
+            })
+            .collect();
+        let primary = downloads.first().and_then(|d| d["url"].as_str());
+        let id = label(&row["id"]).unwrap_or_default();
+        out.push(json!({
+            "source_id": src.id,
+            "source_name_ar": src.name_ar,
+            "driver": src.driver,
+            "category": src.category,
+            "identifier": id,
+            "title": work_title,
+            "authors": authors,
+            "year": label(&bj["year"]),
+            "source_url": primary.unwrap_or(&src.source_url),
+            "download_url": primary,
+            "download_urls": downloads,
         }));
     }
     Ok(out)
@@ -1109,6 +1194,7 @@ mod tests {
         assert!(drivers.contains("islamhouse"));
         assert!(drivers.contains("wikisource_ar"));
         assert!(drivers.contains("openalex_ar"));
+        assert!(drivers.contains("doaj_ar"));
     }
 
     #[test]

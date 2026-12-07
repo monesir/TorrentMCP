@@ -36,6 +36,20 @@
     }
   },
   {
+    "id": "doaj_ar_all",
+    "name_ar": "دليل الدوريات والبحوث المفتوحة (DOAJ) — العربية",
+    "name_en": "DOAJ Arabic Open-Access Publications",
+    "driver": "doaj_ar",
+    "category": "academic_theses",
+    "category_ar": "الأبحاث والرسائل الجامعية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 247369,
+    "source_url": "https://doaj.org/",
+    "config": {}
+  },
+  {
     "id": "islamhouse_books",
     "name_ar": "دار الإسلام (IslamHouse) — مكتبة الكتب العربية",
     "name_en": "IslamHouse Arabic Books",
@@ -235,9 +249,43 @@
       "epub"
     ],
     "estimated_items": 25000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:رواية OR subj",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%B1%D9%88%D8%A7%D9%8A%D8%A9%20OR%20subj",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:رواية OR subject:روايات OR subject:fiction OR subject:novels OR title:رواية OR title:قصص)"
+    }
+  },
+  {
+    "id": "ia_genre_novels_detective",
+    "name_ar": "أرشيف روايات الغموض والبوليسية والخيال العلمي",
+    "name_en": "Archive.org Arabic Mystery, Sci-Fi & Fantasy Novels",
+    "driver": "archive_query",
+    "category": "novels",
+    "category_ar": "الروايات والقصص",
+    "formats": [
+      "pdf",
+      "epub"
+    ],
+    "estimated_items": 4500,
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28title%3A%D8%BA%D9%85%D9%88%D8%B6%20OR%20title%3A%D8%AE",
+    "config": {
+      "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (title:غموض OR title:خيال OR title:رعب OR title:بوليسية OR title:فانتازيا OR title:ما وراء الطبيعة)"
+    }
+  },
+  {
+    "id": "ia_genre_short_stories",
+    "name_ar": "أرشيف القصص القصيرة والمجموعات القصصية",
+    "name_en": "Archive.org Arabic Short Stories",
+    "driver": "archive_query",
+    "category": "novels",
+    "category_ar": "الروايات والقصص",
+    "formats": [
+      "pdf",
+      "epub"
+    ],
+    "estimated_items": 6000,
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28title%3A%22%D9%82%D8%B5%D8%B5%20%D9%82%D8%B5%D9%8A%D8%B1%D8%A9%22%20OR%20",
+    "config": {
+      "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (title:\"قصص قصيرة\" OR title:\"مجموعة قصصية\" OR title:أقاصيص OR subject:\"قصص قصيرة\")"
     }
   },
   {
@@ -252,9 +300,26 @@
       "epub"
     ],
     "estimated_items": 12000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (title:ترجمة OR subjec",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28title%3A%D8%AA%D8%B1%D8%AC%D9%85%D8%A9%20OR%20subjec",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (title:ترجمة OR subject:ترجمة OR subject:مترجم OR subject:translated)"
+    }
+  },
+  {
+    "id": "ia_genre_translated_russian_euro",
+    "name_ar": "أرشيف الأدب الروسي والأوروبي المترجم للعربية",
+    "name_en": "Archive.org Translated Russian & European Classics",
+    "driver": "archive_query",
+    "category": "translated_classics",
+    "category_ar": "الأعمال المترجمة والكلاسيكيات",
+    "formats": [
+      "pdf",
+      "epub"
+    ],
+    "estimated_items": 4000,
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28title%3A%D8%AF%D9%88%D8%B3%D8%AA%D9%88%D9%8A%D9%81%D8%B3%D9%83%D9%8A%20OR%20t",
+    "config": {
+      "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (title:دوستويفسكي OR title:تولستوي OR title:تشيخوف OR title:شكسبير OR title:كافكا OR title:فيكتور هوجو)"
     }
   },
   {
@@ -269,9 +334,26 @@
       "epub"
     ],
     "estimated_items": 18000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:شعر OR subjec",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%B4%D8%B9%D8%B1%20OR%20subjec",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:شعر OR subject:ديوان OR subject:poetry OR title:ديوان OR title:شعر)"
+    }
+  },
+  {
+    "id": "ia_genre_classical_poetry",
+    "name_ar": "أرشيف الشعر الجاهلي والأموي والعباسي والأندلسي",
+    "name_en": "Archive.org Classical Arabic Poetry",
+    "driver": "archive_query",
+    "category": "poetry",
+    "category_ar": "الشعر والدواوين",
+    "formats": [
+      "pdf",
+      "epub"
+    ],
+    "estimated_items": 7000,
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28title%3A%D8%A7%D9%84%D9%85%D8%B9%D9%84%D9%82%D8%A7%D8%AA%20OR%20tit",
+    "config": {
+      "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (title:المعلقات OR title:المتنبي OR title:المعري OR title:البحتري OR title:أبو تمام OR title:الأندلسي)"
     }
   },
   {
@@ -286,7 +368,7 @@
       "epub"
     ],
     "estimated_items": 30000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:أدب OR subjec",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%A3%D8%AF%D8%A8%20OR%20subjec",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:أدب OR subject:literature OR subject:نقد OR title:الأدب)"
     }
@@ -303,7 +385,7 @@
       "epub"
     ],
     "estimated_items": 40000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:تاريخ OR subj",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%AA%D8%A7%D8%B1%D9%8A%D8%AE%20OR%20subj",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:تاريخ OR subject:history OR title:تاريخ)"
     }
@@ -320,7 +402,7 @@
       "epub"
     ],
     "estimated_items": 15000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:سيرة OR subje",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%B3%D9%8A%D8%B1%D8%A9%20OR%20subje",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:سيرة OR subject:تراجم OR subject:مذكرات OR subject:biography OR title:تراجم OR title:مذكرات)"
     }
@@ -337,9 +419,26 @@
       "epub"
     ],
     "estimated_items": 14000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:فلسفة OR subj",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D9%81%D9%84%D8%B3%D9%81%D8%A9%20OR%20subj",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:فلسفة OR subject:منطق OR subject:philosophy OR title:فلسفة OR title:الفكر)"
+    }
+  },
+  {
+    "id": "ia_genre_islamic_philosophy",
+    "name_ar": "أرشيف الفلسفة الإسلامية وعلم الكلام",
+    "name_en": "Archive.org Islamic Philosophy & Kalam",
+    "driver": "archive_query",
+    "category": "philosophy",
+    "category_ar": "الفلسفة والفكر والمنطق",
+    "formats": [
+      "pdf",
+      "epub"
+    ],
+    "estimated_items": 6500,
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28title%3A%22%D8%A7%D8%A8%D9%86%20%D8%B1%D8%B4%D8%AF%22%20OR%20ti",
+    "config": {
+      "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (title:\"ابن رشد\" OR title:\"ابن سينا\" OR title:الفارابي OR title:الغزالي OR title:\"علم الكلام\")"
     }
   },
   {
@@ -354,7 +453,7 @@
       "epub"
     ],
     "estimated_items": 8000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:\"علم النفس\" O",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%22%D8%B9%D9%84%D9%85%20%D8%A7%D9%84%D9%86%D9%81%D8%B3%22%20O",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:\"علم النفس\" OR subject:psychology OR title:\"علم النفس\" OR title:النفسي)"
     }
@@ -371,7 +470,7 @@
       "epub"
     ],
     "estimated_items": 9000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:\"علم الاجتماع",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%22%D8%B9%D9%84%D9%85%20%D8%A7%D9%84%D8%A7%D8%AC%D8%AA%D9%85%D8%A7%D8%B9",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:\"علم الاجتماع\" OR subject:sociology OR title:\"علم الاجتماع\" OR title:الاجتماعي)"
     }
@@ -388,7 +487,7 @@
       "epub"
     ],
     "estimated_items": 35000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:تفسير OR subj",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%AA%D9%81%D8%B3%D9%8A%D8%B1%20OR%20subj",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:تفسير OR subject:قرآن OR subject:quran OR title:تفسير OR title:القرآن)"
     }
@@ -405,7 +504,7 @@
       "epub"
     ],
     "estimated_items": 28000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:حديث OR subje",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%AD%D8%AF%D9%8A%D8%AB%20OR%20subje",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:حديث OR subject:hadith OR title:الحديث OR title:صحيح OR title:سنن)"
     }
@@ -422,7 +521,7 @@
       "epub"
     ],
     "estimated_items": 32000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:فقه OR subjec",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D9%81%D9%82%D9%87%20OR%20subjec",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:فقه OR subject:fiqh OR title:الفقه OR title:أصول OR title:فتاوى)"
     }
@@ -439,7 +538,7 @@
       "epub"
     ],
     "estimated_items": 20000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:عقيدة OR subj",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%B9%D9%82%D9%8A%D8%AF%D8%A9%20OR%20subj",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:عقيدة OR subject:توحيد OR subject:أديان OR title:العقيدة OR title:التوحيد)"
     }
@@ -456,7 +555,7 @@
       "epub"
     ],
     "estimated_items": 15000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:السيرة OR sub",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%A7%D9%84%D8%B3%D9%8A%D8%B1%D8%A9%20OR%20sub",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:السيرة OR subject:seerah OR title:\"السيرة النبوية\" OR title:الصحابة)"
     }
@@ -473,7 +572,7 @@
       "jp2"
     ],
     "estimated_items": 12000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:مخطوطات OR su",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D9%85%D8%AE%D8%B7%D9%88%D8%B7%D8%A7%D8%AA%20OR%20su",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:مخطوطات OR subject:manuscripts OR title:مخطوط OR title:مخطوطة)"
     }
@@ -490,7 +589,7 @@
       "epub"
     ],
     "estimated_items": 6000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:رياضيات OR su",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%B1%D9%8A%D8%A7%D8%B6%D9%8A%D8%A7%D8%AA%20OR%20su",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:رياضيات OR subject:mathematics OR title:الرياضيات OR title:جبر OR title:هندسة)"
     }
@@ -507,7 +606,7 @@
       "epub"
     ],
     "estimated_items": 7000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:فيزياء OR sub",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D9%81%D9%8A%D8%B2%D9%8A%D8%A7%D8%A1%20OR%20sub",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:فيزياء OR subject:كيمياء OR subject:فلك OR title:الفيزياء OR title:الكيمياء OR title:الفلك)"
     }
@@ -524,7 +623,7 @@
       "epub"
     ],
     "estimated_items": 9000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:طب OR subject",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%B7%D8%A8%20OR%20subject",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:طب OR subject:medicine OR title:الطب OR title:صيدلة OR title:تشريح)"
     }
@@ -541,7 +640,7 @@
       "epub"
     ],
     "estimated_items": 8000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:هندسة OR subj",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D9%87%D9%86%D8%AF%D8%B3%D8%A9%20OR%20subj",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:هندسة OR subject:engineering OR title:الهندسة OR title:ميكانيكا OR title:كهرباء)"
     }
@@ -558,7 +657,7 @@
       "epub"
     ],
     "estimated_items": 6500,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:برمجة OR subj",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%A8%D8%B1%D9%85%D8%AC%D8%A9%20OR%20subj",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:برمجة OR subject:حاسوب OR subject:computer OR title:برمجة OR title:حاسوب OR title:شبكات OR title:الذكاء)"
     }
@@ -575,7 +674,7 @@
       "epub"
     ],
     "estimated_items": 11000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:اقتصاد OR sub",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%A7%D9%82%D8%AA%D8%B5%D8%A7%D8%AF%20OR%20sub",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:اقتصاد OR subject:إدارة OR subject:economics OR title:الاقتصاد OR title:الإدارة OR title:محاسبة)"
     }
@@ -592,7 +691,7 @@
       "epub"
     ],
     "estimated_items": 14000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:سياسة OR subj",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%B3%D9%8A%D8%A7%D8%B3%D8%A9%20OR%20subj",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:سياسة OR subject:politics OR title:السياسة OR title:السياسي OR title:الدبلوماسية)"
     }
@@ -609,7 +708,7 @@
       "epub"
     ],
     "estimated_items": 13000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:قانون OR subj",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D9%82%D8%A7%D9%86%D9%88%D9%86%20OR%20subj",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:قانون OR subject:law OR title:القانون OR title:التشريع OR title:القضاء)"
     }
@@ -626,7 +725,7 @@
       "epub"
     ],
     "estimated_items": 10000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:تربية OR subj",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%AA%D8%B1%D8%A8%D9%8A%D8%A9%20OR%20subj",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:تربية OR subject:تعليم OR subject:education OR title:التربية OR title:التعليم OR title:مناهج)"
     }
@@ -643,7 +742,7 @@
       "epub"
     ],
     "estimated_items": 22000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:نحو OR subjec",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D9%86%D8%AD%D9%88%20OR%20subjec",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:نحو OR subject:لغة OR subject:بلاغة OR title:النحو OR title:الصرف OR title:البلاغة)"
     }
@@ -660,7 +759,7 @@
       "epub"
     ],
     "estimated_items": 8000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:معجم OR subje",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D9%85%D8%B9%D8%AC%D9%85%20OR%20subje",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:معجم OR subject:قاموس OR subject:dictionary OR title:معجم OR title:قاموس OR title:لسان)"
     }
@@ -677,7 +776,7 @@
       "epub"
     ],
     "estimated_items": 6000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:أطفال OR subj",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%A3%D8%B7%D9%81%D8%A7%D9%84%20OR%20subj",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:أطفال OR subject:children OR title:أطفال OR title:للأطفال OR title:حكايات)"
     }
@@ -695,7 +794,7 @@
       "cbr"
     ],
     "estimated_items": 3500,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:كوميكس OR sub",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D9%83%D9%88%D9%85%D9%8A%D9%83%D8%B3%20OR%20sub",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:كوميكس OR subject:مصورة OR subject:comics OR title:ميكي OR title:تانتان OR title:كوميكس)"
     }
@@ -712,7 +811,7 @@
       "epub"
     ],
     "estimated_items": 7500,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:فنون OR subje",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D9%81%D9%86%D9%88%D9%86%20OR%20subje",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:فنون OR subject:مسرح OR subject:سينما OR subject:عمارة OR title:المسرح OR title:السينما OR title:العمارة)"
     }
@@ -729,7 +828,7 @@
       "epub"
     ],
     "estimated_items": 7000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:جغرافيا OR su",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%AC%D8%BA%D8%B1%D8%A7%D9%81%D9%8A%D8%A7%20OR%20su",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:جغرافيا OR subject:رحلات OR subject:geography OR title:رحلة OR title:رحلات OR title:جغرافيا)"
     }
@@ -746,9 +845,26 @@
       "epub"
     ],
     "estimated_items": 5000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (title:\"تطوير الذات\" O",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28title%3A%22%D8%AA%D8%B7%D9%88%D9%8A%D8%B1%20%D8%A7%D9%84%D8%B0%D8%A7%D8%AA%22%20O",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (title:\"تطوير الذات\" OR title:\"التنمية البشرية\" OR title:النجاح OR title:العادات OR title:القيادة)"
+    }
+  },
+  {
+    "id": "ia_genre_self_dev_skills",
+    "name_ar": "أرشيف مهارات التواصل والإنتاجية وإدارة الوقت",
+    "name_en": "Archive.org Arabic Productivity & Leadership",
+    "driver": "archive_query",
+    "category": "self_development",
+    "category_ar": "تطوير الذات والمهارات",
+    "formats": [
+      "pdf",
+      "epub"
+    ],
+    "estimated_items": 3200,
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28title%3A%22%D8%A5%D8%AF%D8%A7%D8%B1%D8%A9%20%D8%A7%D9%84%D9%88%D9%82%D8%AA%22%20O",
+    "config": {
+      "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (title:\"إدارة الوقت\" OR title:\"فن الإقناع\" OR title:\"الذكاء العاطفي\" OR title:\"لغة الجسد\" OR title:الإنتاجية)"
     }
   },
   {
@@ -763,7 +879,7 @@
       "epub"
     ],
     "estimated_items": 9000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:موسوعة OR sub",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D9%85%D9%88%D8%B3%D9%88%D8%B9%D8%A9%20OR%20sub",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:موسوعة OR subject:encyclopedia OR title:موسوعة OR title:دائرة)"
     }
@@ -779,7 +895,7 @@
       "pdf"
     ],
     "estimated_items": 11000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (title:\"رسالة ماجستير\"",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28title%3A%22%D8%B1%D8%B3%D8%A7%D9%84%D8%A9%20%D9%85%D8%A7%D8%AC%D8%B3%D8%AA%D9%8A%D8%B1%22",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (title:\"رسالة ماجستير\" OR title:\"أطروحة دكتوراه\" OR subject:رسائل OR subject:أطروحات)"
     }
@@ -795,7 +911,7 @@
       "pdf"
     ],
     "estimated_items": 15000,
-    "source_url": "https://archive.org/search?query=mediatype:texts AND (language:Arabic OR language:ara) AND (subject:مجلة OR subje",
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D9%85%D8%AC%D9%84%D8%A9%20OR%20subje",
     "config": {
       "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:مجلة OR subject:مجلات OR title:مجلة OR title:العربي OR title:الهلال)"
     }
@@ -812,9 +928,26 @@
       "ogg"
     ],
     "estimated_items": 12000,
-    "source_url": "https://archive.org/search?query=mediatype:audio AND (language:Arabic OR language:ara) AND (title:\"كتاب صوتي\" OR ",
+    "source_url": "https://archive.org/search?query=mediatype%3Aaudio%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28title%3A%22%D9%83%D8%AA%D8%A7%D8%A8%20%D8%B5%D9%88%D8%AA%D9%8A%22%20OR%20",
     "config": {
       "filter": "mediatype:audio AND (language:Arabic OR language:ara) AND (title:\"كتاب صوتي\" OR title:مسموع OR title:رواية OR subject:audiobook OR subject:\"كتب صوتية\")"
+    }
+  },
+  {
+    "id": "ia_genre_agriculture",
+    "name_ar": "أرشيف الزراعة والبيئة وعلوم الأرض",
+    "name_en": "Archive.org Arabic Agriculture & Environment",
+    "driver": "archive_query",
+    "category": "agriculture_env",
+    "category_ar": "الزراعة والبيئة وعلوم الأرض",
+    "formats": [
+      "pdf",
+      "epub"
+    ],
+    "estimated_items": 4000,
+    "source_url": "https://archive.org/search?query=mediatype%3Atexts%20AND%20%28language%3AArabic%20OR%20language%3Aara%29%20AND%20%28subject%3A%D8%B2%D8%B1%D8%A7%D8%B9%D8%A9%20OR%20subj",
+    "config": {
+      "filter": "mediatype:texts AND (language:Arabic OR language:ara) AND (subject:زراعة OR subject:بيئة OR title:الزراعة OR title:البيئة OR title:النبات)"
     }
   },
   {
@@ -936,8 +1069,8 @@
     "name_ar": "مجموعة أرشيف: Folksoundomy: A Library of Sound",
     "name_en": "Folksoundomy: A Library of Sound",
     "driver": "archive_collection",
-    "category": "audiobooks",
-    "category_ar": "الكتب الصوتية والمسموعة",
+    "category": "sociology",
+    "category_ar": "علم الاجتماع والعلوم الإنسانية",
     "formats": [
       "mp3",
       "ogg",
@@ -1061,44 +1194,6 @@
     "source_url": "https://archive.org/details/qrtoba-library",
     "config": {
       "collection": "qrtoba-library",
-      "mediatype": "audio"
-    }
-  },
-  {
-    "id": "ia_col_folksoundomy_music",
-    "name_ar": "مجموعة أرشيف: Folksoundomy: Music and Music Albums",
-    "name_en": "Folksoundomy: Music and Music Albums",
-    "driver": "archive_collection",
-    "category": "audiobooks",
-    "category_ar": "الكتب الصوتية والمسموعة",
-    "formats": [
-      "mp3",
-      "ogg",
-      "zip"
-    ],
-    "estimated_items": 2441,
-    "source_url": "https://archive.org/details/folksoundomy_music",
-    "config": {
-      "collection": "folksoundomy_music",
-      "mediatype": "audio"
-    }
-  },
-  {
-    "id": "ia_col_folksoundomy_music_unsorted",
-    "name_ar": "مجموعة أرشيف: Folksoundomy: Unsorted Music Collection",
-    "name_en": "Folksoundomy: Unsorted Music Collection",
-    "driver": "archive_collection",
-    "category": "audiobooks",
-    "category_ar": "الكتب الصوتية والمسموعة",
-    "formats": [
-      "mp3",
-      "ogg",
-      "zip"
-    ],
-    "estimated_items": 2398,
-    "source_url": "https://archive.org/details/folksoundomy_music_unsorted",
-    "config": {
-      "collection": "folksoundomy_music_unsorted",
       "mediatype": "audio"
     }
   },
@@ -1274,25 +1369,6 @@
     }
   },
   {
-    "id": "ia_col_publicsafetycode",
-    "name_ar": "مجموعة أرشيف: Global Public Safety Codes",
-    "name_en": "Global Public Safety Codes",
-    "driver": "archive_collection",
-    "category": "engineering_tech",
-    "category_ar": "الهندسة والتقنية",
-    "formats": [
-      "pdf",
-      "epub",
-      "txt"
-    ],
-    "estimated_items": 697,
-    "source_url": "https://archive.org/details/publicsafetycode",
-    "config": {
-      "collection": "publicsafetycode",
-      "mediatype": "texts"
-    }
-  },
-  {
     "id": "ia_col_nrchay2_library",
     "name_ar": "مجموعة أرشيف: NrChay2 Library",
     "name_en": "NrChay2 Library",
@@ -1384,25 +1460,6 @@
     "source_url": "https://archive.org/details/folkscanomy_religion_bible",
     "config": {
       "collection": "folkscanomy_religion_bible",
-      "mediatype": "texts"
-    }
-  },
-  {
-    "id": "ia_col_fav_morocco_soccer_media",
-    "name_ar": "مجموعة أرشيف: Morocco soccer MEDIA Favorites",
-    "name_en": "Morocco soccer MEDIA Favorites",
-    "driver": "archive_collection",
-    "category": "sociology",
-    "category_ar": "علم الاجتماع والعلوم الإنسانية",
-    "formats": [
-      "pdf",
-      "epub",
-      "txt"
-    ],
-    "estimated_items": 303,
-    "source_url": "https://archive.org/details/fav-morocco_soccer_media",
-    "config": {
-      "collection": "fav-morocco_soccer_media",
       "mediatype": "texts"
     }
   },
@@ -1499,63 +1556,6 @@
     "config": {
       "collection": "fav-user274350",
       "mediatype": "texts"
-    }
-  },
-  {
-    "id": "ia_col_hifidelity",
-    "name_ar": "مجموعة أرشيف: The High Fidelity Emporium and Orchestrion",
-    "name_en": "The High Fidelity Emporium and Orchestrion",
-    "driver": "archive_collection",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "mp3",
-      "ogg",
-      "zip"
-    ],
-    "estimated_items": 224,
-    "source_url": "https://archive.org/details/hifidelity",
-    "config": {
-      "collection": "hifidelity",
-      "mediatype": "audio"
-    }
-  },
-  {
-    "id": "ia_col_hifidelity_potpourri",
-    "name_ar": "مجموعة أرشيف: The High Fidelity Emporium and Orchestrion Potpourri",
-    "name_en": "The High Fidelity Emporium and Orchestrion Potpourri",
-    "driver": "archive_collection",
-    "category": "general_library",
-    "category_ar": "مكتبات عامة وشاملة",
-    "formats": [
-      "mp3",
-      "ogg",
-      "zip"
-    ],
-    "estimated_items": 213,
-    "source_url": "https://archive.org/details/hifidelity_potpourri",
-    "config": {
-      "collection": "hifidelity_potpourri",
-      "mediatype": "audio"
-    }
-  },
-  {
-    "id": "ia_col_settatbladi",
-    "name_ar": "مجموعة أرشيف: Le portail de l’Aita et du chant populaire Marocain",
-    "name_en": "Le portail de l’Aita et du chant populaire Marocain",
-    "driver": "archive_collection",
-    "category": "audiobooks",
-    "category_ar": "الكتب الصوتية والمسموعة",
-    "formats": [
-      "mp3",
-      "ogg",
-      "zip"
-    ],
-    "estimated_items": 203,
-    "source_url": "https://archive.org/details/settatbladi",
-    "config": {
-      "collection": "settatbladi",
-      "mediatype": "audio"
     }
   },
   {
@@ -1711,25 +1711,6 @@
     }
   },
   {
-    "id": "ia_col_podcasts_miscellaneous",
-    "name_ar": "مجموعة أرشيف: Miscellaneous Podcasts",
-    "name_en": "Miscellaneous Podcasts",
-    "driver": "archive_collection",
-    "category": "audiobooks",
-    "category_ar": "الكتب الصوتية والمسموعة",
-    "formats": [
-      "mp3",
-      "ogg",
-      "zip"
-    ],
-    "estimated_items": 144,
-    "source_url": "https://archive.org/details/podcasts_miscellaneous",
-    "config": {
-      "collection": "podcasts_miscellaneous",
-      "mediatype": "audio"
-    }
-  },
-  {
     "id": "ia_col_saudi_fransi_capital_library",
     "name_ar": "مجموعة أرشيف: Saudi Fransi Capital Library",
     "name_en": "Saudi Fransi Capital Library",
@@ -1753,8 +1734,8 @@
     "name_ar": "مجموعة أرشيف: UK Medical Heritage Library",
     "name_en": "UK Medical Heritage Library",
     "driver": "archive_collection",
-    "category": "periodicals_magazines",
-    "category_ar": "المجلات والدوريات والصحف",
+    "category": "medicine",
+    "category_ar": "الطب والعلوم الصحية",
     "formats": [
       "pdf",
       "epub",
@@ -2171,8 +2152,8 @@
     "name_ar": "مجموعة أرشيف: Thomas Kemp 78rpm Collection",
     "name_en": "Thomas Kemp 78rpm Collection",
     "driver": "archive_collection",
-    "category": "audiobooks",
-    "category_ar": "الكتب الصوتية والمسموعة",
+    "category": "arts_architecture",
+    "category_ar": "الفنون والعمارة والمسرح والسينما",
     "formats": [
       "mp3",
       "ogg",
@@ -2680,31 +2661,12 @@
     }
   },
   {
-    "id": "ia_col_ourmedia",
-    "name_ar": "مجموعة أرشيف: Ourmedia",
-    "name_en": "Ourmedia",
-    "driver": "archive_collection",
-    "category": "audiobooks",
-    "category_ar": "الكتب الصوتية والمسموعة",
-    "formats": [
-      "mp3",
-      "ogg",
-      "zip"
-    ],
-    "estimated_items": 160488,
-    "source_url": "https://archive.org/details/ourmedia",
-    "config": {
-      "collection": "ourmedia",
-      "mediatype": "audio"
-    }
-  },
-  {
     "id": "ia_col_gerstein",
     "name_ar": "مجموعة أرشيف: University of Toronto - Gerstein Science Information Centre",
     "name_en": "University of Toronto - Gerstein Science Information Centre",
     "driver": "archive_collection",
-    "category": "periodicals_magazines",
-    "category_ar": "المجلات والدوريات والصحف",
+    "category": "medicine",
+    "category_ar": "الطب والعلوم الصحية",
     "formats": [
       "pdf",
       "epub",
@@ -2836,8 +2798,8 @@
     "name_ar": "مجموعة أرشيف: Marygrove College Library",
     "name_en": "Marygrove College Library",
     "driver": "archive_collection",
-    "category": "periodicals_magazines",
-    "category_ar": "المجلات والدوريات والصحف",
+    "category": "language_dictionaries",
+    "category_ar": "اللغة العربية والمعاجم واللسانيات",
     "formats": [
       "pdf",
       "epub",
@@ -3216,18 +3178,18 @@
     "name_ar": "مجموعة أرشيف: Syrian Man79 Favorites",
     "name_en": "Syrian Man79 Favorites",
     "driver": "archive_collection",
-    "category": "audiobooks",
-    "category_ar": "الكتب الصوتية والمسموعة",
+    "category": "general_library",
+    "category_ar": "مكتبات عامة وشاملة",
     "formats": [
-      "mp3",
-      "ogg",
-      "zip"
+      "pdf",
+      "epub",
+      "txt"
     ],
     "estimated_items": 17,
     "source_url": "https://archive.org/details/fav-syrian_man79",
     "config": {
       "collection": "fav-syrian_man79",
-      "mediatype": "audio"
+      "mediatype": "texts"
     }
   },
   {
@@ -3254,8 +3216,8 @@
     "name_ar": "مجموعة أرشيف: Smithsonian Libraries and Archives - Digital Library",
     "name_en": "Smithsonian Libraries and Archives - Digital Library",
     "driver": "archive_collection",
-    "category": "periodicals_magazines",
-    "category_ar": "المجلات والدوريات والصحف",
+    "category": "economics_business",
+    "category_ar": "الاقتصاد والإدارة والأعمال",
     "formats": [
       "pdf",
       "epub",
@@ -4064,6 +4026,1606 @@
     "config": {
       "collection": "fav-tunisianpartisan",
       "mediatype": "audio"
+    }
+  },
+  {
+    "id": "doaj_ar_2357_0067",
+    "name_ar": "دورية مفتوحة (DOAJ): Mağallaẗ Taṭbīqāt ʿulūm Al-Rīyāḍaẗ",
+    "name_en": "Mağallaẗ Taṭbīqāt ʿulūm Al-Rīyāḍaẗ",
+    "driver": "doaj_ar",
+    "category": "education",
+    "category_ar": "التربية والتعليم",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jaaralexu.journals.ekb.eg/",
+    "config": {
+      "issn": "2357-0067"
+    }
+  },
+  {
+    "id": "doaj_ar_1687_7721",
+    "name_ar": "دورية مفتوحة (DOAJ): Arab Media and Society",
+    "name_en": "Arab Media and Society",
+    "driver": "doaj_ar",
+    "category": "sociology",
+    "category_ar": "علم الاجتماع والعلوم الإنسانية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://www.arabmediasociety.com",
+    "config": {
+      "issn": "1687-7721"
+    }
+  },
+  {
+    "id": "doaj_ar_2617_9407",
+    "name_ar": "دورية مفتوحة (DOAJ): International Journal of 'Umrānic Studies",
+    "name_en": "International Journal of 'Umrānic Studies",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://unissa.edu.bn/journal/index.php/ijus",
+    "config": {
+      "issn": "2617-9407"
+    }
+  },
+  {
+    "id": "doaj_ar_2735_394x",
+    "name_ar": "دورية مفتوحة (DOAJ): Maǧallaẗ Naẓariyāt wa Taṭbīqāt Al-Tarbiyyaẗ Al-Badaniyyaẗ waʿulūm Al-Rīyāḍaẗ",
+    "name_en": "Maǧallaẗ Naẓariyāt wa Taṭbīqāt Al-Tarbiyyaẗ Al-Badaniyyaẗ waʿulūm Al-Rīyāḍaẗ",
+    "driver": "doaj_ar",
+    "category": "education",
+    "category_ar": "التربية والتعليم",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://mnase.journals.ekb.eg/",
+    "config": {
+      "issn": "2735-394X"
+    }
+  },
+  {
+    "id": "doaj_ar_2974_3311",
+    "name_ar": "دورية مفتوحة (DOAJ): Mağallaẗ Ǧamʿiyyaẗ Turāṯ Miṣr",
+    "name_en": "Mağallaẗ Ǧamʿiyyaẗ Turāṯ Miṣr",
+    "driver": "doaj_ar",
+    "category": "engineering_tech",
+    "category_ar": "الهندسة والتقنية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://mgtm.journals.ekb.eg/?lang=en",
+    "config": {
+      "issn": "2974-3311"
+    }
+  },
+  {
+    "id": "doaj_ar_2974_3125",
+    "name_ar": "مجلة العلوم التجارية والبيئية",
+    "name_en": "مجلة العلوم التجارية والبيئية",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jcese.journals.ekb.eg/",
+    "config": {
+      "issn": "2974-3125"
+    }
+  },
+  {
+    "id": "doaj_ar_2735_4725",
+    "name_ar": "حولية سمنار التاريخ الإسلامى والوسيط",
+    "name_en": "حولية سمنار التاريخ الإسلامى والوسيط",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://hsew.journals.ekb.eg/",
+    "config": {
+      "issn": "2735-4725"
+    }
+  },
+  {
+    "id": "doaj_ar_2602_5310",
+    "name_ar": "الخطاب",
+    "name_en": "الخطاب",
+    "driver": "doaj_ar",
+    "category": "philosophy",
+    "category_ar": "الفلسفة والفكر والمنطق",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://revue.ummto.dz/index.php/khitab",
+    "config": {
+      "issn": "2602-5310"
+    }
+  },
+  {
+    "id": "doaj_ar_2313_3783",
+    "name_ar": "دورية مفتوحة (DOAJ): Iraqi Journal for Mechanical and Materials Engineering",
+    "name_en": "Iraqi Journal for Mechanical and Materials Engineering",
+    "driver": "doaj_ar",
+    "category": "engineering_tech",
+    "category_ar": "الهندسة والتقنية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://www.iqjfmme.com/",
+    "config": {
+      "issn": "2313-3783"
+    }
+  },
+  {
+    "id": "doaj_ar_2735_4075",
+    "name_ar": "مجلة حقوق دمياط للدراسات القانونية والاقتصادية",
+    "name_en": "مجلة حقوق دمياط للدراسات القانونية والاقتصادية",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://mhdl.journals.ekb.eg/",
+    "config": {
+      "issn": "2735-4075"
+    }
+  },
+  {
+    "id": "doaj_ar_3021_8578",
+    "name_ar": "دورية مفتوحة (DOAJ): Canonia Religia",
+    "name_en": "Canonia Religia",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jurnalfuda.iainkediri.ac.id/index.php/canoniareligia/",
+    "config": {
+      "issn": "3021-8578"
+    }
+  },
+  {
+    "id": "doaj_ar_2735_4997",
+    "name_ar": "دورية مفتوحة (DOAJ): Dirāsāt fi Al-Ṭufūlaẗ wa Al-Tarbiyyaẗ",
+    "name_en": "Dirāsāt fi Al-Ṭufūlaẗ wa Al-Tarbiyyaẗ",
+    "driver": "doaj_ar",
+    "category": "education",
+    "category_ar": "التربية والتعليم",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://dftt.journals.ekb.eg/",
+    "config": {
+      "issn": "2735-4997"
+    }
+  },
+  {
+    "id": "doaj_ar_2623_2073",
+    "name_ar": "دورية مفتوحة (DOAJ): Maharaat: Jurnal Pendidikan Bahasa Arab",
+    "name_en": "Maharaat: Jurnal Pendidikan Bahasa Arab",
+    "driver": "doaj_ar",
+    "category": "language_dictionaries",
+    "category_ar": "اللغة العربية والمعاجم واللسانيات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://journal.umy.ac.id/index.php/maharat",
+    "config": {
+      "issn": "2623-2073"
+    }
+  },
+  {
+    "id": "doaj_ar_2541_500x",
+    "name_ar": "دورية مفتوحة (DOAJ): Insaniyat: Journal of Islam and Humanities",
+    "name_en": "Insaniyat: Journal of Islam and Humanities",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2541-500X",
+    "config": {
+      "issn": "2541-500X"
+    }
+  },
+  {
+    "id": "doaj_ar_2590_4396",
+    "name_ar": "دورية مفتوحة (DOAJ): Malaysian Journal of Syariah and Law",
+    "name_en": "Malaysian Journal of Syariah and Law",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://mjsl.usim.edu.my/index.php/jurnalmjsl",
+    "config": {
+      "issn": "2590-4396"
+    }
+  },
+  {
+    "id": "doaj_ar_2974_3923",
+    "name_ar": "المجلة العلمية لكلية التجارة . أسيوط",
+    "name_en": "المجلة العلمية لكلية التجارة . أسيوط",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://sjcf.journals.ekb.eg/",
+    "config": {
+      "issn": "2974-3923"
+    }
+  },
+  {
+    "id": "doaj_ar_1658_8169",
+    "name_ar": "دورية مفتوحة (DOAJ): Journal of Umm Al-Qura University for Social Sciences",
+    "name_en": "Journal of Umm Al-Qura University for Social Sciences",
+    "driver": "doaj_ar",
+    "category": "science",
+    "category_ar": "العلوم الطبيعية والرياضيات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://uqu.edu.sa/en/jss",
+    "config": {
+      "issn": "1658-8169"
+    }
+  },
+  {
+    "id": "doaj_ar_2735_4156",
+    "name_ar": "المجلة العلمية للبحوث التجارية - جامعة المنوفية",
+    "name_en": "المجلة العلمية للبحوث التجارية - جامعة المنوفية",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://sjsc.journals.ekb.eg/",
+    "config": {
+      "issn": "2735-4156"
+    }
+  },
+  {
+    "id": "doaj_ar_2820_7319",
+    "name_ar": "دورية مفتوحة (DOAJ): Revue des Sciences Humaines et Sociales de l’Académie du Royaume du Maroc",
+    "name_en": "Revue des Sciences Humaines et Sociales de l’Académie du Royaume du Maroc",
+    "driver": "doaj_ar",
+    "category": "science",
+    "category_ar": "العلوم الطبيعية والرياضيات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://revues.imist.ma/index.php/SHS-ARM/",
+    "config": {
+      "issn": "2820-7319"
+    }
+  },
+  {
+    "id": "doaj_ar_1658_8738",
+    "name_ar": "دورية مفتوحة (DOAJ): Journal of Umm Al-Qura University for Shari'ah Sciences and Islamic Studies",
+    "name_en": "Journal of Umm Al-Qura University for Shari'ah Sciences and Islamic Studies",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://uqu.edu.sa/en/jill",
+    "config": {
+      "issn": "1658-8738"
+    }
+  },
+  {
+    "id": "doaj_ar_2789_3839",
+    "name_ar": "الآفاق اسلامی و تحقیقی مجلہ",
+    "name_en": "الآفاق اسلامی و تحقیقی مجلہ",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2789-3839",
+    "config": {
+      "issn": "2789-3839"
+    }
+  },
+  {
+    "id": "doaj_ar_2409_0867",
+    "name_ar": "مجلة بيت المشورة",
+    "name_en": "مجلة بيت المشورة",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://www.mashurajournal.com",
+    "config": {
+      "issn": "2409-0867"
+    }
+  },
+  {
+    "id": "doaj_ar_1658_6301",
+    "name_ar": "دورية مفتوحة (DOAJ): Journal of Islamic Studies",
+    "name_en": "Journal of Islamic Studies",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jis.ksu.edu.sa/en/",
+    "config": {
+      "issn": "1658-6301"
+    }
+  },
+  {
+    "id": "doaj_ar_2502_8316",
+    "name_ar": "دورية مفتوحة (DOAJ): Equilibrium: Jurnal Ekonomi Syariah",
+    "name_en": "Equilibrium: Jurnal Ekonomi Syariah",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://journal.iainkudus.ac.id/index.php/equilibrium",
+    "config": {
+      "issn": "2502-8316"
+    }
+  },
+  {
+    "id": "doaj_ar_2735_3443",
+    "name_ar": "دورية مفتوحة (DOAJ): Maǧallaẗ al-ḥuqūq lil-biḥūṯ al-qānūniyyaẗ wa al-iqtiṣādiyyaẗ",
+    "name_en": "Maǧallaẗ al-ḥuqūq lil-biḥūṯ al-qānūniyyaẗ wa al-iqtiṣādiyyaẗ",
+    "driver": "doaj_ar",
+    "category": "engineering_tech",
+    "category_ar": "الهندسة والتقنية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://lalexu.journals.ekb.eg/",
+    "config": {
+      "issn": "2735-3443"
+    }
+  },
+  {
+    "id": "doaj_ar_2580_2348",
+    "name_ar": "دورية مفتوحة (DOAJ): JL3T (Journal of Linguistics, Literature and Language Teaching)",
+    "name_en": "JL3T (Journal of Linguistics, Literature and Language Teaching)",
+    "driver": "doaj_ar",
+    "category": "language_dictionaries",
+    "category_ar": "اللغة العربية والمعاجم واللسانيات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://journal.iainlangsa.ac.id/index.php/jl3t/index",
+    "config": {
+      "issn": "2580-2348"
+    }
+  },
+  {
+    "id": "doaj_ar_2548_9860",
+    "name_ar": "دورية مفتوحة (DOAJ): Hayula: Indonesian Journal of Multidisciplinary Islamic Studies",
+    "name_en": "Hayula: Indonesian Journal of Multidisciplinary Islamic Studies",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2548-9860",
+    "config": {
+      "issn": "2548-9860"
+    }
+  },
+  {
+    "id": "doaj_ar_1687_2215",
+    "name_ar": "دورية مفتوحة (DOAJ): Cybrarians Journal",
+    "name_en": "Cybrarians Journal",
+    "driver": "doaj_ar",
+    "category": "science",
+    "category_ar": "العلوم الطبيعية والرياضيات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://journal.cybrarians.info/index.php/cj/",
+    "config": {
+      "issn": "1687-2215"
+    }
+  },
+  {
+    "id": "doaj_ar_2459_0711",
+    "name_ar": "دورية مفتوحة (DOAJ): Mukaddime",
+    "name_en": "Mukaddime",
+    "driver": "doaj_ar",
+    "category": "aqeedah",
+    "category_ar": "العقيدة والفكر الإسلامي",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://dergipark.org.tr/en/pub/mukaddime",
+    "config": {
+      "issn": "2459-0711"
+    }
+  },
+  {
+    "id": "doaj_ar_2735_4911",
+    "name_ar": "دورية مفتوحة (DOAJ): Mağallaẗ Kulliyyaẗ Al-Tarbiyyaẗ, Ǧāmiʿaẗ Al-Iskandariyyaẗ",
+    "name_en": "Mağallaẗ Kulliyyaẗ Al-Tarbiyyaẗ, Ǧāmiʿaẗ Al-Iskandariyyaẗ",
+    "driver": "doaj_ar",
+    "category": "education",
+    "category_ar": "التربية والتعليم",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jealex.journals.ekb.eg/",
+    "config": {
+      "issn": "2735-4911"
+    }
+  },
+  {
+    "id": "doaj_ar_2502_3209",
+    "name_ar": "دورية مفتوحة (DOAJ): Al-Ahkam",
+    "name_en": "Al-Ahkam",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://journal.walisongo.ac.id/index.php/ahkam",
+    "config": {
+      "issn": "2502-3209"
+    }
+  },
+  {
+    "id": "doaj_ar_2717_8315",
+    "name_ar": "دورية مفتوحة (DOAJ): Kurdiyat",
+    "name_en": "Kurdiyat",
+    "driver": "doaj_ar",
+    "category": "science",
+    "category_ar": "العلوم الطبيعية والرياضيات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://dergipark.org.tr/en/pub/kurdiyat",
+    "config": {
+      "issn": "2717-8315"
+    }
+  },
+  {
+    "id": "doaj_ar_2617_9318",
+    "name_ar": "الباحث الإعلامي",
+    "name_en": "الباحث الإعلامي",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://abaa.uobaghdad.edu.iq/index.php/abaa",
+    "config": {
+      "issn": "2617-9318"
+    }
+  },
+  {
+    "id": "doaj_ar_2829_2863",
+    "name_ar": "دورية مفتوحة (DOAJ): Arkhas",
+    "name_en": "Arkhas",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jurnalpasca.uinkhas.ac.id/index.php/ARKHAS/index",
+    "config": {
+      "issn": "2829-2863"
+    }
+  },
+  {
+    "id": "doaj_ar_2822_3217",
+    "name_ar": "دورية مفتوحة (DOAJ): Nubihar Akademi",
+    "name_en": "Nubihar Akademi",
+    "driver": "doaj_ar",
+    "category": "language_dictionaries",
+    "category_ar": "اللغة العربية والمعاجم واللسانيات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://dergipark.org.tr/en/pub/nubihar",
+    "config": {
+      "issn": "2822-3217"
+    }
+  },
+  {
+    "id": "doaj_ar_2588_1906",
+    "name_ar": "مجلة الآداب و العلوم الإجتماعية",
+    "name_en": "مجلة الآداب و العلوم الإجتماعية",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2588-1906",
+    "config": {
+      "issn": "2588-1906"
+    }
+  },
+  {
+    "id": "doaj_ar_2809_1728",
+    "name_ar": "دورية مفتوحة (DOAJ): El-Fikr",
+    "name_en": "El-Fikr",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2809-1728",
+    "config": {
+      "issn": "2809-1728"
+    }
+  },
+  {
+    "id": "doaj_ar_2676_1688",
+    "name_ar": "مجلة الدراسات والبحوث القانونية",
+    "name_en": "مجلة الدراسات والبحوث القانونية",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://asjp.cerist.dz/en/PresentationRevue/461",
+    "config": {
+      "issn": "2676-1688"
+    }
+  },
+  {
+    "id": "doaj_ar_2709_796x",
+    "name_ar": "مجلة اداب ذي قار",
+    "name_en": "مجلة اداب ذي قار",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jart.utq.edu.iq/index.php/main/index",
+    "config": {
+      "issn": "2709-796X"
+    }
+  },
+  {
+    "id": "doaj_ar_2605_6259",
+    "name_ar": "دورية مفتوحة (DOAJ): ﻣﺠﻠﺔ ﻟﻴﻜﺴﻮﺱ ﺍﻻﻟﻜﺘﺮﻭﻧﻴﺔ",
+    "name_en": "ﻣﺠﻠﺔ ﻟﻴﻜﺴﻮﺱ ﺍﻻﻟﻜﺘﺮﻭﻧﻴﺔ",
+    "driver": "doaj_ar",
+    "category": "novels",
+    "category_ar": "الروايات والقصص",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://revues.imist.ma/index.php/Lixus/about",
+    "config": {
+      "issn": "2605-6259"
+    }
+  },
+  {
+    "id": "doaj_ar_3005_7434",
+    "name_ar": "التراث الأدبي",
+    "name_en": "التراث الأدبي",
+    "driver": "doaj_ar",
+    "category": "heritage_manuscripts",
+    "category_ar": "التراث والمخطوطات والكتب النادرة",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://alturath.numl.edu.pk/index.php/alturath",
+    "config": {
+      "issn": "3005-7434"
+    }
+  },
+  {
+    "id": "doaj_ar_2537_0634",
+    "name_ar": "دورية مفتوحة (DOAJ): Fayoum University Journal of Engineering",
+    "name_en": "Fayoum University Journal of Engineering",
+    "driver": "doaj_ar",
+    "category": "engineering_tech",
+    "category_ar": "الهندسة والتقنية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://fuje.journals.ekb.eg/",
+    "config": {
+      "issn": "2537-0634"
+    }
+  },
+  {
+    "id": "doaj_ar_2579_8405",
+    "name_ar": "دورية مفتوحة (DOAJ): EDUCATIO: Journal of Education",
+    "name_en": "EDUCATIO: Journal of Education",
+    "driver": "doaj_ar",
+    "category": "education",
+    "category_ar": "التربية والتعليم",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://ejournal.staimnglawak.ac.id/index.php/educatio/index",
+    "config": {
+      "issn": "2579-8405"
+    }
+  },
+  {
+    "id": "doaj_ar_2805_3087",
+    "name_ar": "دورية مفتوحة (DOAJ): Maǧallaẗ Buḥūṯ fi Al-ʿulūm wa Al-Funūn Al-Nawʿiyyaẗ",
+    "name_en": "Maǧallaẗ Buḥūṯ fi Al-ʿulūm wa Al-Funūn Al-Nawʿiyyaẗ",
+    "driver": "doaj_ar",
+    "category": "education",
+    "category_ar": "التربية والتعليم",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://balexu.journals.ekb.eg/",
+    "config": {
+      "issn": "2805-3087"
+    }
+  },
+  {
+    "id": "doaj_ar_2664_1682",
+    "name_ar": "مجلة كلية الآداب",
+    "name_en": "مجلة كلية الآداب",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://hit.misuratau.edu.ly/ojs/index.php/arts/index",
+    "config": {
+      "issn": "2664-1682"
+    }
+  },
+  {
+    "id": "doaj_ar_2503_1481",
+    "name_ar": "دورية مفتوحة (DOAJ): Nidhomul Haq",
+    "name_en": "Nidhomul Haq",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://e-journal.uac.ac.id/index.php/nidhomulhaq",
+    "config": {
+      "issn": "2503-1481"
+    }
+  },
+  {
+    "id": "doaj_ar_2541_1675",
+    "name_ar": "دورية مفتوحة (DOAJ): Dirosat: Journal of Islamic Studies",
+    "name_en": "Dirosat: Journal of Islamic Studies",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://ejournal.unia.ac.id/index.php/dirosat/index",
+    "config": {
+      "issn": "2541-1675"
+    }
+  },
+  {
+    "id": "doaj_ar_0127_8886",
+    "name_ar": "دورية مفتوحة (DOAJ): Jurnal Pengurusan dan Penyelidikan Fatwa",
+    "name_en": "Jurnal Pengurusan dan Penyelidikan Fatwa",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jfatwa.usim.edu.my/index.php/jfatwa/index",
+    "config": {
+      "issn": "0127-8886"
+    }
+  },
+  {
+    "id": "doaj_ar_2735_5292",
+    "name_ar": "مجلة العلوم التربوية - کلية التربية بقنا",
+    "name_en": "مجلة العلوم التربوية - کلية التربية بقنا",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://maeq.journals.ekb.eg/",
+    "config": {
+      "issn": "2735-5292"
+    }
+  },
+  {
+    "id": "doaj_ar_2735_3273",
+    "name_ar": "مجلة القراءة والمعرفة",
+    "name_en": "مجلة القراءة والمعرفة",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://mrk.journals.ekb.eg/",
+    "config": {
+      "issn": "2735-3273"
+    }
+  },
+  {
+    "id": "doaj_ar_2807_6346",
+    "name_ar": "دورية مفتوحة (DOAJ): Al Muhafidz",
+    "name_en": "Al Muhafidz",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://ejournal.stiq-almultazam.id/index.php/muhafidz/index",
+    "config": {
+      "issn": "2807-6346"
+    }
+  },
+  {
+    "id": "doaj_ar_2735_3559",
+    "name_ar": "دورية مفتوحة (DOAJ): Assiut University Bulletin for Environmental Researches",
+    "name_en": "Assiut University Bulletin for Environmental Researches",
+    "driver": "doaj_ar",
+    "category": "engineering_tech",
+    "category_ar": "الهندسة والتقنية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://auber.journals.ekb.eg/",
+    "config": {
+      "issn": "2735-3559"
+    }
+  },
+  {
+    "id": "doaj_ar_2535_1931",
+    "name_ar": "دورية مفتوحة (DOAJ): Alexandria Journal of Agricultural Sciences",
+    "name_en": "Alexandria Journal of Agricultural Sciences",
+    "driver": "doaj_ar",
+    "category": "science",
+    "category_ar": "العلوم الطبيعية والرياضيات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://alexja.journals.ekb.eg/",
+    "config": {
+      "issn": "2535-1931"
+    }
+  },
+  {
+    "id": "doaj_ar_2617_5894",
+    "name_ar": "مجلة جامعة القرآن الكريم والعلوم الإسلامية",
+    "name_en": "مجلة جامعة القرآن الكريم والعلوم الإسلامية",
+    "driver": "doaj_ar",
+    "category": "quran_tafsir",
+    "category_ar": "القرآن الكريم والتفسير",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://journals.uqs-ye.info/index.php/uqs",
+    "config": {
+      "issn": "2617-5894"
+    }
+  },
+  {
+    "id": "doaj_ar_2655_5867",
+    "name_ar": "دورية مفتوحة (DOAJ): Al-Ta'rib",
+    "name_en": "Al-Ta'rib",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2655-5867",
+    "config": {
+      "issn": "2655-5867"
+    }
+  },
+  {
+    "id": "doaj_ar_2549_2802",
+    "name_ar": "دورية مفتوحة (DOAJ): Lisanuna: Jurnal Ilmu Bahasa Arab dan Pembelajarannya",
+    "name_en": "Lisanuna: Jurnal Ilmu Bahasa Arab dan Pembelajarannya",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2549-2802",
+    "config": {
+      "issn": "2549-2802"
+    }
+  },
+  {
+    "id": "doaj_ar_2636_3631",
+    "name_ar": "أبيدوس",
+    "name_en": "أبيدوس",
+    "driver": "doaj_ar",
+    "category": "history",
+    "category_ar": "التاريخ والحضارة",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://abidus.journals.ekb.eg/",
+    "config": {
+      "issn": "2636-3631"
+    }
+  },
+  {
+    "id": "doaj_ar_2549_1229",
+    "name_ar": "دورية مفتوحة (DOAJ): Jurnal Al Bayan: Jurnal Jurusan Pendidikan Bahasa Arab",
+    "name_en": "Jurnal Al Bayan: Jurnal Jurusan Pendidikan Bahasa Arab",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2549-1229",
+    "config": {
+      "issn": "2549-1229"
+    }
+  },
+  {
+    "id": "doaj_ar_2549_1776",
+    "name_ar": "دورية مفتوحة (DOAJ): Jurnal Adabiya",
+    "name_en": "Jurnal Adabiya",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jurnal.ar-raniry.ac.id/index.php/adabiya/index",
+    "config": {
+      "issn": "2549-1776"
+    }
+  },
+  {
+    "id": "doaj_ar_2830_9448",
+    "name_ar": "دورية مفتوحة (DOAJ): Management & Social Perspectives",
+    "name_en": "Management & Social Perspectives",
+    "driver": "doaj_ar",
+    "category": "engineering_tech",
+    "category_ar": "الهندسة والتقنية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://revue.univ-oran2.dz/Revue/MASP/index.php/MASP",
+    "config": {
+      "issn": "2830-9448"
+    }
+  },
+  {
+    "id": "doaj_ar_2800_129x",
+    "name_ar": "دورية مفتوحة (DOAJ): Avicenna Medical Research",
+    "name_en": "Avicenna Medical Research",
+    "driver": "doaj_ar",
+    "category": "medicine",
+    "category_ar": "الطب والعلوم الصحية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2800-129X",
+    "config": {
+      "issn": "2800-129X"
+    }
+  },
+  {
+    "id": "doaj_ar_2090_374x",
+    "name_ar": "دورية مفتوحة (DOAJ): Journal of Plant Production",
+    "name_en": "Journal of Plant Production",
+    "driver": "doaj_ar",
+    "category": "agriculture_env",
+    "category_ar": "الزراعة والبيئة وعلوم الأرض",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jpp.journals.ekb.eg/",
+    "config": {
+      "issn": "2090-374X"
+    }
+  },
+  {
+    "id": "doaj_ar_2789_6390",
+    "name_ar": "مجلة جامعة دمشق للعلوم التربوية والنفسية",
+    "name_en": "مجلة جامعة دمشق للعلوم التربوية والنفسية",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2789-6390",
+    "config": {
+      "issn": "2789-6390"
+    }
+  },
+  {
+    "id": "doaj_ar_2655_7746",
+    "name_ar": "دورية مفتوحة (DOAJ): El-Tsaqafah",
+    "name_en": "El-Tsaqafah",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://ftkjournal-uinmataram.id/index.php/eltsaqafah/",
+    "config": {
+      "issn": "2655-7746"
+    }
+  },
+  {
+    "id": "doaj_ar_2588_6673",
+    "name_ar": "پژوهش‌نامه حقوق اسلامی",
+    "name_en": "پژوهش‌نامه حقوق اسلامی",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://ilr.isu.ac.ir/?lang=en",
+    "config": {
+      "issn": "2588-6673"
+    }
+  },
+  {
+    "id": "doaj_ar_3009_5808",
+    "name_ar": "دورية مفتوحة (DOAJ): L’Intelligence Artificielle et du Développement Territorial Durable «RIADD»",
+    "name_en": "L’Intelligence Artificielle et du Développement Territorial Durable «RIADD»",
+    "driver": "doaj_ar",
+    "category": "economics_business",
+    "category_ar": "الاقتصاد والإدارة والأعمال",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://journals.imist.ma/index.php/riadd/",
+    "config": {
+      "issn": "3009-5808"
+    }
+  },
+  {
+    "id": "doaj_ar_2636_3747",
+    "name_ar": "المجلة العلمية للدراسات المحاسبية",
+    "name_en": "المجلة العلمية للدراسات المحاسبية",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://sjar.journals.ekb.eg/",
+    "config": {
+      "issn": "2636-3747"
+    }
+  },
+  {
+    "id": "doaj_ar_2509_0224",
+    "name_ar": "دورية مفتوحة (DOAJ): Recherches et Applications en Finance Islamique",
+    "name_en": "Recherches et Applications en Finance Islamique",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://revues.imist.ma/index.php/RAFI/index",
+    "config": {
+      "issn": "2509-0224"
+    }
+  },
+  {
+    "id": "doaj_ar_2580_5053",
+    "name_ar": "دورية مفتوحة (DOAJ): Arabiyatuna: Jurnal Bahasa Arab",
+    "name_en": "Arabiyatuna: Jurnal Bahasa Arab",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2580-5053",
+    "config": {
+      "issn": "2580-5053"
+    }
+  },
+  {
+    "id": "doaj_ar_2537_0278",
+    "name_ar": "دورية مفتوحة (DOAJ): Journal of the General Union of Arab Archaeologists",
+    "name_en": "Journal of the General Union of Arab Archaeologists",
+    "driver": "doaj_ar",
+    "category": "engineering_tech",
+    "category_ar": "الهندسة والتقنية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jguaa2.journals.ekb.eg/",
+    "config": {
+      "issn": "2537-0278"
+    }
+  },
+  {
+    "id": "doaj_ar_3061_9548",
+    "name_ar": "دورية مفتوحة (DOAJ): Artuklu Humanities",
+    "name_en": "Artuklu Humanities",
+    "driver": "doaj_ar",
+    "category": "science",
+    "category_ar": "العلوم الطبيعية والرياضيات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://dergipark.org.tr/en/pub/ahu",
+    "config": {
+      "issn": "3061-9548"
+    }
+  },
+  {
+    "id": "doaj_ar_2971_6543",
+    "name_ar": "دورية مفتوحة (DOAJ): Ad-Dalil Ogun Natais Journal",
+    "name_en": "Ad-Dalil Ogun Natais Journal",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://nataisogun.com/ad-daliil",
+    "config": {
+      "issn": "2971-6543"
+    }
+  },
+  {
+    "id": "doaj_ar_2564_677x",
+    "name_ar": "دورية مفتوحة (DOAJ): Kocaeli İlahiyat Dergisi",
+    "name_en": "Kocaeli İlahiyat Dergisi",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://dergipark.org.tr/en/pub/kider",
+    "config": {
+      "issn": "2564-677X"
+    }
+  },
+  {
+    "id": "doaj_ar_2503_3778",
+    "name_ar": "دورية مفتوحة (DOAJ): Religió: Jurnal Studi Agama-agama",
+    "name_en": "Religió: Jurnal Studi Agama-agama",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jurnalfuf.uinsa.ac.id/index.php/religio",
+    "config": {
+      "issn": "2503-3778"
+    }
+  },
+  {
+    "id": "doaj_ar_2962_5289",
+    "name_ar": "دورية مفتوحة (DOAJ): el-Aqwal",
+    "name_en": "el-Aqwal",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://ejournal.uinsaizu.ac.id/index.php/elaqwal/index",
+    "config": {
+      "issn": "2962-5289"
+    }
+  },
+  {
+    "id": "doaj_ar_2723_1135",
+    "name_ar": "دورية مفتوحة (DOAJ): Jurnal Indo-Islamika",
+    "name_en": "Jurnal Indo-Islamika",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2723-1135",
+    "config": {
+      "issn": "2723-1135"
+    }
+  },
+  {
+    "id": "doaj_ar_2974_4024",
+    "name_ar": "دورية مفتوحة (DOAJ): Archaeological Inscriptions",
+    "name_en": "Archaeological Inscriptions",
+    "driver": "doaj_ar",
+    "category": "history",
+    "category_ar": "التاريخ والحضارة",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://archin.journals.ekb.eg/",
+    "config": {
+      "issn": "2974-4024"
+    }
+  },
+  {
+    "id": "doaj_ar_2950_225x",
+    "name_ar": "دورية مفتوحة (DOAJ): Philosophical Studies Journal",
+    "name_en": "Philosophical Studies Journal",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://brill.com/view/journals/psj/psj-overview.xml",
+    "config": {
+      "issn": "2950-225X"
+    }
+  },
+  {
+    "id": "doaj_ar_2706_9931",
+    "name_ar": "مجلة الآداب",
+    "name_en": "مجلة الآداب",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://aladabj.uobaghdad.edu.iq/index.php/aladabjournal",
+    "config": {
+      "issn": "2706-9931"
+    }
+  },
+  {
+    "id": "doaj_ar_2785_9940",
+    "name_ar": "المجلة المصرية للتنمية والتخطيط",
+    "name_en": "المجلة المصرية للتنمية والتخطيط",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://inp.journals.ekb.eg/",
+    "config": {
+      "issn": "2785-9940"
+    }
+  },
+  {
+    "id": "doaj_ar_3007_0376",
+    "name_ar": "دورية مفتوحة (DOAJ): Journal of Advanced Studies in Social Sciences",
+    "name_en": "Journal of Advanced Studies in Social Sciences",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jasss.pk/",
+    "config": {
+      "issn": "3007-0376"
+    }
+  },
+  {
+    "id": "doaj_ar_2820_7173",
+    "name_ar": "دورية مفتوحة (DOAJ): Revue Territoires Environnement et Développement",
+    "name_en": "Revue Territoires Environnement et Développement",
+    "driver": "doaj_ar",
+    "category": "agriculture_env",
+    "category_ar": "الزراعة والبيئة وعلوم الأرض",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://revues.imist.ma/index.php/TED/index",
+    "config": {
+      "issn": "2820-7173"
+    }
+  },
+  {
+    "id": "doaj_ar_2442_9651",
+    "name_ar": "دورية مفتوحة (DOAJ): Dinamika Ilmu",
+    "name_en": "Dinamika Ilmu",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://journal.uinsi.ac.id/index.php/dinamika_ilmu/index",
+    "config": {
+      "issn": "2442-9651"
+    }
+  },
+  {
+    "id": "doaj_ar_2682_356x",
+    "name_ar": "مجلة الشروق للعلوم التجارية",
+    "name_en": "مجلة الشروق للعلوم التجارية",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://sjcs.journals.ekb.eg/",
+    "config": {
+      "issn": "2682-356X"
+    }
+  },
+  {
+    "id": "doaj_ar_1301_966x",
+    "name_ar": "دورية مفتوحة (DOAJ): Dini Araştırmalar",
+    "name_en": "Dini Araştırmalar",
+    "driver": "doaj_ar",
+    "category": "aqeedah",
+    "category_ar": "العقيدة والفكر الإسلامي",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://dergipark.org.tr/en/pub/da",
+    "config": {
+      "issn": "1301-966X"
+    }
+  },
+  {
+    "id": "doaj_ar_2682_4124",
+    "name_ar": "دورية مفتوحة (DOAJ): Miṣriqiyā",
+    "name_en": "Miṣriqiyā",
+    "driver": "doaj_ar",
+    "category": "sociology",
+    "category_ar": "علم الاجتماع والعلوم الإنسانية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://misj.journals.ekb.eg/",
+    "config": {
+      "issn": "2682-4124"
+    }
+  },
+  {
+    "id": "doaj_ar_2805_2943",
+    "name_ar": "دورية مفتوحة (DOAJ): Mağallaẗ Buḥūṯ Al-Tarbiyyaẗ Al-Badaniyyaẗ wa ʿulūm Al-Rīyāḍaẗ",
+    "name_en": "Mağallaẗ Buḥūṯ Al-Tarbiyyaẗ Al-Badaniyyaẗ wa ʿulūm Al-Rīyāḍaẗ",
+    "driver": "doaj_ar",
+    "category": "education",
+    "category_ar": "التربية والتعليم",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://osdj.journals.ekb.eg/",
+    "config": {
+      "issn": "2805-2943"
+    }
+  },
+  {
+    "id": "doaj_ar_2220_2749",
+    "name_ar": "دورية مفتوحة (DOAJ): Avicenna",
+    "name_en": "Avicenna",
+    "driver": "doaj_ar",
+    "category": "medicine",
+    "category_ar": "الطب والعلوم الصحية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://www.qscience.com/content/journals/avi/browse",
+    "config": {
+      "issn": "2220-2749"
+    }
+  },
+  {
+    "id": "doaj_ar_2682_4493",
+    "name_ar": "مجلة کلية الاقتصاد والعلوم السياسية",
+    "name_en": "مجلة کلية الاقتصاد والعلوم السياسية",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://jpsa.journals.ekb.eg/",
+    "config": {
+      "issn": "2682-4493"
+    }
+  },
+  {
+    "id": "doaj_ar_3104_3798",
+    "name_ar": "الأستاذ",
+    "name_en": "الأستاذ",
+    "driver": "doaj_ar",
+    "category": "science",
+    "category_ar": "العلوم الطبيعية والرياضيات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://uotpa.org.ly/alostath",
+    "config": {
+      "issn": "3104-3798"
+    }
+  },
+  {
+    "id": "doaj_ar_3080_1435",
+    "name_ar": "مجلة كلية الفقه",
+    "name_en": "مجلة كلية الفقه",
+    "driver": "doaj_ar",
+    "category": "fiqh",
+    "category_ar": "الفقه وأصوله",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://journal.uokufa.edu.iq/index.php/fqhj/index",
+    "config": {
+      "issn": "3080-1435"
+    }
+  },
+  {
+    "id": "doaj_ar_2636_3372",
+    "name_ar": "مجلة تکنولوجیا التربیة دراسات وبحوث",
+    "name_en": "مجلة تکنولوجیا التربیة دراسات وبحوث",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://tessj.journals.ekb.eg/",
+    "config": {
+      "issn": "2636-3372"
+    }
+  },
+  {
+    "id": "doaj_ar_2797_0876",
+    "name_ar": "دورية مفتوحة (DOAJ): Mauriduna",
+    "name_en": "Mauriduna",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2797-0876",
+    "config": {
+      "issn": "2797-0876"
+    }
+  },
+  {
+    "id": "doaj_ar_2605_6496",
+    "name_ar": "دورية مفتوحة (DOAJ): Geopolitic and Geostrategic Intelligence",
+    "name_en": "Geopolitic and Geostrategic Intelligence",
+    "driver": "doaj_ar",
+    "category": "science",
+    "category_ar": "العلوم الطبيعية والرياضيات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://revues.imist.ma/index.php/GIG",
+    "config": {
+      "issn": "2605-6496"
+    }
+  },
+  {
+    "id": "doaj_ar_2682_3772",
+    "name_ar": "دراسات تربوية و نفسية - مجلة كلية التربية بالزقازيق",
+    "name_en": "دراسات تربوية و نفسية - مجلة كلية التربية بالزقازيق",
+    "driver": "doaj_ar",
+    "category": "periodicals_magazines",
+    "category_ar": "المجلات والدوريات والصحف",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://sec.journals.ekb.eg/",
+    "config": {
+      "issn": "2682-3772"
+    }
+  },
+  {
+    "id": "doaj_ar_2706_6444",
+    "name_ar": "دواة",
+    "name_en": "دواة",
+    "driver": "doaj_ar",
+    "category": "language_dictionaries",
+    "category_ar": "اللغة العربية والمعاجم واللسانيات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://dawatjournal.com",
+    "config": {
+      "issn": "2706-6444"
+    }
+  },
+  {
+    "id": "doaj_ar_2676_2080",
+    "name_ar": "دراسات العدد الاقتصادي",
+    "name_en": "دراسات العدد الاقتصادي",
+    "driver": "doaj_ar",
+    "category": "economics_business",
+    "category_ar": "الاقتصاد والإدارة والأعمال",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://journals.lagh-univ.dz/index.php/djei",
+    "config": {
+      "issn": "2676-2080"
+    }
+  },
+  {
+    "id": "doaj_ar_2443_3535",
+    "name_ar": "دورية مفتوحة (DOAJ): Islamuna: Jurnal Studi Islam",
+    "name_en": "Islamuna: Jurnal Studi Islam",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2443-3535",
+    "config": {
+      "issn": "2443-3535"
+    }
+  },
+  {
+    "id": "doaj_ar_1110_709x",
+    "name_ar": "دورية مفتوحة (DOAJ): Mağallaẗ Kulliyyaẗ Al-Adāb Bi-Qinā",
+    "name_en": "Mağallaẗ Kulliyyaẗ Al-Adāb Bi-Qinā",
+    "driver": "doaj_ar",
+    "category": "sociology",
+    "category_ar": "علم الاجتماع والعلوم الإنسانية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://qarts.journals.ekb.eg/",
+    "config": {
+      "issn": "1110-709X"
+    }
+  },
+  {
+    "id": "doaj_ar_2338_557x",
+    "name_ar": "دورية مفتوحة (DOAJ): Al-Jami'ah: Journal of Islamic Studies",
+    "name_en": "Al-Jami'ah: Journal of Islamic Studies",
+    "driver": "doaj_ar",
+    "category": "religion_general",
+    "category_ar": "العلوم الإسلامية والدينية",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 350,
+    "source_url": "https://doaj.org/toc/2338-557X",
+    "config": {
+      "issn": "2338-557X"
     }
   },
   {
@@ -5495,8 +7057,8 @@
     "name_ar": "OpenAlex التخصصات العربية — Music",
     "name_en": "OpenAlex Arabic OA Subfield: Music",
     "driver": "openalex_ar",
-    "category": "audiobooks",
-    "category_ar": "الكتب الصوتية والمسموعة",
+    "category": "arts_architecture",
+    "category_ar": "الفنون والعمارة والمسرح والسينما",
     "formats": [
       "pdf"
     ],
@@ -8451,481 +10013,6 @@
     "source_url": "https://islamhouse.com/ar/category/318704/",
     "config": {
       "category_id": "318704",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_658590",
-    "name_ar": "دار الإسلام — الأعياد البدعية",
-    "name_en": "IslamHouse Arabic: الأعياد البدعية",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 302,
-    "source_url": "https://islamhouse.com/ar/category/658590/",
-    "config": {
-      "category_id": "658590",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_712",
-    "name_ar": "دار الإسلام — مناهج تعليمية",
-    "name_en": "IslamHouse Arabic: مناهج تعليمية",
-    "driver": "islamhouse_category",
-    "category": "education",
-    "category_ar": "التربية والتعليم",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 298,
-    "source_url": "https://islamhouse.com/ar/category/712/",
-    "config": {
-      "category_id": "712",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_192776",
-    "name_ar": "دار الإسلام — السحر والشعوذة",
-    "name_en": "IslamHouse Arabic: السحر والشعوذة",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 298,
-    "source_url": "https://islamhouse.com/ar/category/192776/",
-    "config": {
-      "category_id": "192776",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_193776",
-    "name_ar": "دار الإسلام — الأذان والإقامة",
-    "name_en": "IslamHouse Arabic: الأذان والإقامة",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 292,
-    "source_url": "https://islamhouse.com/ar/category/193776/",
-    "config": {
-      "category_id": "193776",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_221793",
-    "name_ar": "دار الإسلام — الطلاق وأحكامه",
-    "name_en": "IslamHouse Arabic: الطلاق وأحكامه",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 289,
-    "source_url": "https://islamhouse.com/ar/category/221793/",
-    "config": {
-      "category_id": "221793",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_728369",
-    "name_ar": "دار الإسلام — الإدارة",
-    "name_en": "IslamHouse Arabic: الإدارة",
-    "driver": "islamhouse_category",
-    "category": "economics_business",
-    "category_ar": "الاقتصاد والإدارة والأعمال",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 288,
-    "source_url": "https://islamhouse.com/ar/category/728369/",
-    "config": {
-      "category_id": "728369",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_738",
-    "name_ar": "دار الإسلام — خطب العبادات",
-    "name_en": "IslamHouse Arabic: خطب العبادات",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 286,
-    "source_url": "https://islamhouse.com/ar/category/738/",
-    "config": {
-      "category_id": "738",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_276188",
-    "name_ar": "دار الإسلام — علوم اللغة العربية",
-    "name_en": "IslamHouse Arabic: علوم اللغة العربية",
-    "driver": "islamhouse_category",
-    "category": "science",
-    "category_ar": "العلوم الطبيعية والرياضيات",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 284,
-    "source_url": "https://islamhouse.com/ar/category/276188/",
-    "config": {
-      "category_id": "276188",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_421584",
-    "name_ar": "دار الإسلام — المفطرات",
-    "name_en": "IslamHouse Arabic: المفطرات",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 283,
-    "source_url": "https://islamhouse.com/ar/category/421584/",
-    "config": {
-      "category_id": "421584",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_429782",
-    "name_ar": "دار الإسلام — الإلحاد",
-    "name_en": "IslamHouse Arabic: الإلحاد",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 281,
-    "source_url": "https://islamhouse.com/ar/category/429782/",
-    "config": {
-      "category_id": "429782",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_732343",
-    "name_ar": "دار الإسلام — الإحرام ومحظوراته",
-    "name_en": "IslamHouse Arabic: الإحرام ومحظوراته",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 277,
-    "source_url": "https://islamhouse.com/ar/category/732343/",
-    "config": {
-      "category_id": "732343",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_81795",
-    "name_ar": "دار الإسلام — متون وكتب صوتية",
-    "name_en": "IslamHouse Arabic: متون وكتب صوتية",
-    "driver": "islamhouse_category",
-    "category": "audiobooks",
-    "category_ar": "الكتب الصوتية والمسموعة",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 276,
-    "source_url": "https://islamhouse.com/ar/category/81795/",
-    "config": {
-      "category_id": "81795",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_166348",
-    "name_ar": "دار الإسلام — تاريخ مكة والمدينة والأقصى",
-    "name_en": "IslamHouse Arabic: تاريخ مكة والمدينة والأقصى",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 274,
-    "source_url": "https://islamhouse.com/ar/category/166348/",
-    "config": {
-      "category_id": "166348",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_729042",
-    "name_ar": "دار الإسلام — الجن",
-    "name_en": "IslamHouse Arabic: الجن",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 271,
-    "source_url": "https://islamhouse.com/ar/category/729042/",
-    "config": {
-      "category_id": "729042",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_192780",
-    "name_ar": "دار الإسلام — الإيمان بالقدر",
-    "name_en": "IslamHouse Arabic: الإيمان بالقدر",
-    "driver": "islamhouse_category",
-    "category": "aqeedah",
-    "category_ar": "العقيدة والفكر الإسلامي",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 268,
-    "source_url": "https://islamhouse.com/ar/category/192780/",
-    "config": {
-      "category_id": "192780",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_730155",
-    "name_ar": "دار الإسلام — نواقض الإسلام",
-    "name_en": "IslamHouse Arabic: نواقض الإسلام",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 264,
-    "source_url": "https://islamhouse.com/ar/category/730155/",
-    "config": {
-      "category_id": "730155",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_398217",
-    "name_ar": "دار الإسلام — مكتبة الطفل المسلم",
-    "name_en": "IslamHouse Arabic: مكتبة الطفل المسلم",
-    "driver": "islamhouse_category",
-    "category": "hadith",
-    "category_ar": "الحديث الشريف وعلومه",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 257,
-    "source_url": "https://islamhouse.com/ar/category/398217/",
-    "config": {
-      "category_id": "398217",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_704",
-    "name_ar": "دار الإسلام — صفة الوضوء",
-    "name_en": "IslamHouse Arabic: صفة الوضوء",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 256,
-    "source_url": "https://islamhouse.com/ar/category/704/",
-    "config": {
-      "category_id": "704",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_808569",
-    "name_ar": "دار الإسلام — آداب الكلام",
-    "name_en": "IslamHouse Arabic: آداب الكلام",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 255,
-    "source_url": "https://islamhouse.com/ar/category/808569/",
-    "config": {
-      "category_id": "808569",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_318497",
-    "name_ar": "دار الإسلام — القرآن والعلوم الأخرى",
-    "name_en": "IslamHouse Arabic: القرآن والعلوم الأخرى",
-    "driver": "islamhouse_category",
-    "category": "quran_tafsir",
-    "category_ar": "القرآن الكريم والتفسير",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 251,
-    "source_url": "https://islamhouse.com/ar/category/318497/",
-    "config": {
-      "category_id": "318497",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_729051",
-    "name_ar": "دار الإسلام — الإخلاص",
-    "name_en": "IslamHouse Arabic: الإخلاص",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 251,
-    "source_url": "https://islamhouse.com/ar/category/729051/",
-    "config": {
-      "category_id": "729051",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_5366",
-    "name_ar": "دار الإسلام — العبادات",
-    "name_en": "IslamHouse Arabic: العبادات",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 251,
-    "source_url": "https://islamhouse.com/ar/category/5366/",
-    "config": {
-      "category_id": "5366",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_2814727",
-    "name_ar": "دار الإسلام — الأشهر الحرم وشهر المحرم",
-    "name_en": "IslamHouse Arabic: الأشهر الحرم وشهر المحرم",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 246,
-    "source_url": "https://islamhouse.com/ar/category/2814727/",
-    "config": {
-      "category_id": "2814727",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_430293",
-    "name_ar": "دار الإسلام — أحكام الإمامة",
-    "name_en": "IslamHouse Arabic: أحكام الإمامة",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 245,
-    "source_url": "https://islamhouse.com/ar/category/430293/",
-    "config": {
-      "category_id": "430293",
-      "section": "showall"
-    }
-  },
-  {
-    "id": "islamhouse_cat_398222",
-    "name_ar": "دار الإسلام — أحكام الجهاد وآدابه",
-    "name_en": "IslamHouse Arabic: أحكام الجهاد وآدابه",
-    "driver": "islamhouse_category",
-    "category": "religion_general",
-    "category_ar": "العلوم الإسلامية والدينية",
-    "formats": [
-      "pdf",
-      "epub",
-      "mp3"
-    ],
-    "estimated_items": 243,
-    "source_url": "https://islamhouse.com/ar/category/398222/",
-    "config": {
-      "category_id": "398222",
       "section": "showall"
     }
   },

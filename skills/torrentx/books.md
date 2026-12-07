@@ -40,20 +40,20 @@ For direct open editions, call the same tool with a source:
   archive and text-source links. Author filtering applies to the first 50
   upstream records for the title.
 
-## Arabic book and audiobook sources (613 verified sources)
+## Arabic book and audiobook sources (687 verified sources)
 
-TorrentX ships an embedded catalog of **613 live-verified Arabic book and
-audiobook sources** (`resources/arabic_book_sources.json`) spanning **34
-genres and categories** (literature, novels, poetry, history, biography,
-philosophy, psychology, sociology, Quran & tafsir, hadith, fiqh, aqeedah,
-seerah, heritage & manuscripts, science, medicine, engineering, computer
-science, economics & business, politics & law, education, Arabic language &
-dictionaries, children & YA, arts & architecture, geography & travel,
-self-development, encyclopedias, academic theses, periodicals, translated
-classics, and audiobooks) across 11 live drivers (`archive_collection`,
-`archive_query`, `islamhouse`, `islamhouse_category`, `wikisource_ar`,
-`openalex_ar`, `zenodo_ar`, `turath`, `open_library_ar`, `gutenberg_ar`,
-`librivox_ar`).
+TorrentX ships an embedded catalog of **687 live-verified Arabic book,
+academic publication, and audiobook sources** (`resources/arabic_book_sources.json`)
+spanning **34 genres and categories** (literature, novels, poetry, history,
+biography, philosophy, psychology, sociology, Quran & tafsir, hadith, fiqh,
+aqeedah, seerah, heritage & manuscripts, science, medicine, engineering,
+computer science, economics & business, politics & law, education, Arabic
+language & dictionaries, children & YA, arts & architecture, geography &
+travel, self-development, encyclopedias, academic theses, periodicals,
+translated classics, agriculture & environment, and audiobooks) across **12
+live drivers** (`archive_collection`, `archive_query`, `islamhouse`,
+`islamhouse_category`, `wikisource_ar`, `openalex_ar`, `doaj_ar`, `zenodo_ar`,
+`turath`, `open_library_ar`, `gutenberg_ar`, `librivox_ar`).
 
 - Browse or filter available Arabic sources and categories:
   `{"action":"list_sources","category":"novels","format":"pdf","limit":20}`
