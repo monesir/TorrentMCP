@@ -36,11 +36,32 @@ Native `search.sources` continues to control direct torrent searches separately.
 
 ## Independent MCP calls
 
+Pass `indexers:["torrentio","torrentsdb"]` to `torrentio_streams` for one
+candidate list. Omit `indexers` for the original Torrentio behavior.
+Two public listings collapse only if both the torrent hash and file index
+match. `sources` preserves each matching indexer's cache claim and delivery
+method. Distinct delivery methods can use separate stream IDs. Check the
+top-level `indexers` statuses when a catalog is unavailable.
+
+TorrentsDB uses its public catalog without debrid keys. Set
+`verify_torbox_cache:true` for direct cache evidence on up to 80 distinct
+returned hashes, if TorBox is configured. `torbox_cache.status` applies to
+the torrent as a whole. `unknown` means lookup failed or configuration is
+missing. `filters.cached_only` still filters addon claims before the limit.
+The agent chooses the release and exact delivery method.
+
 `torrentio_streams.filters` supports strict release conditions, sizes, languages,
 `cached_only`, allowed `services` and `transports`. Conditions combine with AND;
 one array contains OR alternatives. Filtering runs before `limit` or registering
 stream IDs. Cache labels remain claims and rounded sizes remain intervals.
 See the [complete filter reference](filters.md).
+
+For a movie with a known title, use `filters.movie_identity` with `title`,
+optional `aliases`, and `year` when known. The filter checks release names
+before the display limit. A missing year is allowed. An explicit conflicting
+year or an ambiguous title before the year keeps the result out of this strict
+list. Review alternate names or search more broadly if the match is uncertain.
+The agent still chooses the release.
 
 1. `torrentio_streams`: `{ "media_type":"anime", "id":"kitsu:123:2", "providers":["nyaasi"] }`.
    This is a shape example, not a recommended title or verified identity. Movies

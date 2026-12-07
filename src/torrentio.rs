@@ -3,12 +3,23 @@
 use crate::{
     SearchError, SearchResult, SourceObservation, TorrentReference,
     analysis::{
-        CriterionEvaluation, CriterionState, Eligibility, ReleaseConstraints,
+        AnalysisRequest, CriterionEvaluation, CriterionState, Eligibility, ReleaseConstraints,
+        SearchTarget, evaluate_movie_identity,
         filters::{FilterSummary, evaluate_release, validate_filters},
     },
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MovieIdentity {
+    title: String,
+    #[serde(default)]
+    aliases: Vec<String>,
+    #[serde(default)]
+    year: Option<u16>,
+}
 
 pub(crate) const SERVICES: &[&str] = &[
     "realdebrid",
@@ -28,6 +39,7 @@ pub(crate) struct TorrentioFilters {
     pub cached_only: bool,
     pub services: Vec<String>,
     pub transports: Vec<String>,
+    movie: Option<AnalysisRequest>,
 }
 
 impl TorrentioFilters {
@@ -47,6 +59,22 @@ impl TorrentioFilters {
         let transports: Vec<String> =
             serde_json::from_value(object.remove("transports").unwrap_or(json!([])))
                 .map_err(|_| invalid())?;
+        let movie = if let Some(value) = object.remove("movie_identity") {
+            let identity: MovieIdentity = serde_json::from_value(value).map_err(|_| invalid())?;
+            let request = AnalysisRequest {
+                target: SearchTarget {
+                    title: identity.title,
+                    aliases: identity.aliases,
+                    year: identity.year,
+                    ..SearchTarget::default()
+                },
+                ..AnalysisRequest::default()
+            };
+            request.validate()?;
+            Some(request)
+        } else {
+            None
+        };
         if services.len() > SERVICES.len()
             || services.iter().any(|s| !SERVICES.contains(&s.as_str()))
             || transports.len() > 2
@@ -66,7 +94,12 @@ impl TorrentioFilters {
             cached_only,
             services,
             transports,
+            movie,
         })
+    }
+
+    pub fn requires_movie(&self) -> bool {
+        self.movie.is_some()
     }
 
     fn evaluations(&self, stream: &Value) -> Vec<CriterionEvaluation> {
@@ -118,6 +151,13 @@ pub(crate) fn filter_schema() -> Value {
     schema["properties"]["services"] = json!({"type":"array","items":{"type":"string","enum":SERVICES},"description":"Allowed debrid services among the configured addon's returned results; does not activate accounts or change keys."});
     schema["properties"]["transports"] =
         json!({"type":"array","items":{"type":"string","enum":["debrid","p2p"]}});
+    schema["properties"]["movie_identity"] = json!({
+        "type":"object","description":"Movie-only filter using release name evidence. Omit to use the IMDb catalog alone. A missing year is allowed, an explicitly conflicting year is excluded.",
+        "properties":{"title":{"type":"string","minLength":1,"maxLength":512},
+            "aliases":{"type":"array","maxItems":32,"items":{"type":"string","minLength":1,"maxLength":512}},
+            "year":{"type":"integer","minimum":1880,"maximum":2100}},
+        "required":["title"],"additionalProperties":false
+    });
     schema
 }
 
@@ -189,6 +229,17 @@ pub(crate) fn filter_candidates(
         let result = search_result(stream)?;
         let (_, mut evaluations, analysis) = evaluate_release(&result, &filters.release);
         evaluations.extend(filters.evaluations(stream));
+        if let Some(movie) = &filters.movie {
+            let title = result.title.lines()
+                .find(|line| !line.trim().is_empty() && !line.contains(['👤', '💾', '⚙']))
+                .or_else(|| stream["filename"].as_str())
+                .unwrap_or_default();
+            let mut identity = result.clone();
+            identity.title = title.to_owned();
+            identity.observations.truncate(1);
+            identity.observations[0].title = title.to_owned();
+            evaluations.extend(evaluate_movie_identity(&identity, movie));
+        }
         let eligibility = crate::analysis::filters::eligibility(&evaluations);
         summary.observe(eligibility);
         if eligibility != Eligibility::Eligible || selected.len() == limit {
@@ -201,10 +252,14 @@ pub(crate) fn filter_candidates(
         selected.push(json!({"stream":stream,"url":candidate["url"]}));
     }
     summary.returned = selected.len();
-    Ok(
-        json!({"schema_version":1,"operation":"register_streams","streams":selected,
-        "metadata":{"media_type":data["media_type"],"id":data["id"],"total":data["total"],"skipped":data["skipped"],"limited":summary.matched>summary.returned,"filter_summary":summary}}),
-    )
+    let mut registration = json!({"schema_version":1,"operation":"register_streams","streams":selected,
+        "metadata":{"media_type":data["media_type"],"id":data["id"],"total":data["total"],"skipped":data["skipped"],"limited":summary.matched>summary.returned,"filter_summary":summary}});
+    if let Some(indexers) = data.get("indexers") {
+        registration["metadata"]["indexers"] = indexers.clone();
+        registration["metadata"]["partial"] = data["partial"].clone();
+        registration["metadata"]["merged_count"] = data["merged_count"].clone();
+    }
+    Ok(registration)
 }
 
 #[cfg(test)]
@@ -239,6 +294,24 @@ mod tests {
             json!({"input":6,"matched":2,"uncertain":1,"excluded":3,"returned":1})
         );
         assert_eq!(result["metadata"]["limited"], true);
+    }
+
+    #[test]
+    fn optional_movie_identity_checks_remakes_and_aliases_before_limiting() {
+        let filters = TorrentioFilters::parse(json!({"movie_identity":{
+            "title":"Demolition","aliases":["Zerstörung"],"year":2016
+        }})).unwrap();
+        let data = json!({"total":5,"streams":[
+            candidate("Demolition.1993.1080p", true, Some("torbox"), None),
+            candidate("Demolition.Man.2016.1080p", true, Some("torbox"), None),
+            candidate("Different.Film.2016.1080p", true, Some("torbox"), None),
+            candidate("Zerstörung.2016.1080p", true, Some("torbox"), None),
+            candidate("Demolition.1080p", true, Some("torbox"), None)
+        ]});
+        let result = filter_candidates(data, filters, 1, CancellationToken::new()).unwrap();
+        assert_eq!(result["streams"][0]["stream"]["title"], "Zerstörung.2016.1080p");
+        assert_eq!(result["metadata"]["filter_summary"],
+            json!({"input":5,"matched":2,"uncertain":1,"excluded":2,"returned":1}));
     }
     #[test]
     fn an_interval_overlapping_the_requested_size_is_unknown_not_a_match() {

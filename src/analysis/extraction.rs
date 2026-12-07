@@ -1,31 +1,31 @@
 use super::{
-    title::{canonical_words, normalize_title, title_prefix_end},
+    title::{TitlePrefixes, canonical_words, normalize_title},
     *,
 };
 use regex::Regex;
 use std::sync::LazyLock;
 
-static YEAR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(?:18[89]\d|19\d{2}|20\d{2}|2100)\b").unwrap());
+pub(super) static YEAR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(?:18[89][0-9]|19[0-9]{2}|20[0-9]{2}|2100)\b").unwrap());
 static SEASON: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(?:s|season[ ._-]*)(\d{1,3})(?:\b|e)").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:s|season[ ._-]*)([0-9]{1,3})(?:\b|e)").unwrap());
 static ORDINAL_SEASON: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(\d{1,3})(?:st|nd|rd|th)[ ._-]+season\b(?:[ ._]*[-–][ ._]*(\d{1,4})(?:[ ._]*[-–][ ._]*(\d{1,4}))?(?:v\d+)?\b)?",
+        r"(?i)\b([0-9]{1,3})(?:st|nd|rd|th)[ ._-]+season\b(?:[ ._]*[-–][ ._]*([0-9]{1,4})(?:[ ._]*[-–][ ._]*([0-9]{1,4}))?(?:v[0-9]+)?\b)?",
     )
     .unwrap()
 });
 static SEASON_EPISODES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\bs(\d{1,3})((?:e\d{1,4})+(?:-e?\d{1,4})?)\b").unwrap());
-static EPISODE_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)e(\d{1,4})").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\bs([0-9]{1,3})((?:e[0-9]{1,4})+(?:-e?[0-9]{1,4})?)\b").unwrap());
+static EPISODE_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)e([0-9]{1,4})").unwrap());
 static EPISODES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:episodes?|ep|e)[ ._-]*(\d{1,4})(?:\s*[-–]\s*(?:ep|e)?(\d{1,4}))?\b")
+    Regex::new(r"(?i)\b(?:episodes?|ep|e)[ ._-]*([0-9]{1,4})(?:\s*[-–]\s*(?:ep|e)?([0-9]{1,4}))?\b")
         .unwrap()
 });
 static X_EPISODES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2})x(\d{2})(?:-(\d{2}))?\b").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\b([0-9]{1,2})x([0-9]{2})(?:-([0-9]{2}))?\b").unwrap());
 static PART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:part|pt)[ ._-]*(\d{1,2}|iii|ii|iv|vi|vii|viii|ix|x|v)\b").unwrap()
+    Regex::new(r"(?i)\b(?:part|pt)[ ._-]*([0-9]{1,2}|iii|ii|iv|vi|vii|viii|ix|x|v|i)\b").unwrap()
 });
 static RESOLUTION: LazyLock<Regex> = LazyLock::new(|| {
     // Russian trackers often type the suffix in Cyrillic: "1080р" (U+0440), "4К".
@@ -44,23 +44,24 @@ static COMPLETE: LazyLock<Regex> = LazyLock::new(|| {
 });
 // S01-S05, S01-05
 static SEASON_SPAN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\bs(\d{1,2})[ ._]*-[ ._]*s?(\d{1,2})\b").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\bs([0-9]{1,2})[ ._]*-[ ._]*s?([0-9]{1,2})\b").unwrap());
 // Season 1-5, Seasons 1 to 5
 static SEASON_RANGE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\bseasons?[ ._-]*(\d{1,2})[ ._]*(?:-|–|to|thru|through)[ ._]*(\d{1,2})\b")
+    Regex::new(r"(?i)\bseasons?[ ._-]*([0-9]{1,2})[ ._]*(?:-|–|to|thru|through)[ ._]*([0-9]{1,2})\b")
         .unwrap()
 });
 // Season 1, 2, 3 / Seasons 1 & 2
 static SEASON_LIST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\bseasons?[ ._-]*(\d{1,2}(?:[ ._]*(?:,|&|and|\+)[ ._]*\d{1,2})+)\b").unwrap()
+    Regex::new(r"(?i)\bseasons?[ ._-]*([0-9]{1,2}(?:[ ._]*(?:,|&|and|\+)[ ._]*[0-9]{1,2})+)\b").unwrap()
 });
-static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").unwrap());
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9]+").unwrap());
 
 fn part_number(token: &str) -> Option<u16> {
     token
         .parse()
         .ok()
         .or_else(|| match token.to_ascii_lowercase().as_str() {
+            "i" => Some(1),
             "ii" => Some(2),
             "iii" => Some(3),
             "iv" => Some(4),
@@ -84,7 +85,7 @@ fn subtitle_language(token: &str) -> Option<&'static str> {
 }
 
 pub fn analyze_release(result: &SearchResult, request: &AnalysisRequest) -> ReleaseAnalysis {
-    extract_release(result, Some(&request.target))
+    extract_release(result, Some(&TitlePrefixes::new(&request.target))).0
 }
 
 /// Audio claims in a filename are hints, separate from the inspected stream tags.
@@ -113,9 +114,10 @@ pub(crate) fn inspection_name_claims(
 
 pub(super) fn extract_release(
     result: &SearchResult,
-    target: Option<&SearchTarget>,
-) -> ReleaseAnalysis {
+    target: Option<&TitlePrefixes>,
+) -> (ReleaseAnalysis, usize) {
     let mut analysis = ReleaseAnalysis::default();
+    let mut matched_titles = 0;
     let titles: Vec<_> = if result.observations.is_empty() {
         vec![("unattributed", result.title.as_str())]
     } else {
@@ -132,7 +134,8 @@ pub(super) fn extract_release(
     };
     for (title_index, (source_id, raw)) in titles.into_iter().enumerate() {
         let title = normalize_title(raw, source_id);
-        let end = target.and_then(|target| title_prefix_end(&title.normalized, target));
+        let end = target.and_then(|target| target.end(&title.normalized));
+        matched_titles += usize::from(end.is_some());
         // A numeric series title (e.g. 1923) must not become its release year.
         let metadata = &title.normalized[end.unwrap_or(0)..];
         let evidence = |token: &str, rule: &str| ExtractionEvidence {
@@ -212,9 +215,16 @@ pub(super) fn extract_release(
         let mut title_ranges = Vec::new();
         let mut range_evidence = Vec::new();
         let mut record_range = |start: &str, end: Option<&str>, token: &str, rule: &str| {
-            let start: u16 = start.parse().unwrap_or(0);
-            let end = end.and_then(|value| value.parse().ok()).unwrap_or(start);
-            if start == 0 || start > end || end > 9999 {
+            let Ok(start) = start.parse::<u16>() else {
+                analysis.issues.push("invalid_episode_range".into());
+                return;
+            };
+            let end = end.map_or(Ok(start), str::parse::<u16>);
+            let Ok(end) = end else {
+                analysis.issues.push("invalid_episode_range".into());
+                return;
+            };
+            if start > end || end > 9999 {
                 analysis.issues.push("invalid_episode_range".into());
                 return;
             }
@@ -426,5 +436,53 @@ pub(super) fn extract_release(
     }
     analysis.issues.sort();
     analysis.issues.dedup();
-    analysis
+    (analysis, matched_titles)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn extract(title: &str) -> ReleaseAnalysis {
+        extract_release(&SearchResult {
+            title: title.into(),
+            reference: crate::TorrentReference::Magnet {
+                uri: format!("magnet:?xt=urn:btih:{}", "a".repeat(40)),
+                info_hash_v1: Some("a".repeat(40)),
+            },
+            observations: vec![],
+        }, None).0
+    }
+
+    #[test]
+    fn parses_arabic_and_persian_release_numbers() {
+        let result = extract("Work ۲۰۲۴ S٠٢E۰۵ 1080p");
+        assert_eq!(result.year.claims.iter().map(|claim| claim.value).collect::<Vec<_>>(), [2024]);
+        assert_eq!(result.season.claims.iter().map(|claim| claim.value).collect::<Vec<_>>(), [2]);
+    }
+
+    #[test]
+    fn skips_unsupported_numeric_scripts_without_panicking() {
+        let result = extract("Work 20२३ २nd Season ३x०२ 2160p");
+        assert!(result.year.claims.is_empty());
+        assert!(result.season.claims.is_empty());
+        assert_eq!(result.resolution.claims.iter().map(|claim| claim.value).collect::<Vec<_>>(), [2160]);
+    }
+
+    #[test]
+    fn episode_zero_is_a_valid_explicit_target_and_claim() {
+        let request: AnalysisRequest = serde_json::from_value(serde_json::json!({
+            "target":{"title":"Work","season":2,"episodes":{"start":0,"end":0}}
+        })).unwrap();
+        request.validate().unwrap();
+        let result = extract("Work S02E00 1080p");
+        assert_eq!(result.episodes.claims[0].value, vec![EpisodeRange { start:0, end:0 }]);
+    }
+
+    #[test]
+    fn reads_unicode_dash_in_compact_episode_ranges_and_roman_part_one() {
+        let result = extract("Work Part I S02E01–E03 1080p");
+        assert_eq!(result.part.claims[0].value, 1);
+        assert!(result.episodes.claims[0].value.contains(&EpisodeRange { start:1, end:3 }));
+    }
 }

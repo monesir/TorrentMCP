@@ -186,6 +186,43 @@ This checks the catalog schedule rather than release availability. Anime
 follow-ups use the local snapshot in this version. The agent selects sources
 and releases before requesting any separate execution action.
 
+## Watch a folder for new videos
+
+Call `subtitle_folder_watch` with `action:"start"`, a stable `name`, and an
+absolute local `directory`. Existing files form the baseline. Use a harness
+timer when available to call `action:"check"` with the same name every 30
+seconds. A ready event requires the same size and modification time across
+scans at least 30 seconds apart. Use a verified download receipt when available.
+
+Use the reported `video_path` to inspect tracks and choose a subtitle. After
+handling the event, call `action:"acknowledge"` with its `event_id`. Changed
+files get new events. `action:"stop"` clears the named watch. The watch covers
+the selected directory only and does not run searches, select subtitles, or
+modify media.
+
+## Watch for a movie release
+
+Call `movie_radar` with `action:"start"`, a stable `name`, the exact movie
+`title` and `year`, and alternative `filters`. For WEB-DL **or** Blu-ray,
+pass `[{"formats":["webdl"]},{"release_sources":["bluray"]}]`. Optionally set
+`aliases` and explicit `sources`. A title/year match and at least one complete
+filter must match the release name or source evidence.
+
+Use a harness timer, when available, to call `action:"check"` at the returned
+interval. Notify the user of the matches, then pass their `release_ids` to
+`action:"acknowledge"` to avoid repeating the alert. Inspect actual media
+separately if asked. The agent chooses the release. `action:"stop"` removes the
+named watch.
+
+### Run saved watches without a harness timer
+
+After registration, keep `torrentx followup-run folder WATCH_NAME` or
+`torrentx followup-run movie WATCH_NAME` running on the device that owns the
+watch. It emits JSON Lines for new events and errors. Use `--once` for one
+complete check. Stop the process with Ctrl+C, or stop the named watch through
+MCP. Event acknowledgment stays explicit. The runner does not choose an
+edition or subtitle, download files, or send notifications to other services.
+
 ## Existing TorBox transfers
 
 Use provider_library with service torbox. It reads the existing account's

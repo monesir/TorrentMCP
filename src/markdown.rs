@@ -4,17 +4,30 @@ use serde_json::Value;
 use std::fmt::Write;
 
 fn cell(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('\\', "&#92;")
-        .replace('|', "&#124;")
-        .replace('`', "&#96;")
-        .replace('*', "&#42;")
-        .replace('_', "&#95;")
-        .replace('[', "&#91;")
-        .replace(']', "&#93;")
-        .replace(['\r', '\n'], " ")
+    let mut escaped = String::with_capacity(text.len());
+    let mut start = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        let replacement = match byte {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'\\' => "&#92;",
+            b'|' => "&#124;",
+            b'`' => "&#96;",
+            b'*' => "&#42;",
+            b'_' => "&#95;",
+            b'[' => "&#91;",
+            b']' => "&#93;",
+            b'\r' | b'\n' => " ",
+            _ => continue,
+        };
+        // Every replaced byte is ASCII, so both slice boundaries are UTF-8 boundaries.
+        escaped.push_str(&text[start..index]);
+        escaped.push_str(replacement);
+        start = index + 1;
+    }
+    escaped.push_str(&text[start..]);
+    escaped
 }
 fn s(value: &Value) -> String {
     match value {

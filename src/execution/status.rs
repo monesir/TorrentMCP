@@ -9,6 +9,14 @@ use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
 const MAX_RECORD_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const MAX_WAIT_MS: u64 = 20_000;
+const RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+pub(super) fn take_wait_ms(fields: &mut Map<String, Value>) -> Result<u64, &'static str> {
+    fields.remove("wait_ms").map_or(Ok(0), |value| {
+        value.as_u64().filter(|ms| *ms <= MAX_WAIT_MS).ok_or("wait_ms must be 0..20000")
+    })
+}
 
 pub(super) fn config_directory() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("TORRENTX_CONFIG_DIR") {
@@ -31,9 +39,50 @@ pub(super) async fn read(
     }
 }
 
+pub(super) async fn wait_for_receipt(
+    arguments: &Map<String, Value>,
+    profile: Option<&Path>,
+    wait_ms: u64,
+    cancel: CancellationToken,
+) -> Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(wait_ms);
+    let mut latest = read(arguments, profile, cancel.clone()).await;
+    while wait_ms > 0 && is_locally_monitored_pending(&latest) {
+        let next_poll = (tokio::time::Instant::now() + RECEIPT_POLL_INTERVAL).min(deadline);
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return json!({"state":"cancelled","job_id":latest["job_id"]}),
+            _ = tokio::time::sleep_until(deadline) => break,
+            _ = tokio::time::sleep_until(next_poll) => {}
+        }
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return json!({"state":"cancelled","job_id":latest["job_id"]}),
+            _ = tokio::time::sleep_until(deadline) => break,
+            value = read(arguments, profile, cancel.clone()) => latest = value,
+        }
+    }
+    latest
+}
+
+fn is_locally_monitored_pending(receipt: &Value) -> bool {
+    match receipt["state"].as_str() {
+        Some("starting" | "scheduled" | "running") => true,
+        Some("waiting_download" | "download_completed" | "extracting_reference" | "synchronizing" | "muxing") =>
+            receipt["download_job_id"].as_str().is_some(),
+        Some("waiting_provider") => receipt["remote_auto_wait"] == true,
+        Some("downloading") => receipt["monitoring"] == "torrent_worker",
+        Some("submitted" | "partial") => matches!(
+            receipt["download_progress"]["state"].as_str(),
+            Some("submitted" | "downloading")
+        ),
+        _ => false,
+    }
+}
+
 pub(super) fn requires_remote_poll(receipt: &Value) -> bool {
     receipt.get("remote_host").is_some()
-        && matches!(receipt["state"].as_str(), Some("submitted" | "submission_unknown"))
+        && matches!(receipt["state"].as_str(), Some("submitted" | "submission_unknown" | "downloading"))
 }
 
 fn failed(code: &str, message: &str) -> Value {
@@ -41,7 +90,16 @@ fn failed(code: &str, message: &str) -> Value {
 }
 
 async fn read_in(directory: Option<&Path>, arguments: &Map<String, Value>) -> Value {
-    let id = match arguments.get("job_id").filter(|_| arguments.len() == 1) {
+    let compact = match arguments.get("view").map(Value::as_str) {
+        None | Some(Some("compact")) => true,
+        Some(Some("full")) => false,
+        _ => return failed("ValueError", "view must be compact or full"),
+    };
+    let id = match arguments.get("job_id").filter(|_| {
+        arguments
+            .keys()
+            .all(|key| matches!(key.as_str(), "job_id" | "view"))
+    }) {
         None => return failed("ValueError", "Missing or unknown operation fields"),
         Some(value) => match value.as_str().filter(|id| !id.trim().is_empty()) {
             None => return failed("ValueError", "job_id must be a nonempty string"),
@@ -133,12 +191,129 @@ async fn read_in(directory: Option<&Path>, arguments: &Map<String, Value>) -> Va
         refreshed["operation"] = json!("status");
         return refreshed;
     }
+    #[cfg(windows)]
+    if record["operation"] == "download"
+        && result.get("remote_host").is_none()
+        && matches!(state, "submitted" | "partial")
+        && let Some(proof) = result.get("submissions").and_then(Value::as_array)
+        && proof
+            .iter()
+            .any(|item| item.get("completion_proof_id").is_some())
+    {
+        let verified_target = match proof.as_slice() {
+            [submission] => submission.get("target_path").cloned(),
+            _ => None,
+        };
+        let profile = directory.to_path_buf();
+        let submissions = proof.clone();
+        let not_submitted = result
+            .get("remaining_submissions")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if let Ok(progress) = tokio::task::spawn_blocking(move || {
+            download_progress(&profile, &submissions, not_submitted)
+        })
+        .await
+        {
+            let completed = progress["state"] == "completed";
+            if completed {
+                let submission_state = json!(state);
+                result.insert("submission_state".into(), submission_state);
+                result.insert("state".into(), json!("completed"));
+                if let Some(target) = verified_target {
+                    result.insert("target_path".into(), target);
+                }
+            }
+            result.insert("completion_confirmed".into(), json!(completed));
+            result.insert("download_progress".into(), progress);
+        }
+    }
     // Every read reopens the atomic result file: a watcher can replace a
     // scheduled/running receipt with completion while this MCP stays alive.
     result.insert("job_id".into(), json!(id));
     result.entry("schema_version").or_insert(json!(1));
     result.entry("operation").or_insert(json!("status"));
-    Value::Object(result)
+    let mut receipt = Value::Object(result);
+    if compact
+        && receipt["remote_host"].is_string()
+        && matches!(
+            receipt["state"].as_str(),
+            Some("submitted" | "downloading" | "completed")
+        )
+        && let Some(path) = record["remote_selected_path"].as_str()
+    {
+        super::direct_download::project_selected_provider_file(path, &mut receipt);
+    }
+    receipt
+}
+
+#[cfg(windows)]
+fn download_progress(profile: &Path, submissions: &[Value], not_submitted: u64) -> Value {
+    use super::aria2_completion::{self, FileSnapshot};
+
+    let mut completed = 0;
+    let mut failed = 0;
+    let mut downloading = 0;
+    for item in submissions {
+        if item["state"] == "failed" {
+            failed += 1;
+            continue;
+        }
+        if item["state"] != "submitted"
+            || !item["client"]
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case("aria2"))
+        {
+            continue;
+        }
+        let Some(target) = item["target_path"]
+            .as_str()
+            .map(Path::new)
+            .filter(|p| p.is_absolute())
+        else {
+            continue;
+        };
+        let Some(pid) = item["process_id"].as_u64() else {
+            continue;
+        };
+        let Some(path) = item["completion_proof_id"]
+            .as_str()
+            .and_then(|id| aria2_completion::record_path(profile, id))
+        else {
+            continue;
+        };
+        let Ok(Some(proof)) = aria2_completion::read(&path) else {
+            continue;
+        };
+        if proof["target_path"].as_str().map(Path::new) != Some(target)
+            || proof["process_id"] != pid
+        {
+            continue;
+        }
+        match proof["state"].as_str() {
+            Some("completed") => {
+                if serde_json::from_value::<FileSnapshot>(proof["file"].clone())
+                    .is_ok_and(|file| file.still_matches(target))
+                {
+                    completed += 1;
+                }
+            }
+            Some("failed" | "verification_failed") => failed += 1,
+            Some("running") => downloading += 1,
+            _ => {}
+        }
+    }
+    let total = (submissions.len() as u64).saturating_add(not_submitted);
+    let state = if total > 0 && completed == total {
+        "completed"
+    } else if downloading > 0 {
+        "downloading"
+    } else if failed > 0 {
+        "download_failed"
+    } else {
+        "submitted"
+    };
+    json!({"state":state,"files_total":total,"files_completed":completed,"files_failed":failed})
 }
 
 #[cfg(test)]
@@ -162,14 +337,125 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn remote_status_projects_known_selection_and_retains_full_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "a".repeat(32);
+        let entries = (0..1200)
+            .map(|n| json!({"id":n,"path":format!("Season/E{n:04}.mkv")}))
+            .collect::<Vec<_>>();
+        let result = json!({"remote_host":"pc","state":"completed","files":entries,
+                            "completion_confirmed":true,"transfer_id":"42"});
+        let path = store(dir.path(), result.clone());
+        let record = json!({"operation":"download","remote_selected_path":"/Season/E0600.mkv","result":result});
+        std::fs::write(&path, record.to_string()).unwrap();
+        let args = arguments(&id);
+        let compact = read_in(Some(dir.path()), &args).await;
+        let mut full_args = args.clone();
+        full_args.insert("view".into(), json!("full"));
+        let full = read_in(Some(dir.path()), &full_args).await;
+        assert_eq!(compact["files"], json!([entries[600]]));
+        assert_eq!(compact["manifest_file_count"], 1200);
+        assert_eq!(compact["file_scope"], "selected");
+        assert_eq!(full["files"], json!(entries));
+        for key in ["job_id", "transfer_id", "state", "completion_confirmed"] {
+            assert_eq!(compact[key], full[key]);
+        }
+        assert!(compact["remote_selected_path"].is_null());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), record.to_string());
+        println!(
+            "remote_status_full_bytes={} compact_bytes={}",
+            full.to_string().len(),
+            compact.to_string().len()
+        );
+        let mut waiting = record.clone();
+        waiting["result"]["state"] = json!("waiting_provider");
+        waiting["result"]["remote_auto_wait"] = json!(true);
+        std::fs::write(path, waiting.to_string()).unwrap();
+        assert_eq!(
+            read_in(Some(dir.path()), &args).await["files"],
+            full["files"]
+        );
+    }
+
+    #[tokio::test]
     async fn submitted_remote_jobs_require_live_status() {
         let dir = tempfile::tempdir().unwrap();
-        for state in ["submitted", "submission_unknown"] {
+        for state in ["submitted", "submission_unknown", "downloading"] {
             store(dir.path(), json!({"state":state,"remote_host":"media-host"}));
             let result = read_in(Some(dir.path()), &arguments(&"a".repeat(32))).await;
             assert_eq!(result["remote_host"], "media-host");
             assert!(requires_remote_poll(&result));
         }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn local_aria2_status_requires_verified_file_and_every_submission() {
+        use super::super::{aria2_completion, local_job};
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sample.mp4");
+        std::fs::write(&file, b"known download").unwrap();
+        let opened = aria2_completion::lock_read(&file).unwrap();
+        let snapshot = aria2_completion::FileSnapshot::from_file(&opened).unwrap();
+        drop(opened);
+        let proof_id = "b".repeat(32);
+        let proof = aria2_completion::record_path(dir.path(), &proof_id).unwrap();
+        std::fs::create_dir_all(proof.parent().unwrap()).unwrap();
+        let submission = json!({"state":"submitted","client":"aria2","target_path":file,
+            "process_id":37,"completion_proof_id":proof_id});
+        let id = "a".repeat(32);
+        let args = arguments(&id);
+        let job = store(dir.path(), json!({}));
+        local_job::write_record(
+            &job,
+            &json!({"operation":"download","result":{
+            "state":"submitted","submissions":[submission]}}),
+        )
+        .unwrap();
+
+        assert_eq!(
+            read_in(Some(dir.path()), &args).await["download_progress"]["state"],
+            "submitted"
+        );
+        local_job::write_record(
+            &proof,
+            &json!({"state":"running","target_path":file,"process_id":37}),
+        )
+        .unwrap();
+        assert_eq!(
+            read_in(Some(dir.path()), &args).await["download_progress"]["state"],
+            "downloading"
+        );
+        local_job::write_record(
+            &proof,
+            &json!({"state":"completed","target_path":file,
+            "process_id":37,"file":snapshot}),
+        )
+        .unwrap();
+        let completed = read_in(Some(dir.path()), &args).await;
+        assert_eq!(completed["completion_confirmed"], true);
+        assert_eq!(completed["state"], "completed");
+        assert_eq!(completed["submission_state"], "submitted");
+        assert_eq!(completed["target_path"], json!(file));
+        assert_eq!(
+            download_progress(dir.path(), &[submission], 1)["state"],
+            "submitted"
+        );
+        std::fs::write(&file, b"replacement").unwrap();
+        let replaced = read_in(Some(dir.path()), &args).await;
+        assert_eq!(replaced["completion_confirmed"], false);
+        assert_eq!(replaced["state"], "submitted");
+        assert!(replaced.get("target_path").is_none());
+        local_job::write_record(
+            &proof,
+            &json!({"state":"failed","target_path":file,"process_id":37}),
+        )
+        .unwrap();
+        assert_eq!(
+            read_in(Some(dir.path()), &args).await["download_progress"]["state"],
+            "download_failed"
+        );
     }
 
     #[tokio::test]
@@ -203,6 +489,81 @@ mod tests {
             read_in(Some(dir.path()), &arguments(&id)).await,
             json!({"schema_version":1,"operation":"status","state":"completed","completion_confirmed":true,"details":{"bytes":123},"job_id":id})
         );
+    }
+
+    #[tokio::test]
+    async fn bounded_wait_reads_the_same_completion_as_repeated_status_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "a".repeat(32);
+        let args = arguments(&id);
+        let cancel = CancellationToken::new();
+        let completed = json!({"state":"completed","completion_confirmed":true,"details":{"bytes":123}});
+        let mut measurements = Vec::new();
+        for use_wait in [false, true] {
+            let path = store(dir.path(), json!({"state":"running","completion_confirmed":false}));
+            let result = completed.clone();
+            let start = std::time::Instant::now();
+            let worker = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                super::super::local_job::write_record(
+                    &path, &json!({"operation":"download_watch","result":result})
+                ).unwrap();
+            });
+            let mut calls = 1;
+            let mut receipt = wait_for_receipt(
+                &args, Some(dir.path()), if use_wait { 3_000 } else { 0 }, cancel.clone(),
+            ).await;
+            while !use_wait && receipt["state"] == "running" && calls < 50 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                receipt = read(&args, Some(dir.path()), cancel.clone()).await;
+                calls += 1;
+            }
+            assert_eq!(receipt["state"], "completed");
+            assert_eq!(receipt["details"], completed["details"]);
+            assert_eq!(receipt["job_id"], id);
+            worker.await.unwrap();
+            measurements.push((calls, start.elapsed().as_millis()));
+        }
+        println!("status_poll_calls={} status_wait_calls={} status_poll_ms={} status_wait_ms={}",
+            measurements[0].0, measurements[1].0, measurements[0].1, measurements[1].1);
+        assert!(measurements[0].0 > measurements[1].0);
+
+        store(dir.path(), json!({"state":"running"}));
+        let result = wait_for_receipt(&args, Some(dir.path()), 1, cancel.clone()).await;
+        assert_eq!(result["state"], "running");
+        assert_eq!(result["job_id"], id);
+        cancel.cancel();
+        assert_eq!(wait_for_receipt(&args, Some(dir.path()), 100, cancel).await["state"], "cancelled");
+
+        assert!(!is_locally_monitored_pending(&json!({"state":"submitted","monitoring":"desktop_client"})));
+        assert!(!is_locally_monitored_pending(&json!({"state":"waiting_provider"})));
+        assert!(!is_locally_monitored_pending(&json!({"state":"needs_selection","remote_auto_wait":true})));
+    }
+
+    #[tokio::test]
+    async fn waits_across_download_and_subtitle_watcher_phases() {
+        let dir = tempfile::tempdir().unwrap();
+        let download = "b".repeat(32);
+        let file = store(dir.path(), json!({
+            "state":"waiting_download","download_job_id":download
+        }));
+        let worker = tokio::spawn(async move {
+            for phase in ["download_completed", "synchronizing", "muxing", "completed"] {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                super::super::local_job::write_record(
+                    &file, &json!({"operation":"download_watch","result":{
+                        "state":phase,"download_job_id":download
+                    }}),
+                ).unwrap();
+            }
+        });
+        let id = "a".repeat(32);
+        let final_receipt = wait_for_receipt(
+            &arguments(&id), Some(dir.path()), 2000, CancellationToken::new(),
+        ).await;
+        assert_eq!(final_receipt["state"], "completed");
+        assert_eq!(final_receipt["job_id"], id);
+        worker.await.unwrap();
     }
 
     #[tokio::test]

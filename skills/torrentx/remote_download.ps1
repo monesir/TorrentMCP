@@ -29,6 +29,15 @@ function Save-Receipt($data) {
     }
 }
 
+function Read-ReceiptText {
+    # Allow the worker to replace the snapshot while an SSH reader holds
+    # the old file open. The opened handle still reads one complete receipt.
+    $sharing = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    $stream = [IO.File]::Open($receipt, [IO.FileMode]::Open, [IO.FileAccess]::Read, $sharing)
+    $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+    try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+}
+
 function Get-RemoteDirectory([string]$directory) {
     if ($directory -notmatch '^[A-Za-z]:[\\/]' -or $directory.Substring(2).Contains(':')) {
         throw 'Supply an absolute path on a local Windows drive'
@@ -48,6 +57,19 @@ function Get-DownloadEngine {
         }
     }
     @{ client = 'powershell' }
+}
+
+function Get-SubtitleTarget($plan, [string]$directory) {
+    if ($null -eq $plan.subtitle) { return }
+    if ($plan.files.Count -ne 1 -or $plan.subtitle.extension -cnotin @('.srt','.ass','.ssa','.vtt') -or
+        $plan.subtitle.size_bytes -lt 1 -or $plan.subtitle.size_bytes -gt 1048576 -or
+        $plan.subtitle.sha256 -notmatch '\A[0-9a-f]{64}\z') {
+        throw 'Invalid subtitle attachment'
+    }
+    $mediaName = $plan.files[0].name
+    $name = [IO.Path]::GetFileNameWithoutExtension($mediaName) + $plan.subtitle.extension
+    if ($name -ieq $mediaName) { throw 'Subtitle target is the media target' }
+    return Join-Path $directory $name
 }
 
 function Get-HttpMetadata([string]$url) {
@@ -157,12 +179,11 @@ function Get-TransferBytes($result) {
     return $bytes
 }
 
-if ($Action -eq 'status') {
+function Read-WorkerReceipt {
     if (-not [IO.File]::Exists($receipt)) {
-        Output-Receipt @{ state = 'remote_job_not_found'; completion_confirmed = $false }
-        return
+        return [PSCustomObject]@{state='remote_job_not_found';completion_confirmed=$false}
     }
-    $result = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
+    $result = (Read-ReceiptText) | ConvertFrom-Json
     $workerId = $result.process_id
     if (-not $workerId -and [IO.File]::Exists($pidPath)) {
         $workerId = [IO.File]::ReadAllText($pidPath) -as [int]
@@ -170,25 +191,49 @@ if ($Action -eq 'status') {
     if ($result.state -in @('submitted','downloading') -and $workerId -and
         -not (Get-Process -Id $workerId -ErrorAction SilentlyContinue)) {
         # The worker writes completion before it exits. Re-read to cover that race.
-        $result = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
+        $result = (Read-ReceiptText) | ConvertFrom-Json
         if ($result.state -in @('submitted','downloading')) {
             $result.state = 'failed'
-            $result | Add-Member -NotePropertyName error -NotePropertyValue @{code='remote_worker_stopped';message='Remote worker exited without reporting completion'}
+            $result | Add-Member -Force -NotePropertyName error -NotePropertyValue @{code='remote_worker_stopped';message='Remote worker exited without reporting completion'}
         }
+    }
+    return $result
+}
+
+function Wait-WorkerReceipt([int]$requestedWait) {
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    $result = Read-WorkerReceipt
+    if ($requestedWait -eq 0 -and $result.state -eq 'downloading') { $requestedWait = 350 }
+    $sample = $null
+    $before = [int64]0
+    $interval = if ($Request.wait_ms -gt 0) { 250 } else { 350 }
+    while ($result.state -in @('submitted','downloading')) {
+        $remaining = $requestedWait - [int]$deadline.ElapsedMilliseconds
+        if ($remaining -le 0) { break }
+        if ($remaining -le $interval -and $result.state -eq 'downloading') {
+            $before = Get-TransferBytes $result
+            $sample = [Diagnostics.Stopwatch]::StartNew()
+        }
+        Start-Sleep -Milliseconds ([Math]::Min($remaining, $interval))
+        $result = Read-WorkerReceipt
     }
     if ($result.state -eq 'downloading') {
-        $before = Get-TransferBytes $result
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        Start-Sleep -Milliseconds 350
-        $latest = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
-        if ($latest.state -eq 'downloading') {
-            $now = Get-TransferBytes $latest
-            $latest | Add-Member -Force -NotePropertyName bytes_downloaded -NotePropertyValue $now
-            $latest | Add-Member -Force -NotePropertyName download_speed_bps -NotePropertyValue ([int64][Math]::Max(0, ($now - $before) / $timer.Elapsed.TotalSeconds))
+        $now = Get-TransferBytes $result
+        $result | Add-Member -Force -NotePropertyName bytes_downloaded -NotePropertyValue $now
+        if ($null -ne $sample -and $sample.Elapsed.TotalSeconds -gt 0) {
+            $result | Add-Member -Force -NotePropertyName download_speed_bps -NotePropertyValue ([int64][Math]::Max(0, ($now - $before) / $sample.Elapsed.TotalSeconds))
         }
-        $result = $latest
     }
-    Output-Receipt $result
+    return $result
+}
+
+if ($Action -eq 'status' -or $Action -eq 'submit') {
+    $requestedWait = if ($null -eq $Request.wait_ms) { 0 } else { [int]$Request.wait_ms }
+    if ($requestedWait -lt 0 -or $requestedWait -gt 20000) { throw 'Invalid status wait' }
+}
+
+if ($Action -eq 'status') {
+    Output-Receipt (Wait-WorkerReceipt $requestedWait)
     return
 }
 
@@ -205,7 +250,10 @@ if ($Action -eq 'preflight') {
 
 if ($Action -eq 'submit') {
     if ([IO.Directory]::Exists($job)) {
-        if ([IO.File]::Exists($receipt)) { [IO.File]::ReadAllText($receipt) }
+        if ($requestedWait -gt 0 -and [IO.File]::Exists($receipt)) {
+            Output-Receipt (Wait-WorkerReceipt $requestedWait)
+        }
+        elseif ([IO.File]::Exists($receipt)) { Read-ReceiptText }
         else { Output-Receipt @{state='submission_unknown';completion_confirmed=$false} }
         return
     }
@@ -220,6 +268,14 @@ if ($Action -eq 'submit') {
                 throw 'Destination exists'
             }
             if ($file.size_bytes -gt 0) { $remaining -= [decimal]$file.size_bytes }
+        }
+        $subtitleTarget = Get-SubtitleTarget $Request $directory.path
+        if ($subtitleTarget) {
+            if (Test-Path -LiteralPath $subtitleTarget) {
+                $reason = 'remote_subtitle_target_exists'
+                throw 'Subtitle destination exists'
+            }
+            $remaining -= [decimal]$Request.subtitle.size_bytes
         }
         if ($remaining -lt 0) {
             $reason = 'remote_insufficient_space'
@@ -236,7 +292,7 @@ if ($Action -eq 'submit') {
         $process = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$command}
         if ($process.ReturnValue -ne 0 -or -not $process.ProcessId) { throw 'Worker launch failed' }
         try { [IO.File]::WriteAllText($pidPath, [string]$process.ProcessId, $utf8) } catch {}
-        Output-Receipt @{state='submitted';process_id=$process.ProcessId;completion_confirmed=$false;monitoring='remote_status';evidence_source='remote_worker_acknowledgement'}
+        $accepted = @{state='submitted';process_id=$process.ProcessId;completion_confirmed=$false;monitoring='remote_status';evidence_source='remote_worker_acknowledgement'}
     } catch {
         $failure = @{state='failed';completion_confirmed=$false;error=@{code=$reason;message='The SSH host did not accept the download'}}
         if ([IO.Directory]::Exists($job)) {
@@ -244,15 +300,31 @@ if ($Action -eq 'submit') {
             Save-Receipt $failure
         }
         Output-Receipt $failure
+        return
+    }
+    if ($requestedWait -gt 0) {
+        # A failed read after launch must not overwrite the worker's receipt.
+        try { Output-Receipt (Wait-WorkerReceipt $requestedWait) }
+        catch { Output-Receipt $accepted }
+    } else {
+        Output-Receipt $accepted
     }
     return
 }
 
 $state = @{state='downloading';completion_confirmed=$false;process_id=$PID;submissions=@();total_bytes=0}
+$failureCode = 'remote_download_failed'
+$failureMessage = 'The remote downloader failed, or the destination or file size did not match'
+$subtitlePart = $null
 try {
     try { $request = [IO.File]::ReadAllText($inputPath) | ConvertFrom-Json }
     finally { [IO.File]::Delete($inputPath) }
+    if ($null -ne $request.expected_sha256 -and
+        ($request.files.Count -ne 1 -or $request.expected_sha256 -notmatch '^[0-9a-fA-F]{64}$')) {
+        throw 'Invalid integrity check'
+    }
     $directory = Get-RemoteDirectory $request.directory
+    $subtitleTarget = Get-SubtitleTarget $request $directory.path
     $engine = Get-DownloadEngine
     [IO.Directory]::CreateDirectory($directory.path) | Out-Null
     $state.client = $engine.client
@@ -274,9 +346,45 @@ try {
             Save-Receipt $state
         }
         $length = Receive-File $engine $file.url $part $metadata $expected
+        if ($request.expected_sha256) {
+            $actual = (Get-FileHash -LiteralPath $part -Algorithm SHA256 -ErrorAction Stop).Hash
+            if ($actual -ine $request.expected_sha256) {
+                $failureCode = 'remote_integrity_mismatch'
+                $failureMessage = 'The download did not match the expected SHA-256 and was not published'
+                [IO.File]::Delete($part)
+                [IO.File]::Delete("$part.aria2")
+                throw 'SHA-256 mismatch'
+            }
+        }
+        if ($subtitleTarget) {
+            $subtitleBytes = [Convert]::FromBase64String($request.subtitle.data)
+            if ($subtitleBytes.Length -ne $request.subtitle.size_bytes) { throw 'Subtitle size mismatch' }
+            $sha256 = [Security.Cryptography.SHA256]::Create()
+            try { $subtitleHash = [BitConverter]::ToString($sha256.ComputeHash($subtitleBytes)).Replace('-','') }
+            finally { $sha256.Dispose() }
+            if ($subtitleHash -ine $request.subtitle.sha256) { throw 'Subtitle integrity mismatch' }
+            $subtitleTemporary = "$subtitleTarget.$JobId.part"
+            $stream = [IO.File]::Open($subtitleTemporary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+            $subtitlePart = $subtitleTemporary
+            try {
+                $stream.Write($subtitleBytes, 0, $subtitleBytes.Length)
+            } finally { $stream.Dispose() }
+        }
         [IO.File]::Move($part, $target)
         $item.state = 'completed'
         $item.size_bytes = $length
+        if ($request.expected_sha256) {
+            $item.integrity_verified = $true
+            $state.integrity_verified = $true
+        }
+        if ($subtitleTarget) {
+            $failureCode = 'remote_subtitle_publish_failed'
+            $failureMessage = 'The media completed, but the subtitle destination could not be published'
+            [IO.File]::Move($subtitlePart, $subtitleTarget)
+            $subtitlePart = $null
+            $state.subtitle = @{state='completed';target_path=$subtitleTarget;
+                                size_bytes=$subtitleBytes.Length;integrity_verified=$true}
+        }
     }
     $state.state = 'completed'
     $state.completion_confirmed = $true
@@ -284,7 +392,11 @@ try {
     $state.total_bytes = $state.bytes_downloaded
 } catch {
     if ($item -and $item.state -eq 'downloading') { $item.state = 'failed' }
-    $state.state = 'failed'
-    $state.error = @{code='remote_download_failed';message='The remote downloader failed, or the destination or file size did not match'}
+    $state.state = if ($failureCode -eq 'remote_subtitle_publish_failed') { 'partial' } else { 'failed' }
+    $state.error = @{code=$failureCode;message=$failureMessage}
+} finally {
+    if ($subtitlePart) {
+        try { [IO.File]::Delete($subtitlePart) } catch {}
+    }
 }
 Save-Receipt $state

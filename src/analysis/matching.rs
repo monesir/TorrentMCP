@@ -1,4 +1,8 @@
-use super::{title::title_prefix_end, *};
+use super::{
+    extraction::{YEAR, extract_release},
+    title::{TitlePrefixes, canonical_words},
+    *,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -73,17 +77,47 @@ fn covers(ranges: &[EpisodeRange], expected: EpisodeRange) -> bool {
     false
 }
 
+pub(crate) fn evaluate_movie_identity(
+    result: &SearchResult,
+    request: &AnalysisRequest,
+) -> Vec<CriterionEvaluation> {
+    let prefixes = TitlePrefixes::new(&request.target);
+    let (analysis, matched_titles) = extract_release(result, Some(&prefixes));
+    evaluate(result, &analysis, request, matched_titles)
+        .into_iter()
+        .filter(|criterion| matches!(criterion.field.as_str(), "title" | "year"))
+        .map(|mut criterion| {
+            if criterion.field == "title"
+                && criterion.state == CriterionState::Match
+                && analysis.titles.iter().any(|title| {
+                    prefixes.end(&title.normalized).is_some_and(|end| {
+                        let tail = &title.normalized[end..];
+                        YEAR.find(tail).is_some_and(|year| {
+                            !canonical_words(&tail[..year.start()]).is_empty()
+                        })
+                    })
+                })
+            {
+                criterion.state = CriterionState::Unknown;
+                criterion.reason_code = "ambiguous_title_before_year".into();
+            }
+            criterion
+        })
+        .collect()
+}
+
 fn evaluate(
     result: &SearchResult,
     analysis: &ReleaseAnalysis,
     request: &AnalysisRequest,
+    matched_titles: usize,
 ) -> Vec<CriterionEvaluation> {
-    let title_matches: Vec<_> = analysis
-        .titles
-        .iter()
-        .map(|title| title_prefix_end(&title.normalized, &request.target).is_some())
-        .collect();
-    let mut title_state = state_from_matches(&title_matches);
+    let mut title_state = match (matched_titles, analysis.titles.len()) {
+        (_, 0) => CriterionState::Unknown,
+        (0, _) => CriterionState::Mismatch,
+        (matched, total) if matched == total => CriterionState::Match,
+        _ => CriterionState::Unknown,
+    };
     if title_state == CriterionState::Mismatch
         && analysis
             .titles
@@ -385,11 +419,12 @@ pub fn analyze_report(
 ) -> Result<AnalyzedReport, SearchError> {
     request.validate()?;
     validate_report(&report)?;
+    let prefixes = TitlePrefixes::new(&request.target);
     let mut results = Vec::new();
     let mut summary = AnalysisSummary::default();
     for result in report.results {
-        let analysis = analyze_release(&result, &request);
-        let evaluations = evaluate(&result, &analysis, &request);
+        let (analysis, matched_titles) = extract_release(&result, Some(&prefixes));
+        let evaluations = evaluate(&result, &analysis, &request, matched_titles);
         let eligibility = super::filters::eligibility(&evaluations);
         match eligibility {
             Eligibility::Eligible => summary.eligible += 1,
@@ -443,6 +478,36 @@ pub fn analyze_report(
             40,
             &mut ranking,
         );
+        let preferences = &request.preferences;
+        let quality = &analysis.quality;
+        if analysis.source_format.claims.len() == 1
+            && !quality.conflicting_release_groups
+            && let Some(group) = &quality.release_group
+            && let Some(index) = preferences.release_groups.iter()
+                .position(|preferred| group.eq_ignore_ascii_case(preferred.trim()))
+        {
+            let count = preferences.release_groups.len();
+            let points = (20 * (count - index) / count) as u32;
+            ranking.preference_score += points;
+            ranking.factors.push(PreferenceFactor {
+                field: "release_group".into(),
+                points,
+                matched_preference_index: index,
+            });
+        }
+        for (field, matched) in [
+            ("dv_with_hdr10", preferences.prefer_dv_with_hdr10 && quality.dv_with_hdr10),
+            ("lossless_audio", preferences.prefer_lossless_audio && quality.lossless_audio),
+        ] {
+            if matched {
+                ranking.preference_score += 15;
+                ranking.factors.push(PreferenceFactor {
+                    field: field.into(),
+                    points: 15,
+                    matched_preference_index: 0,
+                });
+            }
+        }
         results.push(AnalyzedResult {
             result,
             analysis,

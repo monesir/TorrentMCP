@@ -33,6 +33,12 @@ def main():
     for name in ("program","ffprobe","ffmpeg","output"):
         parser.add_argument("--"+name,type=Path,required=True)
     parser.add_argument("--rqbit",type=Path,help="Also verify actual local peer-to-peer sampling and service shutdown")
+    parser.add_argument("--shared-reference", choices=("baseline", "coalesced"),
+                        help="Measure overlapping reads of the same cold reference")
+    parser.add_argument("--tagged-language", action="store_true",
+                        help="Compare one-call language extraction with explicit index extraction")
+    parser.add_argument("--repeated-tracks", choices=("baseline", "shared"),
+                        help="Measure repeated identical subtitle header reads")
     args=parser.parse_args();root=args.output.resolve();root.mkdir(parents=True,exist_ok=False)
     repo=Path(__file__).resolve().parents[1]
     reference=[];rng=random.Random(20261024);start=6.0
@@ -68,6 +74,7 @@ def main():
                 data=workflow.bencode({"interval":1,"complete":1,"incomplete":0,"peers":socket.inet_aton("127.0.0.1")+struct.pack("!H",peer_port)}) if path=="/announce" else torrent_bytes
                 self.send_response(200);self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data);return
             if path=="/slow.mkv":release_slow.wait(10)
+            if path=="/shared.mkv":time.sleep(.03)
             match=re.fullmatch(r"bytes=(\d+)-(\d*)",self.headers.get("Range",""))
             if not match:self.send_error(400);return
             start=int(match[1]);end=min(int(match[2]) if match[2] else len(video_bytes)-1,len(video_bytes)-1)
@@ -109,10 +116,12 @@ def main():
         request("initialize",{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"subtitle-comparison-verification","version":"1"}})
         tools=request("tools/list",{})["result"]["tools"]
         assert {"compare_subtitles","subtitle_shift","torrent_files","subtitle_tracks","subtitle_extract"}.issubset({tool["name"] for tool in tools})
-        def extract(label,source):
+        def extract(label,source,selector=None):
             target=root/(label+".srt")
             started=time.perf_counter()
-            response=request("tools/call",{"name":"subtitle_extract","arguments":{"source":source,"stream_index":1,"output_path":str(target),"limits":{"timeout_seconds":12,"max_read_bytes":8388608}}})
+            if selector is None:
+                selector = {"stream_index": 1}
+            response=request("tools/call",{"name":"subtitle_extract","arguments":{"source":source,**selector,"output_path":str(target),"limits":{"timeout_seconds":12,"max_read_bytes":8388608}}})
             payload=json.loads(response["result"]["content"][0]["text"])["result"]
             assert payload["state"]=="completed",payload
             assert payload["cues_written"]==len(reference) and payload["complete_track_verified"] is False,payload
@@ -124,13 +133,57 @@ def main():
             return payload
         options={"source":{"kind":"media","input":{"kind":"download_service","url":f"http://127.0.0.1:{http.server_port}/episode.mkv","size_bytes":len(video_bytes)}},
                  "stream_index":1,"candidates":[{"id":name,"path":str(path)} for name,path in candidates.items()],"max_offset_seconds":60}
+        track_started = time.perf_counter()
         tracks=request("tools/call",{"name":"subtitle_tracks","arguments":{"source":options["source"]}})
+        tracks_wall_ms = round((time.perf_counter() - track_started) * 1000)
         tracks=json.loads(tracks["result"]["content"][0]["text"])["result"]
         assert tracks["state"]=="completed" and len(tracks["tracks"])==1,tracks
         assert tracks["tracks"][0]["index"]==1 and tracks["tracks"][0]["language"]=="en",tracks
         assert tracks["tracks"][0]["sample_comparison_supported"] is True,tracks
         audit["subtitle_track_discovery"]={"read_bytes_charged":tracks["read_bytes_charged"],"no_general_inspection":True}
-        extract("extracted-http",options["source"])
+        if args.repeated_tracks:
+            source = {"kind": "media", "input": {
+                "kind": "download_service", "url": origin + "/shared.mkv",
+                "size_bytes": len(video_bytes),
+            }}
+            calls = [{"id": str(i), "tool": "subtitle_tracks",
+                      "arguments": {"source": source}} for i in range(12)]
+            if args.repeated_tracks == "baseline":
+                reads_before = len(reads)
+                started = time.perf_counter()
+                for call in calls:
+                    response = request("tools/call", {"name": "subtitle_tracks", "arguments": call["arguments"]})
+                    result = json.loads(response["result"]["content"][0]["text"])["result"]
+                    assert result["tracks"] == tracks["tracks"]
+                audit["sequential_track_reads"] = {
+                    "calls": len(calls), "read_requests": len(reads) - reads_before,
+                    "wall_ms": round((time.perf_counter() - started) * 1000)
+                }
+            reads_before = len(reads)
+            started = time.perf_counter()
+            response = request("tools/call", {"name": "read_batch", "arguments": {"calls": calls}})
+            batch = json.loads(response["result"]["content"][0]["text"])
+            assert [item["id"] for item in batch["results"]] == [call["id"] for call in calls]
+            assert all(item["result"]["result"]["tracks"] == tracks["tracks"] for item in batch["results"])
+            read_count = len(reads) - reads_before
+            assert read_count == (12 if args.repeated_tracks == "baseline" else 1), read_count
+            audit["repeated_track_reads"] = {
+                "mode": args.repeated_tracks, "read_requests": read_count,
+                "wall_ms": round((time.perf_counter() - started) * 1000),
+                "same_tracks": True, "results": len(batch["results"]),
+            }
+        by_index = extract("extracted-http",options["source"])
+        if args.tagged_language:
+            baseline_ms = tracks_wall_ms + audit["checks"][-1]["wall_ms"]
+            tagged = extract("extracted-by-language", options["source"], {"tagged_language": "en"})
+            assert tagged["stream_index"] == 1 and tagged["sha256"] == by_index["sha256"]
+            assert tagged["language_selection_evidence"] == "matroska_track_headers"
+            audit["tagged_language"] = {
+                "baseline_calls": 2, "new_calls": 1, "same_sha256": True,
+                "baseline_wall_ms": baseline_ms, "new_wall_ms": audit["checks"][-1]["wall_ms"],
+                "baseline_read_bytes": tracks["read_bytes_charged"] + by_index["read_bytes_charged"],
+                "new_read_bytes": tagged["read_bytes_charged"],
+            }
         ass_video=root/"episode-ass.mkv";expected_ass=root/"reference.ass";extracted_ass=root/"extracted.ass"
         subprocess.run([str(args.ffmpeg),"-hide_banner","-loglevel","error","-i",str(video),"-map","0:v","-map","0:s","-c:v","copy","-c:s","ass",str(ass_video)],check=True,capture_output=True,timeout=20)
         subprocess.run([str(args.ffmpeg),"-hide_banner","-loglevel","error","-i",str(ass_video),"-map","0:1","-c:s","copy",str(expected_ass)],check=True,capture_output=True,timeout=20)
@@ -151,6 +204,42 @@ def main():
         assert results["unrelated"]["verdict"]=="uncertain",first
         count=len(reads);second=compare("cached_reference",options)
         assert second["reference"]["cache_hit"] is True and second["read_bytes_charged"]==0 and len(reads)==count,second
+        if args.shared_reference:
+            shared_source = {"kind": "media", "input": {
+                "kind": "download_service", "url": origin + "/shared.mkv",
+                "size_bytes": len(video_bytes),
+            }}
+            ids = ("exact", "offset", "drift", "cut")
+            calls = [{"id": name, "tool": "compare_subtitles", "arguments": {"comparison": {
+                **options, "source": shared_source,
+                "candidates": [{"id": name, "path": str(candidates[name])}],
+            }}} for name in ids]
+            before_reads = len(reads)
+            started = time.perf_counter()
+            response = request("tools/call", {"name": "read_batch", "arguments": {"calls": calls}})
+            batch = json.loads(response["result"]["content"][0]["text"])
+            comparisons = [item["result"]["result"] for item in batch["results"]]
+            def stable(value):
+                if isinstance(value, dict):
+                    return {key: stable(item) for key, item in value.items()}
+                if isinstance(value, list):
+                    return [stable(item) for item in value]
+                return round(value, 12) if isinstance(value, float) else value
+            actual = [item["candidates"][0] for item in comparisons]
+            expected = [results[name] for name in ids]
+            if args.shared_reference == "baseline":
+                assert stable(actual) == stable(expected)
+            else:
+                assert actual == expected
+            hits = sum(item["reference"]["cache_hit"] for item in comparisons)
+            assert hits == (0 if args.shared_reference == "baseline" else 3), comparisons
+            audit["shared_reference"] = {
+                "mode": args.shared_reference, "cache_hits": hits,
+                "read_requests": len(reads) - before_reads,
+                "bytes_charged": sum(item["read_bytes_charged"] for item in comparisons),
+                "wall_ms": round((time.perf_counter() - started) * 1000),
+                "identical_candidate_results": True,
+            }
         low=compare("minimum_read_budget",{**options,"refresh_reference":True,"limits":{"timeout_seconds":2,"max_read_bytes":65536}})
         assert low["state"]=="partial" and low["read_bytes_charged"]<=65536,low
         if low.get("reference",{}).get("evidence_source")=="matroska_subtitle_cue_index":

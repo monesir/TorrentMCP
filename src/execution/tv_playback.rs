@@ -271,7 +271,7 @@ async fn send(request: Request, profile: Option<&Path>, cancel: CancellationToke
                 tracks.push(track);
             }
             let direct = match (provider_file, stream_id, direct_url) {
-                (Some(file), None, None) => provider_files::resolve(file, cancel).await,
+                (Some(file), None, None) => provider_files::resolve(file, cancel, Some(&profile)).await,
                 (None, Some(token), None) => {
                     torrentio_registry::resolve(&token, false, cancel, 45, Some(&profile)).await
                 }

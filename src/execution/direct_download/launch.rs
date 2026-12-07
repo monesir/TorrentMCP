@@ -22,6 +22,7 @@ pub(super) async fn send(
     filename: Option<&str>,
     config: &Config,
     magnet: bool,
+    torbox: bool,
     cancel: &CancellationToken,
 ) -> Value {
     let requested = if requested.is_empty() {
@@ -55,6 +56,7 @@ pub(super) async fn send(
                 filename,
                 &requested,
                 magnet,
+                torbox,
                 config.profile.as_deref(),
                 cancel,
             )
@@ -112,31 +114,36 @@ fn command(program: &Path, argv: &[OsString]) -> Command {
     command
 }
 
-fn aria2_arguments(
+pub(super) fn aria2_filename(name: &str) -> Option<String> {
+    let name = name
+        .chars()
+        .map(|c| {
+            if c < '\u{20}' || "\\/:*?\"<>|&^%`$;".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim_matches([' ', '.'])
+        .to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
+pub(super) fn aria2_arguments(
     url: &str,
     directory: &Path,
     filename: Option<&str>,
+    magnet: bool,
+    torbox: bool,
 ) -> (Vec<OsString>, Option<String>) {
-    let name = filename
-        .map(|name| {
-            name.chars()
-                .map(|c| {
-                    if c < '\u{20}' || "\\/:*?\"<>|&^%`$;".contains(c) {
-                        '_'
-                    } else {
-                        c
-                    }
-                })
-                .collect::<String>()
-                .trim_matches([' ', '.'])
-                .to_owned()
-        })
-        .filter(|name| !name.is_empty());
+    let name = filename.and_then(aria2_filename);
+    let connections = if torbox { "4" } else { "16" };
     let mut argv = [
         "-s",
-        "16",
+        connections,
         "-x",
-        "16",
+        connections,
         "-k",
         "1M",
         "-j",
@@ -154,6 +161,9 @@ fn aria2_arguments(
         argv.extend(["-o".into(), name.into()]);
     }
     argv.push("--async-dns=false".into());
+    if !magnet {
+        argv.extend(["--follow-torrent=false".into(), "--follow-metalink=false".into()]);
+    }
     (argv, name)
 }
 
@@ -163,13 +173,14 @@ async fn aria2(
     filename: Option<&str>,
     requested: &str,
     magnet: bool,
+    torbox: bool,
     profile: Option<&Path>,
     cancel: &CancellationToken,
 ) -> Value {
     let Some(executable) = configured_program("aria2c.exe") else {
         return failed(requested, filename);
     };
-    let (argv, actual_name) = aria2_arguments(url, directory, filename);
+    let (argv, actual_name) = aria2_arguments(url, directory, filename, magnet, torbox);
     if !magnet && let Some(name) = actual_name {
         return submit_with_proof(
             &executable,
@@ -358,7 +369,7 @@ mod tests {
     fn preserves_windows_directory_arguments_and_url() {
         let path = Path::new(r"C:\Videos and shows\");
         let url = "https://fixture.invalid/a?q=A%20B&signed=x";
-        let (argv, name) = aria2_arguments(url, path, Some("نسخة&x$.mp4"));
+        let (argv, name) = aria2_arguments(url, path, Some("نسخة&x$.mp4"), false, false);
         assert_eq!(argv[12], path.as_os_str());
         assert_eq!(argv[13], url);
         assert_eq!(name.as_deref(), Some("نسخة_x_.mp4"));
@@ -367,6 +378,17 @@ mod tests {
             r#""C:\Videos and shows\\""#
         );
         assert!(argv.iter().any(|arg| arg == "--async-dns=false"));
+        assert!(argv.iter().any(|arg| arg == "--follow-torrent=false"));
+        assert!(argv.iter().any(|arg| arg == "--follow-metalink=false"));
+    }
+
+    #[test]
+    fn identified_torbox_download_limits_parallel_connections() {
+        let (args, _) = aria2_arguments("https://cdn.invalid/file", Path::new(r"C:\Videos"), None, false, true);
+        assert_eq!(args[1], "4");
+        assert_eq!(args[3], "4");
+        let (args, _) = aria2_arguments("magnet:?xt=urn:btih:example", Path::new(r"C:\Videos"), None, true, false);
+        assert!(!args.iter().any(|arg| arg == "--follow-torrent=false"));
     }
 
     #[test]

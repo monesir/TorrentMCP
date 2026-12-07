@@ -2,6 +2,7 @@
 mod mpc;
 use super::{
     local_job::{self, Job},
+    provider_files,
     status,
     storage::display_path,
     torrentio_registry,
@@ -115,6 +116,7 @@ impl Player {
 enum Input {
     Media(Media),
     Stream(String),
+    ProviderFile(Value),
 }
 
 #[derive(Clone)]
@@ -130,6 +132,7 @@ struct Request {
     default_subtitle: Option<String>,
     title: Option<String>,
     allow_provider_download: bool,
+    network_buffer: bool,
 }
 
 impl Request {
@@ -137,12 +140,14 @@ impl Request {
         let fields = [
             "media",
             "stream_id",
+            "provider_file",
             "player",
             "subtitle_path",
             "subtitle_paths",
             "default_subtitle_path",
             "title",
             "allow_provider_download",
+            "network_buffer",
         ];
         if !args
             .as_object()
@@ -156,6 +161,10 @@ impl Request {
                 .as_bool()
                 .ok_or(invalid("allow_provider_download must be boolean"))?,
         };
+        let network_buffer = match args.get("network_buffer") {
+            None => true,
+            Some(value) => value.as_bool().ok_or(invalid("network_buffer must be boolean"))?,
+        };
         let player = match args.get("player") {
             None => None,
             Some(value) if value == "auto" => None,
@@ -166,9 +175,13 @@ impl Request {
                     .ok_or(invalid("Invalid player"))?,
             ),
         };
-        let input = match (args.get("media"), args.get("stream_id")) {
-            (Some(media), None) => Input::Media(Media::parse(media)?),
-            (None, Some(token)) => Input::Stream(
+        let input = match (
+            args.get("media"),
+            args.get("stream_id"),
+            args.get("provider_file"),
+        ) {
+            (Some(media), None, None) => Input::Media(Media::parse(media)?),
+            (None, Some(token), None) => Input::Stream(
                 token
                     .as_str()
                     .filter(|value| {
@@ -178,7 +191,18 @@ impl Request {
                     .ok_or(invalid("Invalid stream_id"))?
                     .to_owned(),
             ),
-            _ => return Err(invalid("Supply exactly one of media or stream_id")),
+            (None, None, Some(file)) => {
+                if allow_provider_download {
+                    return Err(invalid("provider_file requires an existing ready cloud file"));
+                }
+                provider_files::validate_resolution(file).map_err(invalid)?;
+                Input::ProviderFile(file.clone())
+            }
+            _ => {
+                return Err(invalid(
+                    "Supply exactly one of media, stream_id or provider_file",
+                ));
+            }
         };
         let single = args.get("subtitle_path").filter(|value| !value.is_null());
         if single.is_some() && args.get("subtitle_paths").is_some() {
@@ -261,6 +285,7 @@ impl Request {
             default_subtitle,
             title,
             allow_provider_download,
+            network_buffer,
         })
     }
 
@@ -269,20 +294,22 @@ impl Request {
         profile: Option<&Path>,
         cancel: &CancellationToken,
     ) -> std::result::Result<Media, Value> {
-        let Input::Stream(token) = &self.input else {
-            let Input::Media(media) = &self.input else {
-                unreachable!()
-            };
-            return Ok(media.clone());
+        let mut value = match &self.input {
+            Input::Media(media) => return Ok(media.clone()),
+            Input::Stream(token) => {
+                torrentio_registry::resolve(
+                    token,
+                    self.allow_provider_download,
+                    cancel.clone(),
+                    50,
+                    profile,
+                )
+                .await
+            }
+            Input::ProviderFile(file) => {
+                provider_files::resolve(file.clone(), cancel.clone(), profile).await
+            }
         };
-        let mut value = torrentio_registry::resolve(
-            token,
-            self.allow_provider_download,
-            cancel.clone(),
-            50,
-            profile,
-        )
-        .await;
         let object = value.as_object_mut().expect("resolver returns an object");
         let url = object.remove("url");
         object.remove("schema_version");
@@ -600,6 +627,9 @@ fn launch(
         "evidence_source":"player_process_started","playback_confirmed":false,"submitted_subtitle_paths":request.subtitles,
         "subtitle_count":request.subtitles.len(),"default_subtitle_path":request.default_subtitle,
         "default_subtitle_confirmed":default_confirmed,"media_kind":if media.network {"https"} else {"local_file"}});
+    if choice.player == Player::Mpv && media.network {
+        result["network_buffer_applied"] = json!(request.network_buffer);
+    }
     if let Some(file) = playlist {
         result["playlist_file"] = json!(file);
     }
@@ -646,6 +676,18 @@ fn arguments(
     let arguments = match player {
         Player::Mpv => {
             let mut args = vec!["--force-window=yes".to_owned(), "--sub-auto=no".to_owned()];
+            if media.network && request.network_buffer {
+                args.extend([
+                    "--cache=yes",
+                    "--cache-on-disk=no",
+                    "--cache-pause-initial=no",
+                    "--cache-secs=20",
+                    "--demuxer-max-bytes=256MiB",
+                    "--demuxer-max-back-bytes=64MiB",
+                    "--network-timeout=15",
+                    "--stream-lavf-o-append=reconnect=1,reconnect_on_network_error=1,reconnect_delay_max=3",
+                ].into_iter().map(str::to_owned));
+            }
             if let Some(title) = &request.title {
                 args.push(format!("--title={title}"));
             }
@@ -766,6 +808,45 @@ mod tests {
             fs::write(path, b"original fixture").unwrap();
         }
         (root, media, english, arabic)
+    }
+
+    #[test]
+    fn https_mpv_can_buffer_without_waiting_at_start_or_touching_local_playback() {
+        let (root, local, _, _) = selected();
+        for (media, buffer, expected) in [
+            (json!("https://example.invalid/movie.mkv"), true, true),
+            (json!("https://example.invalid/movie.mkv"), false, false),
+            (json!(local), true, false),
+        ] {
+            let request = Request::parse(&json!({"media":media,"network_buffer":buffer})).unwrap();
+            let Input::Media(media) = &request.input else { panic!("media input") };
+            let (args, _) = arguments(&request, Player::Mpv, root.path(), media).unwrap();
+            assert_eq!(args.iter().any(|arg| arg == "--cache-pause-initial=no"), expected);
+            assert_eq!(args.last().unwrap(), media.target.as_str());
+        }
+    }
+
+    #[test]
+    fn provider_playback_requires_an_exact_file_and_keeps_the_chosen_default() {
+        let (_root, media, english, arabic) = selected();
+        let file = json!({"service":"torbox","transfer_id":"42","file_id":"2"});
+        let request = Request::parse(&json!({
+            "provider_file":file,"subtitle_paths":[english,arabic],
+            "default_subtitle_path":arabic
+        }))
+        .unwrap();
+        assert!(matches!(request.input, Input::ProviderFile(ref selected) if selected == &file));
+        assert_eq!(request.subtitles.len(), 2);
+        assert_eq!(request.default_subtitle.as_ref(), request.subtitles.get(1));
+
+        for invalid_request in [
+            json!({"provider_file":file,"media":media}),
+            json!({"provider_file":file,"stream_id":"a".repeat(32)}),
+            json!({"provider_file":file,"allow_provider_download":true}),
+            json!({"provider_file":{"service":"torbox","transfer_id":"42"}}),
+        ] {
+            assert!(Request::parse(&invalid_request).is_err());
+        }
     }
 
     #[test]

@@ -6,6 +6,19 @@ After selecting the exact release/files, call only the MCP operation the user ne
 
 When subtitles are requested or preferred, prepare them for that selected release while its download runs, or before calling `play`. Check the selected file's available tracks or search for an external match. If synchronization requires a file that is still downloading, wait for confirmed completion before using it as the reference.
 
+For a ready cloud file on Windows, pass the same `provider_file` selector used for inspection or subtitle comparison directly to `play`, with the subtitle files you checked and chose and the exact `default_subtitle_path`. This opens the chosen file without another search or Torrentio lookup.
+
+For a local Windows aria2 download, use `download.on_completion` when the user has also requested subtitle extraction or synchronization and the inputs are known. Supply one named direct HTTPS link or one exact file path in an existing provider transfer, with its expected byte count. The watcher checks the exact download before processing the chosen track. Use the returned watcher ID for longer jobs. See [the watcher contract](postprocessing.md).
+
+For one exact local P2P file on Windows, reuse the `torrent_files` or `inspect_torrent` result. Send its torrent reference and hash and the chosen file ID as `reference:{kind:"torrent_file",torrent:REFERENCE,info_hash_v1:HASH,file_id:ID}`, with only an existing absolute `download.output_dir` in the download options. Follow the original job ID. Use its `target_path` for subtitle extraction or synchronization once it reports completed.
+
+On Windows, TorrentX submits and checks downloads on a Windows SSH host through its native Rust coordinator. The remote host uses its available downloader without installing TorrentX. Set `download.remote_wait_ms` up to 20,000 when you need a completion receipt immediately. Submission and receipt waiting share one SSH connection. In MCP, a pending TorBox job can also use the remaining wait to observe its existing coordinator. If the job is still pending, use `execution_status` with its original job ID.
+Status for a remote job with one explicitly selected file normally returns just that file from the manifest. Set `execution_status.view:"full"` if you need the complete saved list.
+If you already have a trusted SHA-256 for that exact remote file, pass `download.remote_expected_sha256`. For a provider manifest, supply one exact path in `selection.paths`. The worker verifies before putting the file at its final path and reports `integrity_verified:true` when it matches.
+If you already prepared a chosen subtitle for that release, pass its absolute local path in `download.remote_subtitle_path`. The SSH worker puts it beside the one selected file with the same basename and the original SRT, ASS, SSA or VTT extension. The limit is 1 MiB. Check the returned `subtitle` receipt before confirming delivery. This option copies the prepared bytes, so complete any required synchronization before submitting it.
+
+For MCP external subtitle discovery, use `subtitle_search` with `view:"compact"` and choose from `subtitles`. Each record retains the fields needed by `subtitle_download` and its match evidence. Each provider retains its status and candidate count.
+
 Read [the JSON execution contract](execution.md) before calling it. Prefer the independent MCP tool. Without MCP, use a UTF-8 request file and invoke the Python entry point **relative to this SKILL.md**, regardless of whether the skill is installed in Codex, Claude Code, or Antigravity:
 
 ```powershell
@@ -16,7 +29,14 @@ python (Join-Path $skillDir 'ai_assistant.py') download --request 'C:\path\to\do
 
 A saved JSON request is data. Do not interpolate the user's words into PowerShell commands. The original native `torrentx agent` interface can still use stdin as described above.
 
-Read `state`, `error`, and the result before explaining the outcome. `submitted` is a downloader acknowledgement, not a completed or verified download. `needs_selection` means return to the agent's file-selection step; `waiting_provider` means the provider is still preparing the chosen torrent. Do not retry `download` blindly: use the returned `job_id` with `status`, then the returned `transfer_id` to resume the same cloud transfer. `status` does not submit another download.
+Read `state`, `error`, and the result before explaining the outcome. `submitted` acknowledges submission. Confirm completion separately. `needs_selection` returns control to the agent's file-selection step. `waiting_provider` means the provider is preparing the chosen torrent. Use the returned `job_id` with `execution_status`; reuse the returned `transfer_id` if manual resume is needed. Set `wait_ms` up to 20 seconds to wait for a monitored local receipt or a remote worker. The remote worker is checked over one SSH connection. Standalone provider refreshes run once per call.
+
+For local aria2 jobs, `execution_status` returns `state:"completed"` once it
+verifies every submitted file. For one verified file, use the top-level
+`target_path` directly for subtitle work. The receipt retains the original
+submission state in `submission_state`.
+
+When the job is still pending after a bounded wait and the user's task requires a later check or completion-dependent work, use the harness's supported timer if it permits task continuations. Schedule one check and retain the original job ID, selected file, and requested next action. On wake-up, check that same job. If it is still progressing, schedule the next check when useful. After verified completion, continue with the requested action and stop scheduling checks. On failure, stop the timer and handle the error. If the harness has no permitted timer, use its available bounded wait and report the pending state and job ID when you must end the turn. A timer only resumes the check. It cannot confirm completion for a downloader that reports submission only.
 
 Report measured facts from native inspection separately from title claims and execution state. Never relay an executor result as a claim that a release is a Studio Master, a verified Remux, the best quality, or that a file finished downloading.
 

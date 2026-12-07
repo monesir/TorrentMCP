@@ -112,8 +112,20 @@ only the first one or delete the input. Collisions fail without replacement.
 
 ## Detached watcher after an explicit download
 
-`download` remains submission-only. Its new aria2 receipts include `target_path`.
-To monitor one file and optionally process it, call `download_watch` separately:
+`download` returns a submission receipt by default. For a local Windows
+transfer, set `download.client:"aria2"` and an existing output directory.
+With a direct HTTPS link, supply `filename`. With an existing
+`provider_transfer`, supply exactly one manifest path in `selection.paths`
+and the selected file's size in bytes in the watcher plan. Put the plan in
+`on_completion`, omitting
+`target_path` and `download_job_id` because the tool binds them from the download.
+The result contains both receipts. If the watcher fails after submission, use
+the saved download job ID to recover without submitting again.
+When the submitted provider receipt includes a larger manifest, the immediate
+reply keeps the selected file and the total manifest count. The download job
+retains its complete receipt.
+
+For a previously submitted transfer, call `download_watch` separately:
 
 ```json
 {"download_job_id":"RETURNED_DOWNLOAD_JOB","target_path":"D:\\Movies\\chosen.mkv","expected_size_bytes":30000000000,"timeout_seconds":3600}
@@ -123,11 +135,25 @@ The target must match exactly one acknowledged aria2 receipt. Cloud preparation
 and legacy receipts without target identity cannot start a watcher. The worker
 survives executor exit, uses a durable job record and a shared whole-job deadline,
 and refuses duplicate starts (returns the existing `watch_job_id`). Use
-`execution_status` with that ID. Exact size, absent `.aria2` marker and file
+`execution_status` with that ID. For a short transfer, pass `wait_ms` up to
+20,000 to `download_watch` itself. It can return completed work in one call,
+or the latest durable receipt and its job ID. If it reports
+`reused_existing_watch:true`, it followed the earlier plan for that job.
+Exact size, absent `.aria2` marker and file
 stability establish local completion; optional `expected_sha256` additionally
 checks integrity. Size alone is not a whole-file integrity claim.
 
-Optional `sync_jobs` list exact input/output/reference/tool choices. Optional
+Optional `sync_jobs` list exact input/output/reference/tool choices.
+
+An optional
+`embedded_reference` selects a `stream_index` or `tagged_language` and a NEW
+absolute subtitle `output_path`. After verifying the download, the watcher
+extracts that reference and passes it to each declared sync job. A job may
+omit its reference path or repeat the exact extraction output path.
+If the track is ambiguous, the final receipt
+contains the choices and no synchronization runs.
+
+Optional
 `mux_request` contains exact subtitle records, a NEW output path, optional scratch
 directories and insufficient-space policy. Every path is absolute. These are
 explicit postprocessing instructions, not release/subtitle selection. Unknown

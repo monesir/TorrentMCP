@@ -69,7 +69,15 @@ fn search_compaction_preserves_magnet_resolution_cache_and_conflicts() {
         .filter(|(key, _)| key != "dn")
         .collect();
     assert_eq!(short.query_pairs().collect::<Vec<_>>(), expected);
-    let _: crate::TorrentReference = serde_json::from_value(row["reference"].clone()).unwrap();
+    assert!(row["reference"].get("info_hash_v1").is_none());
+    let mut reference: crate::TorrentReference =
+        serde_json::from_value(row["reference"].clone()).unwrap();
+    crate::torrent::complete_reference(&mut reference);
+    crate::torrent::validate_reference(&reference).unwrap();
+    assert_eq!(
+        serde_json::to_value(reference).unwrap()["info_hash_v1"],
+        "0123456789012345678901234567890123456789"
+    );
     assert_eq!(row["cache"], json!({"state":"unknown","cached":false}));
     assert_eq!(row["claimed"]["resolution"], json!([720, 1080]));
     assert_eq!(value["next_cursor"], "a:2");
@@ -79,10 +87,26 @@ fn search_compaction_preserves_magnet_resolution_cache_and_conflicts() {
 }
 
 #[test]
+fn search_compaction_keeps_separate_identity_when_it_is_not_an_exact_duplicate() {
+    let hash = "0123456789012345678901234567890123456789";
+    let wrong = "f".repeat(40);
+    for uri in [
+        format!("magnet:?xt=urn:btih:{wrong}"),
+        format!("magnet:?xt=urn:btih:{hash}&xt=urn:btih:{wrong}"),
+        format!("magnet:?xt=urn:btmh:1220{}", "a".repeat(64)),
+    ] {
+        let reference = json!({"kind":"magnet","uri":uri,"info_hash_v1":hash});
+        let mut response = json!({"result":{"results":[{"title":"Film","reference":reference}]}});
+        compact_native("search_page", &mut response);
+        assert_eq!(response["result"]["results"][0]["reference"], reference);
+    }
+}
+
+#[test]
 fn full_native_view_and_input_controls_are_lossless() {
     let original =
         json!({"state":"completed","media":{"streams":[{"tags":{"BPS":"10"}}]},"empty":null});
-    let reply = native_view_result("inspect_stream", original.clone(), View::Full);
+    let reply = native_view_result("inspect_stream", original.clone(), View::Full).into_wire();
     assert_eq!(reply["structuredContent"], original);
     assert_eq!(
         serde_json::from_str::<Value>(reply["content"][0]["text"].as_str().unwrap()).unwrap(),
@@ -111,6 +135,57 @@ fn full_native_view_and_input_controls_are_lossless() {
             json!(["compact", "full"])
         );
     }
+}
+
+#[test]
+fn batch_retains_the_original_numeric_evidence_and_error_text() {
+    let evidence = json!({
+        "elapsed_ms": 125,
+        "candidate": {"score": 0.9999999999999885_f64, "reference_id": "exact"},
+        "matches": [9_007_199_254_740_993_u64]
+    });
+    let (failed, payload) = ToolReply::json(evidence.clone(), false, false).into_batch();
+    assert!(!failed);
+    assert_eq!(payload, evidence);
+    let (failed, message) = tool_error("Missing exact file id").into_batch();
+    assert!(failed);
+    assert_eq!(message, "Missing exact file id");
+}
+
+#[test]
+fn repeated_tool_discovery_reuses_identical_schema() {
+    let count = 64;
+    let expected = tools();
+    let start = std::time::Instant::now();
+    for _ in 0..count {
+        std::hint::black_box(build_tool_definitions());
+    }
+    let rebuilt_us = start.elapsed().as_micros();
+    let start = std::time::Instant::now();
+    for _ in 0..count {
+        assert!(std::ptr::eq(expected, std::hint::black_box(tools())));
+    }
+    let reused_us = start.elapsed().as_micros();
+    assert_eq!(expected, &build_tool_definitions());
+    println!("schema_discovery_count={count} rebuilt_us={rebuilt_us} reused_us={reused_us}");
+}
+
+#[test]
+fn batch_groups_only_identical_media_reads_and_preserves_aliases() {
+    let calls = read_batch_input(json!({"calls":[
+        {"id":"audio","tool":"subtitle_tracks","arguments":{"source":{"id":1}}},
+        {"id":"different","tool":"subtitle_tracks","arguments":{"source":{"id":2}}},
+        {"id":"subtitles","tool":"subtitle_tracks","arguments":{"source":{"id":1}}},
+        {"id":"initial","tool":"execution_status","arguments":{"job_id":"job"}},
+        {"id":"latest","tool":"execution_status","arguments":{"job_id":"job"}},
+        {"id":"fresh1","tool":"compare_subtitles","arguments":{"comparison":{"refresh_reference":true}}},
+        {"id":"fresh2","tool":"compare_subtitles","arguments":{"comparison":{"refresh_reference":true}}}
+    ]})).unwrap();
+    let groups = group_identical_reads(calls);
+    assert_eq!(groups.len(), 6);
+    assert_eq!(groups[0].outputs, vec![(0, "audio".into()), (2, "subtitles".into())]);
+    assert_eq!(groups[1].outputs, vec![(1, "different".into())]);
+    assert!(groups[2..].iter().all(|group| group.outputs.len() == 1));
 }
 
 /// Feed identical saved real responses into the presentation layer, without any
@@ -142,4 +217,39 @@ fn write_output_snapshots() {
         )
         .unwrap();
     }
+}
+
+/// Deterministic presentation workload for paired release builds.
+#[test]
+#[ignore = "performance benchmark; run explicitly with --nocapture"]
+fn bench_catalog_compaction() {
+    use sha2::{Digest, Sha256};
+    use std::{hint::black_box, time::Instant};
+
+    let files: Vec<_> = (0..10_000).map(|id| {
+        let (ext, kind) = [("mkv","video"),("ass","subtitle"),("flac","audio"),("txt","other")][id % 4];
+        json!({"id":id,"path":format!("Season/{id}.{ext}"),"size_bytes":10_000 + id * 2,"media_kind":kind})
+    }).collect();
+    let catalog = json!({"name":"Fixture season","info_hash_v1":"a".repeat(40),
+        "resolved_reference":{"kind":"magnet","uri":format!("magnet:?xt=urn:btih:{}", "a".repeat(40))},"files":files});
+    let case = std::env::var("TORRENTX_CATALOG_BENCH").unwrap_or_else(|_| "listing".into());
+    let cap = match case.as_str() {
+        "listing" => 200,
+        "inspection" => 0,
+        _ => panic!("Use listing or inspection"),
+    };
+    let output = compact_torrent(&catalog, cap);
+    assert_eq!(output["file_count"], 10_000);
+    assert_eq!(output["media_file_count"], 5_000);
+    assert_eq!(output["subtitle_file_count"], 2_500);
+    let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&output).unwrap()));
+    let mut timings = Vec::new();
+    for _ in 0..12 {
+        let started = Instant::now();
+        for _ in 0..15 {
+            black_box(compact_torrent(black_box(&catalog), cap));
+        }
+        timings.push(started.elapsed().as_nanos() / 15);
+    }
+    println!("{}", json!({"mode":case,"rows":10_000,"sha256":digest,"nanos":timings}));
 }

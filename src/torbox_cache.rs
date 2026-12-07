@@ -54,9 +54,12 @@ struct Request {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Candidate {
+    #[serde(alias = "result_index", alias = "search_result_index")]
     index: u32,
     reference: Option<Reference>,
     info_hash_v1: Option<String>,
+    #[serde(rename = "title")]
+    _title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -67,24 +70,38 @@ struct Reference {
 
 impl Candidate {
     fn hash(&self) -> Result<Option<String>, Error> {
+        let supplied = |hash: &str| {
+            is_v1_hash(hash).then(|| hash.to_ascii_lowercase())
+                .ok_or("provide_one_valid_torrent_reference_or_hash")
+        };
         match (&self.reference, &self.info_hash_v1) {
-            (None, Some(hash)) if is_v1_hash(hash) => Ok(Some(hash.to_ascii_lowercase())),
-            (Some(reference), None) => {
-                match parse_reference(&reference.uri, "")
-                    .map_err(|_| "invalid_torrent_reference")?
+            (None, Some(hash)) => supplied(hash).map(Some),
+            (Some(reference), documented_hash) => {
+                let observed = reference.hash()?;
+                if let Some(hash) = documented_hash
+                    && observed.as_ref() != Some(&supplied(hash)?)
                 {
-                    TorrentReference::Magnet { info_hash_v1, .. } if reference.kind == "magnet" => {
-                        Ok(info_hash_v1)
-                    }
-                    TorrentReference::Http { .. } if reference.kind == "http" => {
-                        Ok(info_hash_in_url(&reference.uri))
-                    }
-                    _ => Err("invalid_torrent_reference"),
+                    return Err("cache_candidate_hash_mismatch");
                 }
+                Ok(observed)
             }
             _ => Err("provide_one_valid_torrent_reference_or_hash"),
         }
     }
+}
+
+impl Reference {
+    fn hash(&self) -> Result<Option<String>, Error> {
+        match parse_reference(&self.uri, "").map_err(|_| "invalid_torrent_reference")? {
+            TorrentReference::Magnet { info_hash_v1, .. } if self.kind == "magnet" => Ok(info_hash_v1),
+            TorrentReference::Http { .. } if self.kind == "http" => Ok(info_hash_in_url(&self.uri)),
+            _ => Err("invalid_torrent_reference"),
+        }
+    }
+}
+
+pub(crate) fn reference_hash(reference: &Value) -> Option<String> {
+    serde_json::from_value::<Reference>(reference.clone()).ok()?.hash().ok().flatten()
 }
 
 fn validate(request: &Request) -> Result<Vec<Option<String>>, Error> {
@@ -222,20 +239,7 @@ pub(crate) async fn enrich_search(
     let hashes: Vec<_> = results
         .iter()
         .take(MAX_CANDIDATES)
-        .map(|row| {
-            serde_json::from_value::<Reference>(row["reference"].clone())
-                .ok()
-                .and_then(|reference| {
-                    Candidate {
-                        index: 0,
-                        reference: Some(reference),
-                        info_hash_v1: None,
-                    }
-                    .hash()
-                    .ok()
-                    .flatten()
-                })
-        })
+        .map(|row| reference_hash(&row["reference"]))
         .collect();
     let unique: HashSet<_> = hashes.iter().filter_map(Option::as_deref).collect();
     let check = async {
@@ -327,16 +331,68 @@ pub(crate) async fn call(args: Value, cancel: CancellationToken) -> Value {
     report(&request, &hashes, matches)
 }
 
+pub(crate) async fn annotate_streams(
+    registration: &mut Value,
+    profile: Option<&std::path::Path>,
+    cancel: CancellationToken,
+) {
+    let Some(rows) = registration["streams"].as_array_mut() else { return };
+    if rows.is_empty() {
+        return;
+    }
+    let mut hashes = HashSet::new();
+    for hash in rows.iter().filter_map(|row| row["stream"]["info_hash_v1"].as_str()) {
+        if hashes.len() == MAX_CANDIDATES {
+            break;
+        }
+        hashes.insert(hash.to_owned());
+    }
+    let unique = hashes.iter().map(String::as_str).collect();
+    let matches = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err("cancelled"),
+        result = async {
+            let auth = crate::provider_library::authorization_in(profile).await?;
+            get_sizes(http_client()?, ENDPOINT, auth, &unique).await
+        } => result,
+    };
+    let mut checked = 0;
+    for row in rows {
+        let hash = row["stream"]["info_hash_v1"].as_str().unwrap_or_default();
+        let status = if hashes.contains(hash) {
+            match &matches {
+                Ok(cached) => {
+                    checked += 1;
+                    if cached.contains_key(hash) { "cached" } else { "not_cached" }
+                }
+                Err(_) => "unknown",
+            }
+        } else {
+            "not_checked"
+        };
+        row["stream"]["torbox_cache"] = json!({
+            "status":status,"scope":"torrent","evidence_source":"torbox_checkcached"
+        });
+    }
+    registration["metadata"]["torbox_cache_check"] = json!({
+        "checked_streams":checked,"requested_hashes":hashes.len(),"error":matches.err()
+    });
+}
+
 pub(crate) fn schema() -> Value {
+    let index = json!({"type":"integer","minimum":0,"maximum":u32::MAX});
     json!({"type":"object","properties":{
         "candidates":{"type":"array","minItems":1,"maxItems":MAX_CANDIDATES,"items":{
             "type":"object","properties":{
-                "index":{"type":"integer","minimum":0,"maximum":u32::MAX,"description":"Index of the chosen search result. Unique in this request."},
+                "index":index,"result_index":index,"search_result_index":index,
+                "title":{"type":"string","description":"Optional copied release label."},
                 "reference":{"type":"object","properties":{
                     "kind":{"type":"string","enum":["magnet","http"]},"uri":{"type":"string","maxLength":32768}
                 },"required":["kind","uri"],"description":"Use the exact reference from search. The tool extracts a v1 hash without resolving or fetching the link."},
-                "info_hash_v1":{"type":"string","pattern":"^[0-9a-fA-F]{40}$","description":"Known v1 hash, if the candidate has no reference."}
-            },"required":["index"],"oneOf":[{"required":["reference"]},{"required":["info_hash_v1"]}],"additionalProperties":false
+                "info_hash_v1":{"type":"string","pattern":"^[0-9a-fA-F]{40}$","description":"Known v1 hash. When both are supplied, the reference must identify the same torrent."}
+            },"description":"Give one index per candidate, unique within the request.",
+            "oneOf":[{"required":["index"]},{"required":["result_index"]},{"required":["search_result_index"]}],
+            "anyOf":[{"required":["reference"]},{"required":["info_hash_v1"]}],"additionalProperties":false
         }}},"required":["candidates"],"additionalProperties":false})
 }
 
@@ -351,7 +407,8 @@ mod tests {
     #[tokio::test]
     async fn checks_unique_hashes_only_and_preserves_candidate_indices() {
         let request: Request = serde_json::from_value(json!({"candidates":[
-            {"index":9,"reference":{"kind":"magnet","uri":"magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&tr=https://tracker.invalid/"}},
+            {"search_result_index":9,"title":"Copied release","info_hash_v1":"0".repeat(40),
+             "reference":{"kind":"magnet","uri":"magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&tr=https://tracker.invalid/"}},
             {"index":3,"info_hash_v1":"1".repeat(40)},
             {"index":2,"info_hash_v1":"0".repeat(40)},
             {"index":8,"reference":{"kind":"http","uri":"https://example.invalid/unknown.torrent"}}
@@ -449,6 +506,20 @@ mod tests {
             json!([{"index":7,"reference":{"kind":"magnet","uri":"https://example.invalid/download"}}]),
         );
         assert_eq!(validate(&bad).unwrap_err(), "invalid_torrent_reference");
+    }
+
+    #[test]
+    fn accepts_copyable_search_candidates_and_rejects_conflicting_torrent_identities() {
+        let digest = "abcdef0123456789abcdef0123456789abcdef01";
+        let mut args = json!({"candidates":[{"result_index":7,"title":"Exact release",
+            "reference":{"kind":"magnet","uri":format!("magnet:?xt=urn:btih:{digest}"),"info_hash_v1":digest},
+            "info_hash_v1":digest.to_uppercase()}]});
+        let parse = |args: &Value| serde_json::from_value::<Request>(args.clone()).unwrap();
+        let request = parse(&args);
+        assert_eq!(request.candidates[0].index, 7);
+        assert_eq!(validate(&request).unwrap(), [Some(digest.to_owned())]);
+        args["candidates"][0]["info_hash_v1"] = json!("1".repeat(40));
+        assert_eq!(validate(&parse(&args)).unwrap_err(), "cache_candidate_hash_mismatch");
     }
 }
 #[test]

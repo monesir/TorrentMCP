@@ -75,7 +75,7 @@ Every request has `schema_version: 1` and exactly one `operation`:
 | operation | Input fields | Effect |
 | --- | --- | --- |
 | download | reference; optional selection, download, filename | Submit only the selected reference/files to a downloader |
-| play | exactly one of media or stream_id; optional player, subtitle_path **or** subtitle_paths, default_subtitle_path, title | Open the chosen media and activate the requested default subtitle |
+| play | exactly one of media, stream_id, or provider_file (Windows MCP); optional player, subtitle_path **or** subtitle_paths, default_subtitle_path, title | Open the chosen media and activate the requested default subtitle |
 | subtitle_search | query; optional imdb_id, season/episode, language, release_type, providers and one video identity source | Return candidates with release matching evidence |
 | subtitle_download | subtitle, output_dir; optional basename, archive_member | Fetch one chosen external subtitle; multi-file ZIP needs selection |
 | subtitle_sync | subtitle_path plus video_path or reference_subtitle_path; optional reference_stream, output_path, tool, timeout_seconds | Adjust timing against the chosen local reference, preserving originals |
@@ -195,12 +195,18 @@ is ready, resume that same transfer (do not re-add the magnet):
 {"schema_version":1,"operation":"play","media":"C:\\Downloads\\selected-release.mkv","player":"mpv"}
 ```
 
-Multiple selected subtitles can be sent in one `play` call, without searching,
-changing their text/encoding, synchronizing them, or starting a downloader:
+The agent checks and chooses subtitles before calling `play`. For an existing
+ready provider file, reuse the same selector from `inspect_stream` or
+`compare_stream_subtitles` in a single Windows MCP call. No Torrentio lookup or
+provider download is needed:
 
 ```json
-{"schema_version":1,"operation":"play","stream_id":"EXACT_SELECTED_STREAM_ID","player":"mpv","subtitle_paths":["D:\\Subs\\chosen.en.srt","D:\\Subs\\chosen.ar.ass"],"default_subtitle_path":"D:\\Subs\\chosen.ar.ass","title":"Chosen release"}
+{"provider_file":{"service":"torbox","transfer_id":"42","file_id":"2"},"player":"mpv","subtitle_paths":["D:\\Subs\\chosen.en.srt","D:\\Subs\\chosen.ar.ass"],"default_subtitle_path":"D:\\Subs\\chosen.ar.ass","title":"Chosen release"}
 ```
+
+On HTTPS playback through MPV or mpv.net, `play` applies a memory buffer and
+short network reconnect options for that launch. Set `network_buffer:false`
+to use the player's network settings. This does not change media quality.
 
 `subtitle_paths` accepts at most eight existing local subtitle files; it cannot
 be combined with `subtitle_path`. Exact duplicate paths are removed while their
@@ -271,10 +277,11 @@ and contradictory operation names fail before calling a backend. Exit codes:
 mean `needs_selection` or `waiting_provider`; inspect `state`.
 
 `submitted` means the existing downloader backend acknowledged the request.
-It **never** means completed. These submissions report `completion_confirmed:
-false` and `monitoring: submission_only`. `status` preserves that uncertainty;
-full downloader progress/completion tracking is deferred. Cloud `provider_ready`
-means ready on the provider, not downloaded onto the user's PC.
+The initial receipt reports `completion_confirmed:false`. For a local aria2
+submission with durable evidence, `execution_status` adds `download_progress`
+with the current phase and verified file counts. Report completion only when
+`completion_confirmed:true`. Cloud `provider_ready` means files are ready at the
+provider; local completion is a separate check.
 
 The executor saves result records under `~/.gemini/config/torrentx-execution`
 (`TORRENTX_CONFIG_DIR` can override this root). Records contain neither source

@@ -1,4 +1,4 @@
-//! Whole-reference uniform FPS correction for explicitly selected local subtitles.
+//! Whole-reference FPS and two-segment timing correction for chosen local subtitles.
 use super::{
     document::{TextCue, encode, extension, ordered_cues, read, retime},
     shift::{default_output, output_parent},
@@ -15,7 +15,11 @@ use tokio_util::sync::CancellationToken;
 
 const OPERATION: &str = "subtitle_sync";
 const TOOL: &str = "torrentx_verified_affine";
+const SEGMENT_TOOL: &str = "torrentx_verified_two_segment";
 const RESIDUAL_LIMIT: f64 = 0.002;
+const MIN_SEGMENT_CUES: usize = 12;
+const MIN_SEGMENT_SPAN: f64 = 30.0;
+const MIN_OFFSET_JUMP: f64 = 0.5;
 const SCALES: [f64; 6] = [
     24.0 / 25.0,
     25.0 / 24.0,
@@ -128,23 +132,36 @@ struct Model {
     scale: f64,
     offset: f64,
     residual: f64,
+    second: Option<SecondSegment>,
+}
+
+#[derive(Debug)]
+struct SecondSegment {
+    /// Time in the original candidate, strictly between the two cue groups.
+    from: f64,
+    offset: f64,
+    first_count: usize,
 }
 
 fn boundaries<'a>(cues: &'a [TextCue<'_>]) -> impl Iterator<Item = f64> + 'a {
     cues.iter().flat_map(|cue| [cue.start, cue.end])
 }
 
-fn fit(reference: &[TextCue<'_>], candidate: &[TextCue<'_>]) -> Option<Model> {
+fn comparable(reference: &[TextCue<'_>], candidate: &[TextCue<'_>]) -> bool {
     if reference.len() != candidate.len() || !(24..=10_000).contains(&reference.len()) {
-        return None;
+        return false;
     }
     for cues in [reference, candidate] {
-        if cues.last()?.end - cues.first()?.start < 120.0
+        if cues[cues.len() - 1].end - cues[0].start < 120.0
             || cues.windows(2).any(|pair| pair[1].start < pair[0].start)
         {
-            return None;
+            return false;
         }
     }
+    true
+}
+
+fn fit(reference: &[TextCue<'_>], candidate: &[TextCue<'_>]) -> Option<Model> {
     let count = (reference.len() * 2) as f64;
     let source_mean = boundaries(candidate).sum::<f64>() / count;
     let target_mean = boundaries(reference).sum::<f64>() / count;
@@ -176,7 +193,84 @@ fn fit(reference: &[TextCue<'_>], candidate: &[TextCue<'_>]) -> Option<Model> {
         scale,
         offset,
         residual,
+        second: None,
     })
+}
+
+fn fit_segment_offsets(
+    reference: &[TextCue<'_>],
+    candidate: &[TextCue<'_>],
+    scale: f64,
+) -> Option<Model> {
+    let mut splits = reference
+        .windows(2)
+        .zip(candidate.windows(2))
+        .enumerate()
+        .filter_map(|(index, (target, source))| {
+            let change =
+                (target[1].start - target[0].start) - scale * (source[1].start - source[0].start);
+            (change.abs() >= MIN_OFFSET_JUMP).then_some(index + 1)
+        });
+    let split = splits.next()?;
+    if splits.next().is_some()
+        || split < MIN_SEGMENT_CUES
+        || candidate.len() - split < MIN_SEGMENT_CUES
+    {
+        return None;
+    }
+    // A time-only transform cannot distinguish cues overlapping the jump.
+    let first_end = candidate[..split]
+        .iter()
+        .map(|cue| cue.end)
+        .fold(0.0, f64::max);
+    let second_start = candidate[split].start;
+    let reference_end = reference[..split]
+        .iter()
+        .map(|cue| cue.end)
+        .fold(0.0, f64::max);
+    if first_end >= second_start || reference_end >= reference[split].start {
+        return None;
+    }
+    let fit_offset = |target: &[TextCue<'_>], source: &[TextCue<'_>]| {
+        if target.last()?.end - target.first()?.start < MIN_SEGMENT_SPAN
+            || source.last()?.end - source.first()?.start < MIN_SEGMENT_SPAN
+        {
+            return None;
+        }
+        let (minimum, maximum) = boundaries(source)
+            .zip(boundaries(target))
+            .map(|(x, y)| y - scale * x)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+                (low.min(value), high.max(value))
+            });
+        let offset = (minimum + maximum) / 2.0;
+        let residual = (maximum - minimum) / 2.0;
+        (offset.is_finite() && offset.abs() <= 120.0 && residual <= RESIDUAL_LIMIT)
+            .then_some((offset, residual))
+    };
+    let (offset, first_error) = fit_offset(&reference[..split], &candidate[..split])?;
+    let (second_offset, second_error) = fit_offset(&reference[split..], &candidate[split..])?;
+    if (offset - second_offset).abs() < MIN_OFFSET_JUMP {
+        return None;
+    }
+    Some(Model {
+        scale,
+        offset,
+        residual: first_error.max(second_error),
+        second: Some(SecondSegment {
+            from: (first_end + second_start) / 2.0,
+            offset: second_offset,
+            first_count: split,
+        }),
+    })
+}
+
+fn fit_two_segments(reference: &[TextCue<'_>], candidate: &[TextCue<'_>]) -> Option<Model> {
+    let mut fits = std::iter::once(1.0)
+        .chain(SCALES)
+        .filter_map(|scale| fit_segment_offsets(reference, candidate, scale));
+    let model = fits.next()?;
+    fits.next().is_none().then_some(model)
 }
 
 fn onset_windows(reference: &[TextCue<'_>], candidate: &[TextCue<'_>]) -> Option<Vec<Value>> {
@@ -241,9 +335,17 @@ fn prepare(request: &Request) -> Option<(Vec<u8>, Value)> {
     let (reference, _) = read(&request.reference).ok()?;
     let input = ordered_cues(&original, format).ok()?;
     let reference = ordered_cues(&reference, reference_format).ok()?;
-    let model = fit(&reference, &input)?;
+    if !comparable(&reference, &input) {
+        return None;
+    }
+    let model = fit(&reference, &input).or_else(|| fit_two_segments(&reference, &input))?;
     let adjusted = retime(&original, &input, |value| {
-        value * model.scale + model.offset
+        let offset = model
+            .second
+            .as_ref()
+            .filter(|segment| value >= segment.from)
+            .map_or(model.offset, |segment| segment.offset);
+        value * model.scale + offset
     })
     .ok()?;
     let final_cues = ordered_cues(&adjusted, format).ok()?;
@@ -278,14 +380,103 @@ fn prepare(request: &Request) -> Option<(Vec<u8>, Value)> {
         "every_parsed_boundary_checked":true,"paired_cues":count,"max_boundary_residual_ms":rounded_ms(residual),
         "boundary_basis":"All ordered starts and ends in the supplied reference; not reference completeness or text quality"
     });
-    let result = json!({
+    let tool = if model.second.is_some() {
+        SEGMENT_TOOL
+    } else {
+        TOOL
+    };
+    let mut result = json!({
         "success":true,"state":"completed","output_file":request.output,
-        "tool":TOOL,"reference_kind":"subtitle","reference_scope":"whole_reference",
+        "tool":tool,"reference_kind":"subtitle","reference_scope":"whole_reference",
         "original_preserved":true,"cue_count":count,"timing_status":"compatible_samples",
         "whole_track_verified":false,"verification":verification,
-        "affine_model":{"scale":model.scale,"offset_seconds":model.offset,"cue_pairs":count,
-            "max_boundary_residual_ms":rounded_ms(model.residual)},
-        "attempts":[{"tool":TOOL,"state":"completed","verification":verification}]
+        "attempts":[{"tool":tool,"state":"completed","verification":verification}]
     });
+    if let Some(segment) = model.second {
+        result["piecewise_model"] = json!({"scale":model.scale,"split_candidate_seconds":segment.from,
+            "offsets_seconds":[model.offset,segment.offset],"segment_cue_counts":[segment.first_count,count-segment.first_count],
+            "max_boundary_residual_ms":rounded_ms(model.residual)});
+    } else {
+        result["affine_model"] = json!({"scale":model.scale,"offset_seconds":model.offset,"cue_pairs":count,
+            "max_boundary_residual_ms":rounded_ms(model.residual)});
+    }
     Some((encode(&adjusted, encoding), result))
+}
+
+#[cfg(test)]
+mod segment_tests {
+    use super::*;
+
+    fn fixture(offset: impl Fn(usize) -> u64) -> String {
+        fn timestamp(seconds: u64) -> String {
+            format!(
+                "{:02}:{:02}:{:02},000",
+                seconds / 3600,
+                seconds / 60 % 60,
+                seconds % 60
+            )
+        }
+        let mut start = 12;
+        (0..42)
+            .map(|index| {
+                start += 6 + (index * index + 7 * index) as u64 % 17;
+                let cue_start = start + offset(index);
+                format!(
+                    "{}\n{} --> {}\nDialogue {}\n\n",
+                    index + 1,
+                    timestamp(cue_start),
+                    timestamp(cue_start + 2),
+                    index + 1
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_densely_supported_jump_preserves_every_serialized_boundary() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = Request {
+            candidate: directory.path().join("candidate.srt"),
+            reference: directory.path().join("reference.srt"),
+            output: directory.path().join("adjusted.srt"),
+            deadline: Instant::now() + Duration::from_secs(2),
+        };
+        let original = fixture(|index| if index < 21 { 1 } else { 6 });
+        let reference = fixture(|_| 0);
+        std::fs::write(&request.candidate, &original).unwrap();
+        std::fs::write(&request.reference, &reference).unwrap();
+        let (data, receipt) = prepare(&request).expect("exact full-reference split");
+        assert_eq!(receipt["tool"], SEGMENT_TOOL);
+        assert_eq!(
+            receipt["piecewise_model"]["segment_cue_counts"],
+            json!([21, 21])
+        );
+        assert_eq!(receipt["whole_track_verified"], false);
+        assert_eq!(data, reference.into_bytes());
+        assert_eq!(
+            std::fs::read_to_string(&request.candidate).unwrap(),
+            original
+        );
+    }
+
+    #[test]
+    fn sparse_or_multiple_jumps_do_not_select_the_shortcut() {
+        let reference = fixture(|_| 0);
+        let reference = ordered_cues(&reference, "srt").unwrap();
+        for candidate in [
+            fixture(|index| if index < 7 { 1 } else { 6 }),
+            fixture(|index| {
+                if index < 14 {
+                    1
+                } else if index < 28 {
+                    6
+                } else {
+                    8
+                }
+            }),
+        ] {
+            let candidate = ordered_cues(&candidate, "srt").unwrap();
+            assert!(fit_two_segments(&reference, &candidate).is_none());
+        }
+    }
 }

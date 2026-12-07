@@ -59,6 +59,10 @@ pub(super) struct FileSnapshot {
 }
 
 impl FileSnapshot {
+    pub(super) fn still_matches(&self, path: &Path) -> bool {
+        lock_read(path).is_ok_and(|file| control_missing(path) && self.matches(&file, self.bytes))
+    }
+
     pub(super) fn from_file(file: &File) -> io::Result<Self> {
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         // File owns the handle for the duration of the Win32 call.

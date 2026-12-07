@@ -1,7 +1,6 @@
 //! Match speech intervals and cue onsets together; ambiguous timing remains unknown.
 use super::{Cue, SubtitleReferenceSamples, Window};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
@@ -13,8 +12,8 @@ struct Fit {
     reference_count: usize,
 }
 
-fn merge(cues: impl Iterator<Item = Cue>) -> Vec<Cue> {
-    let mut merged: Vec<Cue> = Vec::new();
+fn merge_into(merged: &mut Vec<Cue>, cues: impl Iterator<Item = Cue>) {
+    merged.clear();
     for cue in cues {
         if let Some(last) = merged.last_mut()
             && cue.start <= last.end
@@ -24,22 +23,61 @@ fn merge(cues: impl Iterator<Item = Cue>) -> Vec<Cue> {
             merged.push(cue);
         }
     }
-    merged
 }
 
-fn score(reference: &[Cue], candidate: &[Cue], window: &Window, offset: f64) -> (f64, usize) {
-    let clip = |c: Cue| Cue {
-        start: c.start.max(window.start),
-        end: c.end.min(window.end),
-    };
-    let a = merge(
-        reference
+fn clip(cue: Cue, window: &Window) -> Cue {
+    Cue {
+        start: cue.start.max(window.start),
+        end: cue.end.min(window.end),
+    }
+}
+
+fn length(cues: &[Cue]) -> f64 {
+    cues.iter().map(|cue| cue.end - cue.start).sum()
+}
+
+struct SampleWindow<'a> {
+    window: &'a Window,
+    onsets: Vec<Cue>,
+    intervals: Vec<Cue>,
+    duration: f64,
+}
+
+impl<'a> SampleWindow<'a> {
+    fn new(window: &'a Window, cues: &[Cue]) -> Self {
+        let onsets = cues
             .iter()
             .copied()
-            .filter(|c| c.start < window.end && c.end > window.start)
-            .map(clip),
-    );
-    let b = merge(
+            .filter(|cue| cue.start >= window.start && cue.start < window.end)
+            .collect::<Vec<_>>();
+        let mut intervals = Vec::new();
+        merge_into(
+            &mut intervals,
+            onsets
+                .iter()
+                .copied()
+                .filter(|cue| cue.end > window.start)
+                .map(|cue| clip(cue, window)),
+        );
+        let duration = length(&intervals);
+        Self {
+            window,
+            onsets,
+            intervals,
+            duration,
+        }
+    }
+}
+
+fn score(
+    reference: &SampleWindow<'_>,
+    candidate: &[Cue],
+    offset: f64,
+    intervals: &mut Vec<Cue>,
+) -> (f64, usize) {
+    let window = reference.window;
+    merge_into(
+        intervals,
         candidate
             .iter()
             .map(|c| Cue {
@@ -47,10 +85,11 @@ fn score(reference: &[Cue], candidate: &[Cue], window: &Window, offset: f64) -> 
                 end: c.end + offset,
             })
             .filter(|c| c.start < window.end && c.end > window.start)
-            .map(clip),
+            .map(|cue| clip(cue, window)),
     );
-    let length = |cues: &[Cue]| cues.iter().map(|c| c.end - c.start).sum::<f64>();
-    let total = length(&a) + length(&b);
+    let a = &reference.intervals;
+    let b = intervals.as_slice();
+    let total = reference.duration + length(b);
     if total <= 0.0 {
         return (0.0, 0);
     }
@@ -64,14 +103,13 @@ fn score(reference: &[Cue], candidate: &[Cue], window: &Window, offset: f64) -> 
         }
     }
     // One-to-one onset matches suppress false matches from dense, continuous tracks.
-    let starts = candidate
-        .iter()
-        .map(|c| c.start + offset)
-        .filter(|s| *s >= window.start && *s < window.end)
-        .collect::<Vec<_>>();
+    let first = candidate.partition_point(|cue| cue.start + offset < window.start);
+    let last = candidate.partition_point(|cue| cue.start + offset < window.end);
+    let starts = &candidate[first..last];
+    let reference = &reference.onsets;
     let (mut i, mut j, mut hits) = (0, 0, 0);
     while i < reference.len() && j < starts.len() {
-        let delta = reference[i].start - starts[j];
+        let delta = reference[i].start - (starts[j].start + offset);
         if delta.abs() <= 0.35 {
             hits += 1;
             i += 1;
@@ -86,21 +124,16 @@ fn score(reference: &[Cue], candidate: &[Cue], window: &Window, offset: f64) -> 
     (0.45 * (2.0 * overlap / total) + 0.55 * onset, hits)
 }
 
-fn fit(
-    reference: &[Cue],
-    all: &[Cue],
-    window: &Window,
-    scale: f64,
-    max_offset: f64,
-) -> Option<Fit> {
+fn fit(reference: &SampleWindow<'_>, all: &[Cue], scale: f64, max_offset: f64) -> Option<Fit> {
     // Sparse windows cannot establish compatibility, but must still be checked
     // for contradictions instead of silently disappearing from the decision.
-    if reference.len() < 2 {
+    if reference.onsets.len() < 2 {
         return None;
     }
+    let window = reference.window;
     let low = all.partition_point(|c| c.start * scale < window.start - max_offset - 120.0);
     let high = all.partition_point(|c| c.start * scale <= window.end + max_offset);
-    if high - low > 1000 || reference.len() > 300 {
+    if high - low > 1000 || reference.onsets.len() > 300 {
         return None;
     }
     let candidate = all[low..high]
@@ -110,16 +143,30 @@ fn fit(
             end: c.end * scale,
         })
         .collect::<Vec<_>>();
-    let mut votes = HashMap::<i32, usize>::new();
-    for r in reference {
-        for c in &candidate {
-            let delta = r.start - c.start;
-            if delta.abs() <= max_offset {
-                *votes.entry((delta * 10.0).round() as i32).or_default() += 1;
-            }
+    // Both onset lists are ordered. Keep the candidate range that can
+    // vote for a permitted offset and count in the bounded 100 ms bins.
+    let bin_limit = (max_offset * 10.0).round() as i32;
+    let mut votes = vec![0; (2 * bin_limit + 1) as usize];
+    let (mut first, mut last) = (0, 0);
+    for r in &reference.onsets {
+        while first < candidate.len() && r.start - candidate[first].start > max_offset {
+            first += 1;
+        }
+        last = last.max(first);
+        while last < candidate.len() && r.start - candidate[last].start >= -max_offset {
+            last += 1;
+        }
+        for c in &candidate[first..last] {
+            let bin = ((r.start - c.start) * 10.0).round() as i32;
+            votes[(bin + bin_limit) as usize] += 1;
         }
     }
-    let mut peaks = votes.into_iter().collect::<Vec<_>>();
+    let mut peaks = votes
+        .into_iter()
+        .enumerate()
+        .filter(|&(_, count)| count > 0)
+        .map(|(index, count)| (index as i32 - bin_limit, count))
+        .collect::<Vec<_>>();
     peaks.sort_by(|a, b| {
         b.1.cmp(&a.1)
             .then_with(|| a.0.abs().cmp(&b.0.abs()))
@@ -129,17 +176,18 @@ fn fit(
     if !peaks.iter().any(|(bin, _)| *bin == 0) {
         peaks.push((0, 0));
     }
+    let mut intervals = Vec::new();
     let mut fits = peaks
         .into_iter()
         .map(|(bin, _)| {
             let offset = bin as f64 / 10.0;
-            let (score, matched) = score(reference, &candidate, window, offset);
+            let (score, matched) = score(reference, &candidate, offset, &mut intervals);
             Fit {
                 offset,
                 score,
                 matched,
                 margin: 0.0,
-                reference_count: reference.len(),
+                reference_count: reference.onsets.len(),
             }
         })
         .collect::<Vec<_>>();
@@ -175,21 +223,20 @@ pub(super) fn compare(
         25000.0 / 23976.0,
     ];
     let mut hypotheses = Vec::new();
+    let windows = reference
+        .windows
+        .iter()
+        .map(|window| SampleWindow::new(window, &reference.cues))
+        .collect::<Vec<_>>();
     for scale in scales {
         let mut fits = Vec::new();
-        for window in &reference.windows {
+        for window in &windows {
             if cancel.is_cancelled() || tokio::time::Instant::now() >= deadline {
                 return json!({"verdict":"uncertain","reason":"comparison_deadline",
                     "requires_full_reference":true,"recommended_action":"extract_reference_then_sync","timing_verified":false});
             }
-            let selected = reference
-                .cues
-                .iter()
-                .copied()
-                .filter(|c| c.start >= window.start && c.start < window.end)
-                .collect::<Vec<_>>();
-            if let Some(fit) = fit(&selected, candidate, window, scale, max_offset) {
-                fits.push((window, fit));
+            if let Some(fit) = fit(window, candidate, scale, max_offset) {
+                fits.push((window.window, fit));
             }
         }
         let good = fits

@@ -8,6 +8,7 @@ use crate::{SearchError, SearchReport, SearchResult, SourceReport};
 pub use extraction::analyze_release;
 pub(crate) use extraction::inspection_name_claims;
 pub use matching::analyze_report;
+pub(crate) use matching::evaluate_movie_identity;
 pub use quality::quality_score;
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +37,7 @@ pub struct SearchTarget {
     pub season: Option<u16>,
     #[serde(default)]
     pub part: Option<u16>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_target_episodes")]
     pub episodes: Option<EpisodeRange>,
 }
 
@@ -45,6 +46,26 @@ pub struct SearchTarget {
 pub struct EpisodeRange {
     pub start: u16,
     pub end: u16,
+}
+
+fn deserialize_target_episodes<'de, D>(deserializer: D) -> Result<Option<EpisodeRange>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Requested {
+        Range(EpisodeRange),
+        Single(u16),
+        Singleton([u16; 1]),
+    }
+    Ok(Option::<Requested>::deserialize(deserializer)?.map(|request| match request {
+        Requested::Range(range) => range,
+        Requested::Single(episode) | Requested::Singleton([episode]) => EpisodeRange {
+            start: episode,
+            end: episode,
+        },
+    }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,7 +104,7 @@ fn default_reject_formats() -> Vec<String> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseConstraints {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "filters::deserialize_resolutions")]
     pub resolutions: Vec<u16>,
     #[serde(default)]
     pub codecs: Vec<String>,
@@ -136,7 +157,7 @@ impl Default for ReleaseConstraints {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleasePreferences {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "filters::deserialize_resolutions")]
     pub resolutions: Vec<u16>,
     #[serde(default)]
     pub codecs: Vec<String>,
@@ -147,6 +168,13 @@ pub struct ReleasePreferences {
     /// Source formats in preference order, e.g. ["remux", "bluray", "webdl"].
     #[serde(default)]
     pub formats: Vec<String>,
+    /// Explicit user-supplied release groups, best first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release_groups: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prefer_dv_with_hdr10: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prefer_lossless_audio: bool,
 }
 
 impl AnalysisRequest {
@@ -175,7 +203,7 @@ impl AnalysisRequest {
                 .part
                 .is_some_and(|number| !(1..=99).contains(&number))
             || self.target.episodes.is_some_and(|range| {
-                range.start == 0 || range.start > range.end || range.end > 9999
+                range.start > range.end || range.end > 9999
             })
         {
             return Err(invalid(
@@ -195,6 +223,16 @@ impl AnalysisRequest {
         }
         if self.preferences.coverage.len() > 4 {
             return Err(invalid("At most four coverage preferences are supported"));
+        }
+        let groups = &self.preferences.release_groups;
+        let mut names = std::collections::HashSet::new();
+        if groups.len() > 20 || groups.iter().any(|group| {
+            let name = group.trim();
+            !(2..=25).contains(&name.len())
+                || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b". _-".contains(&byte))
+                || !names.insert(name.to_ascii_lowercase())
+        }) {
+            return Err(invalid("release_groups accepts up to 20 distinct release group names"));
         }
         for resolutions in [&self.constraints.resolutions, &self.preferences.resolutions]
             .into_iter()
@@ -372,11 +410,17 @@ pub struct QualitySignals {
     /// dolby_vision, hdr10_plus, hdr10, hdr, hlg
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hdr: Vec<String>,
+    /// An observed name advertises both Dolby Vision and HDR10 or HDR10+.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dv_with_hdr10: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bit_depth: Option<u8>,
     /// truehd, dts_hd_ma, dts_x, dts, flac, eac3, ac3, opus, aac
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub audio_codecs: Vec<String>,
+    /// An observed name explicitly lists a known lossless codec.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lossless_audio: bool,
     /// Highest channel layout named, e.g. "7.1", "5.1", "2.0".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_channels: Option<String>,
@@ -392,6 +436,8 @@ pub struct QualitySignals {
     pub upscaled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub release_group: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub conflicting_release_groups: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

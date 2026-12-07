@@ -3,7 +3,7 @@
 //! Layout and timestamps: https://www.matroska.org/technical/cues.html
 //! Unindexed formats retain the existing bounded packet reader. This is deliberately
 //! an index reader, not a general-purpose demuxer or a subtitle text extractor.
-use super::{Cue, SubtitleComparisonRequest, SubtitleReferenceSamples, sample_windows};
+use super::{Cue, SampleOutcome, SubtitleComparisonRequest, SubtitleReferenceSamples, sample_windows};
 use crate::{SearchError, media::gateway::ReadGateway};
 use std::collections::HashSet;
 
@@ -11,7 +11,7 @@ use crate::media::matroska::ebml::*;
 
 #[derive(Debug, Clone)]
 pub(super) struct Track {
-    index: u64,
+    pub(super) index: u64,
     pub(super) number: u64,
     pub(super) codec: &'static str,
     codec_id: String,
@@ -126,6 +126,45 @@ pub(super) fn selected_track(bytes: &[u8], index: u64) -> Result<Option<Track>, 
         .find(|track| track.index == index && track.text_supported))
 }
 
+pub(super) enum TaggedTrack {
+    Unique(Track),
+    NeedsSelection(serde_json::Value),
+}
+
+pub(super) fn tagged_track(bytes: &[u8], language: &str) -> Result<TaggedTrack, SearchError> {
+    let tracks = subtitle_tracks(bytes)?;
+    let tagged: Vec<_> = tracks.iter().filter(|track| {
+        track.language_basis == "container_tag"
+            && track.language.as_deref().and_then(crate::media::normalize_language).as_deref()
+                == Some(language)
+    }).collect();
+    if let [track] = tagged.as_slice()
+        && track.timing_supported
+        && matches!(track.codec, "ass" | "ssa" | "subrip")
+        && !track.dispositions.iter().any(|flag| matches!(*flag, "forced" | "comment"))
+        && !track.title.as_deref().is_some_and(|title| title
+            .split(|ch: char| !ch.is_alphanumeric())
+            .any(|word| matches!(word.to_ascii_lowercase().as_str(), "forced" | "signs" | "songs" | "karaoke" | "commentary")))
+    {
+        return Ok(TaggedTrack::Unique((*track).clone()));
+    }
+    Ok(TaggedTrack::NeedsSelection(serde_json::json!({
+        "state":"needs_selection",
+        "reason":if tagged.is_empty() {"tagged_language_not_found"} else {"choose_an_explicit_subtitle_track"},
+        "tracks":tracks.iter().map(track_descriptor).collect::<Vec<_>>(),
+        "requested_language":language,"evidence_source":"matroska_track_headers"
+    })))
+}
+
+fn track_descriptor(track: &Track) -> serde_json::Value {
+    serde_json::json!({
+        "index":track.index,"track_number":track.number,"kind":"subtitle","codec":track.codec,"codec_id":track.codec_id,
+        "language":track.language.as_deref().and_then(crate::media::normalize_language),"language_basis":track.language_basis,
+        "language_tag":track.language.as_deref().filter(|_| track.language_basis == "container_tag"),
+        "title":track.title,"dispositions":track.dispositions,"sample_comparison_supported":track.text_supported && track.timing_supported,
+    })
+}
+
 pub(super) async fn catalog(
     gateway: &ReadGateway,
 ) -> Result<Option<serde_json::Value>, SearchError> {
@@ -148,12 +187,8 @@ pub(super) async fn catalog(
     };
     let tracks = subtitle_tracks(&reader.element(*position, TRACKS).await?)?;
     Ok(Some(
-        serde_json::json!({"tracks":tracks.iter().map(|track| serde_json::json!({
-        "index":track.index,"track_number":track.number,"kind":"subtitle","codec":track.codec,"codec_id":track.codec_id,
-        "language":track.language.as_deref().and_then(crate::media::normalize_language),"language_basis":track.language_basis,
-        "language_tag":track.language.as_deref().filter(|_| track.language_basis == "container_tag"),
-        "title":track.title,"dispositions":track.dispositions,"sample_comparison_supported":track.text_supported && track.timing_supported,
-    })).collect::<Vec<_>>(),"evidence_source":"matroska_track_headers","scope":"subtitle_track_metadata_only"}),
+        serde_json::json!({"tracks":tracks.iter().map(track_descriptor).collect::<Vec<_>>(),
+            "evidence_source":"matroska_track_headers","scope":"subtitle_track_metadata_only"}),
     ))
 }
 
@@ -175,14 +210,20 @@ mod tests {
         element(id, &n.to_be_bytes())
     }
     fn track(number_value: u64, kind: u64, codec: &str) -> Vec<u8> {
+        track_with_language(number_value, kind, codec, None)
+    }
+    fn track_with_language(number_value: u64, kind: u64, codec: &str, language: Option<&str>) -> Vec<u8> {
+        let mut fields = [
+            number(0xd7, number_value),
+            number(0x83, kind),
+            element(0x86, codec.as_bytes()),
+        ].concat();
+        if let Some(language) = language {
+            fields.extend(element(0x22b59c, language.as_bytes()));
+        }
         element(
             0xae,
-            &[
-                number(0xd7, number_value),
-                number(0x83, kind),
-                element(0x86, codec.as_bytes()),
-            ]
-            .concat(),
+            &fields,
         )
     }
     fn point(time: u64, duration: Option<u64>, number_value: u64) -> Vec<u8> {
@@ -204,6 +245,36 @@ mod tests {
         assert_eq!(selected_track(&tracks, 2).unwrap().unwrap().number, 27);
         assert!(selected_track(&tracks, 0).unwrap().is_none());
         assert!(selected_track(&[tracks, track(27, 17, "S_TEXT/UTF8")].concat(), 2).is_err());
+    }
+    #[test]
+    fn ambiguous_tag_returns_the_choices_without_picking_an_index() {
+        let tracks = [
+            track_with_language(27, 17, "S_TEXT/ASS", Some("eng")),
+            track_with_language(28, 17, "S_TEXT/UTF8", Some("eng")),
+        ].concat();
+        let TaggedTrack::NeedsSelection(value) = tagged_track(&tracks, "en").unwrap() else {
+            panic!("two English tracks cannot resolve to one index");
+        };
+        assert_eq!(value["state"], "needs_selection");
+        assert_eq!(value["tracks"].as_array().unwrap().len(), 2);
+    }
+    #[tokio::test]
+    async fn unindexed_tagged_reference_preserves_the_exact_packet_probe_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("unindexed.mkv");
+        let tracks = element(TRACKS, &[
+            track(9, 1, "V_MPEG4/ISO/AVC"),
+            track_with_language(27, 17, "S_TEXT/ASS", Some("eng")),
+        ].concat());
+        let signature = element(0x1a45dfa3, &element(0x4282, b"matroska"));
+        std::fs::write(&path, [signature, element(SEGMENT, &tracks)].concat()).unwrap();
+        let request: SubtitleComparisonRequest = serde_json::from_value(serde_json::json!({
+            "source":{"kind":"media","input":{"kind":"local_file","path":path}},
+            "tagged_language":"en","candidates":[{"id":"candidate","path":"candidate.srt"}]
+        })).unwrap();
+        let gateway = ReadGateway::start(&MediaInput::LocalFile { path }, 65536).await.unwrap();
+        assert!(matches!(sample(&request, &gateway).await.unwrap(), Some(Sample::ProbeIndex(1))));
+        gateway.stop().await;
     }
     #[test]
     fn malformed_headers_and_missing_or_overflowing_durations_never_invent_timing() {
@@ -246,7 +317,7 @@ mod tests {
             &[
                 track(9, 1, "V_MPEG4/ISO/AVC"),
                 track(15, 2, "A_AAC"),
-                track(27, 17, "S_TEXT/ASS"),
+                track_with_language(27, 17, "S_TEXT/ASS", Some("eng")),
             ]
             .concat(),
         );
@@ -287,7 +358,9 @@ mod tests {
             .await
             .unwrap();
         let request:SubtitleComparisonRequest=serde_json::from_value(serde_json::json!({"source":{"kind":"media","input":{"kind":"local_file","path":"unused"}},"stream_index":2,"candidates":[{"id":"unused","path":"unused.srt"}]})).unwrap();
-        let sampled = sample(&request, &gateway).await.unwrap().unwrap();
+        let Sample::Outcome(SampleOutcome::Samples(sampled)) = sample(&request, &gateway).await.unwrap().unwrap() else {
+            panic!("explicit selection should return reference samples");
+        };
         assert_eq!(sampled.cues.len(), 30);
         assert_eq!(sampled.evidence_source, "matroska_subtitle_cue_index");
         assert!(
@@ -298,6 +371,38 @@ mod tests {
                 < 16384
         );
         gateway.stop().await;
+
+        let mut tagged = request.clone();
+        tagged.stream_index = None;
+        tagged.tagged_language = Some("en".into());
+        tagged.validate().unwrap();
+        let mut observations = Vec::new();
+        for explicit in [true, false, false, true] {
+            let start = std::time::Instant::now();
+            let mut reads = 0;
+            if explicit {
+                let discovery = ReadGateway::start(&MediaInput::LocalFile { path: path.clone() }, 65536).await.unwrap();
+                let tracks = catalog(&discovery).await.unwrap().unwrap();
+                assert_eq!(tracks["tracks"][0]["index"], 2);
+                reads += discovery.state.requests.load(std::sync::atomic::Ordering::Relaxed);
+                discovery.stop().await;
+            }
+            let gateway = ReadGateway::start(&MediaInput::LocalFile { path: path.clone() }, 65536).await.unwrap();
+            let selected = if explicit { &request } else { &tagged };
+            let Sample::Outcome(SampleOutcome::Samples(result)) = sample(selected, &gateway).await.unwrap().unwrap() else {
+                panic!("both selectors should return reference samples");
+            };
+            assert_eq!(result.stream_index, sampled.stream_index);
+            assert_eq!(result.cues.len(), sampled.cues.len());
+            for (actual, expected) in result.cues.iter().zip(&sampled.cues) {
+                assert_eq!((actual.start, actual.end), (expected.start, expected.end));
+            }
+            reads += gateway.state.requests.load(std::sync::atomic::Ordering::Relaxed);
+            gateway.stop().await;
+            observations.push((explicit, reads, start.elapsed().as_micros()));
+        }
+        assert!(observations[1].1 < observations[0].1);
+        println!("tagged_comparison_reads_and_micros={observations:?}");
 
         // A larger but structurally valid subtitle index must fail within the
         // chosen budget, rather than accepting incomplete timing or raising it.
@@ -390,10 +495,15 @@ fn indexed_cues(
     Ok(Some(cues))
 }
 
+pub(super) enum Sample {
+    Outcome(SampleOutcome),
+    ProbeIndex(u64),
+}
+
 pub(super) async fn sample(
     request: &SubtitleComparisonRequest,
     gateway: &ReadGateway,
-) -> Result<Option<SubtitleReferenceSamples>, SearchError> {
+) -> Result<Option<Sample>, SearchError> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -410,12 +520,26 @@ pub(super) async fn sample(
     };
     let segment = document.segment;
     let positions = document.positions;
-    let (Some(info), Some(tracks), Some(cues)) = (
-        positions.get(&INFO),
-        positions.get(&TRACKS),
-        positions.get(&CUES),
-    ) else {
+    if request.stream_index.is_some() && (!positions.contains_key(&INFO) || !positions.contains_key(&CUES)) {
         return Ok(None);
+    }
+    let Some(tracks) = positions.get(&TRACKS) else {
+        return Ok(None);
+    };
+    let tracks = reader.element(*tracks, TRACKS).await?;
+    let track = match request.stream_index {
+        Some(index) => match selected_track(&tracks, index)? {
+            Some(track) => track,
+            None => return Ok(None),
+        },
+        None => match tagged_track(&tracks, request.tagged_language.as_deref().expect("validated selector"))? {
+            TaggedTrack::Unique(track) => track,
+            TaggedTrack::NeedsSelection(value) => return Ok(Some(Sample::Outcome(SampleOutcome::NeedsSelection(value)))),
+        },
+    };
+    let fallback = || Ok(Some(Sample::ProbeIndex(track.index)));
+    let (Some(info), Some(cues)) = (positions.get(&INFO), positions.get(&CUES)) else {
+        return fallback();
     };
     let info = reader.element(*info, INFO).await?;
     let fields = children(&info)?;
@@ -428,22 +552,18 @@ pub(super) async fn sample(
         return Err(invalid());
     }
     let Some(duration) = field(&fields, 0x4489)?.map(float).transpose()? else {
-        return Ok(None);
+        return fallback();
     };
     let duration = duration * scale;
     if !(30.0..=86400.0).contains(&duration) {
-        return Ok(None);
+        return fallback();
     }
-    let tracks = reader.element(*tracks, TRACKS).await?;
-    let Some(track) = selected_track(&tracks, request.stream_index)? else {
-        return Ok(None);
-    };
     if !track.timing_supported {
-        return Ok(None);
+        return fallback();
     }
     let cue_data = reader.element(*cues, CUES).await?;
     let Some(mut cues) = indexed_cues(&cue_data, track.number, scale, segment)? else {
-        return Ok(None);
+        return fallback();
     };
     let windows = sample_windows(request, duration);
     cues.retain(|cue| {
@@ -454,8 +574,8 @@ pub(super) async fn sample(
     if cues.is_empty() {
         return Err(SearchError::Runtime("reference_no_cues".into()));
     }
-    Ok(Some(SubtitleReferenceSamples {
-        stream_index: request.stream_index,
+    Ok(Some(Sample::Outcome(SampleOutcome::Samples(SubtitleReferenceSamples {
+        stream_index: track.index,
         codec: track.codec.into(),
         language: track.language,
         title: track.title,
@@ -463,5 +583,5 @@ pub(super) async fn sample(
         windows,
         cues,
         evidence_source: "matroska_subtitle_cue_index",
-    }))
+    }))))
 }

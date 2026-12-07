@@ -45,6 +45,12 @@ HTTPS inputs use the existing `MediaInput`. CLI wraps these fields in
 `extraction` with `schema_version:1,operation:"subtitle_extract"`. Select the
 global subtitle index returned by `subtitle_tracks`, never the first track by
 default. Preserve its codec extension (SubRip `.srt`, ASS `.ass`, SSA `.ssa`).
+If the user explicitly asks to save an embedded language and the output format
+is known, pass `tagged_language:"ar"` (or the requested two-letter code) in place
+of `stream_index`. A unique eligible header tag can be extracted in the same
+call. Ambiguous, limited, unsupported or untagged results return track choices
+without writing a file. Use a specific index after reviewing those choices.
+Container tags give language evidence and leave dialogue coverage unverified.
 No FFmpeg installation is needed. The output is a new file in an existing
 directory; existing files are never overwritten. Defaults: 30 seconds, 32 MiB
 of range reads, at most 10,000 cues and 8 MiB of text. Failure, cancellation,
@@ -147,6 +153,9 @@ bonuses or a hidden best-choice rule. `ranked_subtitles` is a compatibility alia
 for that same list, not a synchronization ranking. Source-type labels are name
 claims, never verification. The agent assesses edition, release, language, FPS,
 hearing-impaired/signs-only/full-dialogue needs from available evidence.
+`match_evidence.release_platform_claims` lists recognizable service labels
+next to WEB-DL or WEBRip in reported release names. Treat them as release
+matching clues; they do not establish authorship, translation quality, or timing.
 
 `subtitle_download` fetches the chosen external record, preserving raw bytes and
 SRT/ASS/SSA/VTT format. A ZIP with multiple subtitles returns `needs_selection`
@@ -201,11 +210,22 @@ The native JSON CLI adds `schema_version:1`, `operation:"compare_subtitles"`.
 `torrent` catalog (`torrent_files` with `view:"full"`) plus the exact video
 `file_id`; it verifies that catalog before opening the P2P file.
 
-For Torrentio's opaque cloud `stream_id`, use `compare_stream_subtitles` with
-`stream_id`, `stream_index`, `candidates` and the same optional limits/options,
-omitting `comparison` and `source`. Resolving requires
+For an existing ready cloud file, use `compare_stream_subtitles` with
+`provider_file:{service,transfer_id,file_id}` from `provider_files`, the exact
+embedded `stream_index`, and local `candidates`. For Torrentio, use its opaque
+`stream_id` in place of `provider_file`. Torrentio resolution requires
 `allow_provider_download:true`; cache claims alone never authorize resolving.
-The time budget includes resolution. P2P Torrentio results use the catalog route.
+If the selected external candidates still need downloading, give the same
+`provider_file` to `prepare_subtitles` in place of `source`. It saves the
+selected subtitles and compares the readable ones against that exact cloud file.
+When the user specifies the reference language, `tagged_language:"en"`
+can replace `stream_index` in comparison or `prepare_subtitles`. It uses a unique
+eligible Matroska subtitle tag. For multiple matches or an unsupported
+track, use the returned choices to supply an exact stream index.
+The tool reads the selected candidates before requesting provider resolution.
+When none can be read, fix the reported candidate error before retrying. The
+same time budget covers candidate parsing, resolution and sampling. P2P
+Torrentio results use the catalog route.
 
 Speed defaults: 12 seconds, 8 MiB of charged source reads for the **whole call**,
 and three 30-second windows spread over the episode (shortened for short videos).
@@ -286,10 +306,19 @@ candidate with the cached reference to check the same timing samples again.
 
 - `reference_subtitle_path`: a local subtitle known to be synchronized to this
   exact video edition. Its language can differ; engines compare speech timings.
+  A selected Blu-ray PGS `.sup` file is also supported as a timing-only reference.
+  Pass an already extracted SUP from the same release. The engine uses complete
+  display intervals, and the receipt reports `pgs_visibility_timing_only`.
 - `video_path`: local video. ffsubsync defaults explicitly to audio `a:0`.
   `reference_stream:"a:1"` chooses the second audio, or `"s:0"` uses the first
   embedded subtitle directly. These are zero-based **within kind**, not global
   ffprobe stream indexes. Choosing a reference stream uses ffsubsync, never alass.
+- For a local embedded PGS reference, send `video_path` and
+  `reference_pgs_stream_index` with the exact **global** index from inspection.
+  The tool verifies the codec, copies the selected subtitle track into private
+  temporary files, and synchronizes the chosen text subtitle against its timings.
+  Do not also send `reference_stream`. This reads the local video container and
+  returns `pgs_visibility_timing_only` as the reference evidence.
 
 ```json
 {"video_path":"C:\\Downloads\\chosen.mkv","reference_stream":"s:0","subtitle_path":"C:\\Downloads\\chosen.ar.ass","output_path":"C:\\Downloads\\chosen.ar.synced.ass","tool":"ffsubsync","timeout_seconds":540}
@@ -299,9 +328,12 @@ candidate with the cached reference to check the same timing samples again.
 subtitle reference, `auto` can finish a uniform FPS correction directly only when
 all ordered cue starts AND ends agree with a common frame-rate ratio within
 2 ms, the serialized output passes the same check, and the reference is distinctive.
-It reports `tool:torrentx_verified_affine` and the model and residuals; it preserves
-text, styling, encoding and originals. Different counts, cuts, piecewise offsets,
-ambiguous references or excessive residuals keep the default LAPSE -> alass path.
+It reports `tool:torrentx_verified_affine` and preserves text, styling, encoding
+and originals. With one offset jump it can report `tool:torrentx_verified_two_segment`
+and both segment offsets. Both segments must have enough cues, share one supported
+rate, and match every serialized start and end against the complete supplied
+reference within 2 ms. Different counts, overlapping cues at the jump, multiple
+jumps, ambiguous references or excessive residuals keep the LAPSE -> alass path.
 Explicit engine choices always run that engine. The engine must be installed locally; the
 tool returns `needs_dependency` if absent. Video/audio references also require
 ffmpeg. No software is installed by a runtime subtitle operation.

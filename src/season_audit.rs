@@ -59,7 +59,7 @@ struct Sidecar {
     restricted: bool,
 }
 
-fn valid_directory(path: &Path) -> bool {
+pub(crate) fn valid_directory(path: &Path) -> bool {
     let path_text = path.to_string_lossy();
     path.is_absolute()
         && path_text.len() <= 4096
@@ -90,7 +90,7 @@ fn validate(request: &Request) -> Result<(), String> {
     Ok(())
 }
 
-fn is_link(metadata: &fs::Metadata) -> bool {
+pub(crate) fn is_link(metadata: &fs::Metadata) -> bool {
     if metadata.is_symlink() {
         return true;
     }
@@ -103,7 +103,7 @@ fn is_link(metadata: &fs::Metadata) -> bool {
     false
 }
 
-fn path_within_root(root: &Path) -> Result<(), String> {
+pub(crate) fn path_within_root(root: &Path) -> Result<(), String> {
     for ancestor in root.ancestors() {
         let metadata = fs::symlink_metadata(ancestor)
             .map_err(|error| format!("Cannot open season directory: {error}"))?;
@@ -140,7 +140,7 @@ fn restricted_title(value: &str) -> bool {
     tokens(value).any(|word| {
         matches!(
             word.to_ascii_lowercase().as_str(),
-            "forced" | "signs" | "songs" | "karaoke" | "commentary"
+            "forced" | "sign" | "signs" | "song" | "songs" | "karaoke" | "commentary"
         )
     })
 }
@@ -151,9 +151,10 @@ fn arabic_label(value: &str) -> bool {
         || value.eq_ignore_ascii_case("arabic")
         || matches!(value, "عربي" | "العربية")
         || value.split_once('-').is_some_and(|(primary, suffix)| {
-            primary.eq_ignore_ascii_case("ar")
-                && (2..=8).contains(&suffix.len())
-                && suffix.bytes().all(|c| c.is_ascii_alphanumeric())
+            (primary.eq_ignore_ascii_case("ar") || primary.eq_ignore_ascii_case("ara"))
+                && suffix.split('-').all(|tag| {
+                    (2..=8).contains(&tag.len()) && tag.bytes().all(|c| c.is_ascii_alphanumeric())
+                })
         })
 }
 
@@ -162,7 +163,7 @@ fn subtitle_suffixes(suffixes: &[&str]) -> Option<Option<String>> {
     for part in suffixes {
         if matches!(
             *part,
-            "forced" | "signs" | "songs" | "sdh" | "hi" | "cc" | "default" | "full"
+            "forced" | "sign" | "signs" | "song" | "songs" | "sdh" | "hi" | "cc" | "default" | "full"
         ) {
             continue;
         }
@@ -349,6 +350,7 @@ impl Inventory {
                     .as_deref()
                     .is_some_and(arabic_label)
                     .cmp(&a.language_label.as_deref().is_some_and(arabic_label))
+                    .then(a.restricted.cmp(&b.restricted))
                     .then(a.path.cmp(&b.path))
             });
             video.omitted_sidecars = matched.len().saturating_sub(MAX_SIDECARS);
@@ -862,5 +864,37 @@ mod tests {
         let mut input = request(folder.path());
         input.episodes = EpisodeRange { start: 1, end: 201 };
         assert!(validate(&input).is_err());
+    }
+
+    #[test]
+    fn sidecars_recognize_arabic_script_and_region_tags() {
+        let video = Path::new("Title.S02E01.mkv");
+        let good = sidecar_for(Path::new("Title.S02E01.ara-Arab-SA.srt"), video, false).unwrap();
+        assert!(arabic_label(good.language_label.as_deref().unwrap()));
+        assert!(!arabic_label("ar--SA"));
+    }
+
+    #[test]
+    fn singular_sign_and_song_names_are_limited_sidecars() {
+        let video = Path::new("Title.S02E01.mkv");
+        for suffix in ["sign", "song"] {
+            let path = format!("Title.S02E01.ar.{suffix}.srt");
+            assert!(sidecar_for(Path::new(&path), video, false).unwrap().restricted);
+        }
+    }
+
+    #[test]
+    fn full_arabic_sidecar_survives_the_limit_when_earlier_files_are_forced() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        fs::write(root.join("Title.S02E01.mkv"), b"fixture").unwrap();
+        for tag in ["ar-AA", "ar-AB", "ar-AC", "ar-AD", "ar-AE", "ar-AF", "ar-AG", "ar-AH"] {
+            fs::write(root.join(format!("Title.S02E01.{tag}.forced.srt")), b"fixture").unwrap();
+        }
+        fs::write(root.join("Title.S02E01.ar-ZZ.srt"), b"fixture").unwrap();
+        let inventory = Inventory::discover(&request(root), &CancellationToken::new()).unwrap();
+        let video = &inventory.videos[0];
+        assert_eq!(video.omitted_sidecars, 1);
+        assert!(!video.sidecars[0].restricted);
     }
 }

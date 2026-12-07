@@ -1,6 +1,7 @@
 """Submit selected HTTPS files to a Windows SSH host. Provider credentials stay local."""
 import base64
 import gzip
+import hashlib
 from ipaddress import IPv6Address
 import json
 import os
@@ -12,6 +13,31 @@ import time
 from urllib.parse import unquote, urlsplit
 
 from runtime_config import config_dir, read_json, safe_filename, write_json
+
+MAX_SUBTITLE_BYTES = 1024 * 1024
+SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".vtt"}
+
+
+def selected_manifest_path(request):
+    paths = request.get("selection", {}).get("paths", [])
+    if request.get("download", {}).get("remote_host") and len(paths) == 1:
+        return paths[0]
+    return None
+
+
+def prepare_subtitle(path):
+    from download_execution import ExecutionError
+    source = Path(path)
+    extension = source.suffix.lower()
+    if not source.is_absolute() or extension not in SUBTITLE_EXTENSIONS or not source.is_file():
+        raise ExecutionError("Supply an absolute path to an existing SRT, ASS, SSA or VTT file")
+    with source.open("rb") as stream:
+        content = stream.read(MAX_SUBTITLE_BYTES + 1)
+    if not content or len(content) > MAX_SUBTITLE_BYTES:
+        raise ExecutionError("The remote subtitle must contain between 1 byte and 1 MiB")
+    return {"extension":extension, "size_bytes":len(content),
+            "data":base64.b64encode(content).decode("ascii"),
+            "sha256":hashlib.sha256(content).hexdigest()}
 
 
 def validate(alias, directory):
@@ -62,7 +88,10 @@ def call(alias, action, job_id, request=None):
     chunks = [payload[index:index + 768] for index in range(0, len(payload), 768)]
     payload = "\n".join([str(len(chunks)), *chunks, ""])
     encoded = base64.b64encode(BOOTSTRAP.encode("utf-16-le")).decode()
-    for timeout in (10, 15) if action == "preflight" else (25,):
+    wait_ms = (request or {}).get("wait_ms", 0) if action in ("status", "submit") else 0
+    if type(wait_ms) is not int or not 0 <= wait_ms <= 20_000:
+        raise ValueError("wait_ms must be 0..20000")
+    for timeout in (10, 15) if action == "preflight" else (25 + wait_ms / 1000,):
         try:
             response = subprocess.run(
                 ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
@@ -89,7 +118,7 @@ def preflight(options, job_id):
     return call(options["remote_host"], "preflight", job_id, {"directory": options["output_dir"]})
 
 
-def submit(files, options, job_id):
+def submit(files, options, job_id, *, subtitle=None):
     from download_execution import ExecutionError
     batch = []
     for file in files:
@@ -109,12 +138,24 @@ def submit(files, options, job_id):
         batch.append({"name": name, "url": file["url"], "size_bytes": file.get("size_bytes")})
     if not batch or len({f["name"].casefold() for f in batch}) != len(batch):
         raise ExecutionError("Remote file targets must be unique")
+    request = {"directory": options["output_dir"], "files": batch}
+    if subtitle is not None:
+        if len(batch) != 1:
+            raise ExecutionError("A remote subtitle belongs to exactly one selected media file")
+        request["subtitle"] = subtitle
+    if "remote_expected_sha256" in options:
+        digest = options["remote_expected_sha256"]
+        if len(batch) != 1 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+            raise ExecutionError("Remote integrity verification requires exactly one file and a SHA-256 digest")
+        request["expected_sha256"] = digest.lower()
+    if options.get("remote_wait_ms"):
+        request["wait_ms"] = options["remote_wait_ms"]
     return {"remote_host": options["remote_host"], **call(
-        options["remote_host"], "submit", job_id, {"directory": options["output_dir"], "files": batch},
+        options["remote_host"], "submit", job_id, request,
     )}
 
 
-def schedule_wait(request, transfer, job_id, record_path):
+def schedule_wait(request, transfer, job_id, record_path, *, subtitle=None):
     """Hand an already added transfer to a detached local coordinator."""
     from download_watch import LaunchUncertain, detached
 
@@ -127,9 +168,12 @@ def schedule_wait(request, transfer, job_id, record_path):
     manifest = record_path.with_suffix(".remote-wait")
     continued = {"reference": {"kind": "provider_transfer", "service": "torbox", "id": transfer["transfer_id"]},
                  "selection": request.get("selection", {}), "download": options}
+    if subtitle is not None:
+        continued["download"] = {key:value for key,value in options.items() if key != "remote_subtitle_path"}
+    selected_path = selected_manifest_path(request)
     write_json(manifest, {"request": continued, "record_path": str(record_path.resolve()),
-                          "config": str(config_dir().resolve()), "pending": pending})
-    write_json(record_path, {"operation": "download", "result": pending})
+                          "config": str(config_dir().resolve()), "pending": pending, "subtitle": subtitle})
+    write_json(record_path, {"operation": "download", "result": pending, "remote_selected_path": selected_path})
     bootstrap = ("import runpy,sys;from pathlib import Path;p=sys.argv[1];"
                  "sys.path.insert(0,str(Path(p).parent));sys.argv=[p,sys.argv[2]];"
                  "runpy.run_path(p,run_name='__main__')")
@@ -143,6 +187,18 @@ def schedule_wait(request, transfer, job_id, record_path):
     return pending
 
 
+def provider_poll_intervals(wait_ms):
+    # Leave time within an explicitly requested wait for the remote handoff.
+    # After two possible early checks, restore the usual 20-second cadence.
+    previous = 0
+    for at in (3, 9, 20):
+        if at == 20 or wait_ms >= (at + 2) * 1000:
+            yield at - previous
+            previous = at
+    while True:
+        yield 20
+
+
 def wait_for_provider(manifest):
     data = read_json(manifest)
     os.environ["TORRENTX_CONFIG_DIR"] = data["config"]
@@ -154,12 +210,14 @@ def wait_for_provider(manifest):
 
     result = pending
     failures = 0
+    intervals = provider_poll_intervals(request["download"].get("remote_wait_ms", 0))
     try:
         while time.time() < pending["deadline_at"]:
             try:
                 transfer = read_transfer(manager, pending["transfer_id"], "torbox")
                 if transfer["state"] == "provider_ready":
-                    result = execute_download(request, manager, pending["job_id"])
+                    result = execute_download(request, manager, pending["job_id"], ready_transfer=transfer,
+                                              subtitle=data.get("subtitle"))
                     if result["state"] != "waiting_provider":
                         break
                 failures = 0
@@ -167,9 +225,10 @@ def wait_for_provider(manifest):
                 failures += 1
                 if failures >= 3:
                     raise
+                intervals = provider_poll_intervals(0)
                 time.sleep(30)
                 continue
-            time.sleep(20)
+            time.sleep(next(intervals))
         else:
             result = {"state": "failed", "error": {"code": "remote_provider_timeout"}}
     except Exception:
@@ -178,7 +237,8 @@ def wait_for_provider(manifest):
         # Preserve the original provider identity even when launching the
         # remote worker failed, so recovery never needs a second magnet add.
         finished = {**pending, **result, "remote_auto_wait": False}
-        write_json(record, {"operation": "download", "result": finished})
+        write_json(record, {"operation": "download", "result": finished,
+                            "remote_selected_path": selected_manifest_path(request)})
         manifest.unlink(missing_ok=True)
 
 

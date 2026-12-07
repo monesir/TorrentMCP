@@ -248,7 +248,8 @@ impl Store {
                     .as_bytes(),
                 )[..32]
                     .to_owned();
-                let artifacts = attach(attach_artifacts, &request.selected, cancel)?;
+                let mut artifacts = Vec::new();
+                refresh_artifacts(&mut artifacts, attach(attach_artifacts, &request.selected, cancel)?);
                 let record = Record {
                     schema_version: 1,
                     request_id: id,
@@ -274,10 +275,10 @@ impl Store {
                     return Err("Archived request is read-only; create a new request".into());
                 }
                 let added = attach(attach_artifacts, &request.selected, cancel)?;
-                if record.artifacts.len() + added.len() > 32 {
+                refresh_artifacts(&mut record.artifacts, added);
+                if record.artifacts.len() > 32 {
                     return Err("At most 32 artifacts per request".into());
                 }
-                record.artifacts.extend(added);
                 record.request = request;
                 record.revision += 1;
                 self.write(&record, cancel)?;
@@ -289,6 +290,9 @@ impl Store {
             } => {
                 let mut record = self.load(&request_id)?;
                 check_revision(&record, expected_revision)?;
+                if record.archived {
+                    return self.view(record, cancel);
+                }
                 record.archived = true;
                 record.revision += 1;
                 self.write(&record, cancel)?;
@@ -304,11 +308,18 @@ impl Store {
                     return Err("Invalid list cursor or limit (1..100)".into());
                 }
                 let mut rows = Vec::new();
+                let mut unreadable = 0;
                 for id in self.ids()? {
+                    if cancel.is_cancelled() {
+                        return Err("Request listing cancelled".into());
+                    }
                     if after_id.as_ref().is_some_and(|after| &id <= after) {
                         continue;
                     }
-                    let record = self.load(&id)?;
+                    let Ok(record) = self.load(&id) else {
+                        unreadable += 1;
+                        continue;
+                    };
                     if record.archived && !include_archived {
                         continue;
                     }
@@ -325,7 +336,8 @@ impl Store {
                     None
                 };
                 Ok(
-                    json!({"schema_version":1,"state":"listed","requests":rows,"next_after_id":next}),
+                    json!({"schema_version":1,"state":"listed","requests":rows,"next_after_id":next,
+                           "unreadable_records_encountered":unreadable}),
                 )
             }
         }
@@ -497,6 +509,18 @@ fn attach(
     Ok(result)
 }
 
+fn refresh_artifacts(existing: &mut Vec<Artifact>, incoming: Vec<Artifact>) {
+    for artifact in incoming {
+        if let Some(previous) = existing.iter_mut().find(|previous| {
+            previous.role == artifact.role && previous.path == artifact.path
+        }) {
+            *previous = artifact;
+        } else {
+            existing.push(artifact);
+        }
+    }
+}
+
 pub(crate) fn schema(search: Value, analysis: Value) -> Value {
     let selected = json!({"oneOf":[
         {"type":"object","properties":{"kind":{"const":"torrent"},"info_hash_v1":{"type":"string","pattern":"^[a-fA-F0-9]{40}$"},"file_id":{"type":"integer","minimum":0}},"required":["kind","info_hash_v1"],"additionalProperties":false},
@@ -619,6 +643,10 @@ mod tests {
         );
         assert!(store.apply(json!({"action":"update","request_id":id,"expected_revision":1,"request":spec(&"b".repeat(40))}),&CancellationToken::new()).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"{");
+        let healthy = call(&store, json!({"action":"create","request":spec(&"b".repeat(40))}));
+        let listing = call(&store, json!({"action":"list"}));
+        assert_eq!(listing["requests"][0]["request_id"], healthy["request_id"]);
+        assert_eq!(listing["unreadable_records_encountered"], 1);
         for id in ["../outside", "A", "https://secret.example/"] {
             assert!(
                 store
@@ -639,6 +667,27 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn reattaching_a_subtitle_refreshes_its_evidence_and_rearchiving_keeps_revision() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store(directory.path().join("requests"));
+        let subtitle = directory.path().join("subtitle.srt");
+        let request = spec(&"a".repeat(40));
+        let attachment = json!([{"role":"subtitle","path":subtitle}]);
+        fs::write(&subtitle, b"before").unwrap();
+        let created = call(&store, json!({"action":"create","request":request,"attach_artifacts":attachment}));
+        let id = &created["request_id"];
+        fs::write(&subtitle, b"after").unwrap();
+        let updated = call(&store, json!({"action":"update","request_id":id,"expected_revision":1,
+            "request":request,"attach_artifacts":attachment}));
+        assert_eq!(updated["artifacts"].as_array().unwrap().len(), 1);
+        assert_eq!(updated["artifacts"][0]["state"], "unchanged");
+        assert_ne!(updated["artifacts"][0]["sha256"], created["artifacts"][0]["sha256"]);
+        let archived = call(&store, json!({"action":"archive","request_id":id,"expected_revision":2}));
+        let repeated = call(&store, json!({"action":"archive","request_id":id,"expected_revision":3}));
+        assert_eq!(archived["revision"], repeated["revision"]);
     }
     #[test]
     fn concurrent_updates_commit_once_and_busy_store_is_explicit() {

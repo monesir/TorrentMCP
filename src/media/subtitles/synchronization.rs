@@ -1,12 +1,14 @@
 //! Match and transfer engine timings without rewriting the chosen subtitle.
 use super::{
     document::{self, Encoding, TextCue},
+    pgs,
     shift::{default_output, output_parent},
     sync_engines::{self, Engine, Installed, Process},
 };
-use crate::execution::local_job::{self, Job};
+use crate::execution::{local_job::{self, Job}, media_tools};
 use serde_json::{Value, json};
 use std::{
+    ffi::OsString,
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
@@ -26,6 +28,7 @@ struct Request {
     format: &'static str,
     video: bool,
     stream: Option<String>,
+    pgs_index: Option<u32>,
     engines: Vec<Engine>,
     seconds: u64,
 }
@@ -34,12 +37,13 @@ pub(crate) async fn execute(
     args: Value,
     skill: &Path,
     python: &Path,
+    ffprobe: &Path,
     profile: Option<PathBuf>,
     cancel: CancellationToken,
     prior: Duration,
 ) -> Value {
     let started = Instant::now();
-    let request = match tokio::task::spawn_blocking(move || Request::parse(&args)).await {
+    let mut request = match tokio::task::spawn_blocking(move || Request::parse(&args)).await {
         Ok(Ok(request)) => request,
         Ok(Err(error)) => return local_job::failure(OPERATION, "ValueError", &error),
         Err(_) => {
@@ -69,15 +73,28 @@ pub(crate) async fn execute(
             }
         };
     let deadline = started + Duration::from_secs(request.seconds).saturating_sub(prior);
-    let result = synchronize(
-        Arc::new(request),
-        skill,
-        python,
-        &profile.expect("job requires profile"),
-        deadline,
-        &cancel,
-    )
-    .await;
+    let result = match stage_pgs(&mut request, skill, ffprobe, deadline, &cancel).await {
+        Ok(staged) => {
+            let pgs_index = request.pgs_index;
+            let mut result = synchronize(
+                Arc::new(request),
+                skill,
+                python,
+                &profile.expect("job requires profile"),
+                deadline,
+                &cancel,
+            ).await;
+            if staged.is_some() {
+                result["reference_evidence"] = json!("pgs_visibility_timing_only");
+                result["reference_kind"] = json!(if pgs_index.is_some() { "embedded_pgs" } else { "sup_file" });
+                if let Some(index) = pgs_index {
+                    result["reference_pgs_stream_index"] = json!(index);
+                }
+            }
+            result
+        }
+        Err(result) => result,
+    };
     tokio::task::spawn_blocking(move || job.finish(result))
         .await
         .unwrap_or_else(|_| {
@@ -87,6 +104,100 @@ pub(crate) async fn execute(
                 "Could not publish synchronization status",
             )
         })
+}
+
+async fn stage_pgs(
+    request: &mut Request,
+    skill: &Path,
+    ffprobe: &Path,
+    deadline: Instant,
+    cancel: &CancellationToken,
+) -> Result<Option<TempDir>, Value> {
+    if request.pgs_index.is_none() && (request.video || !pgs::is_sup(&request.reference)) {
+        return Ok(None);
+    }
+    let workspace = tempfile::tempdir()
+        .map_err(|_| failure(None, "pgs_staging_failed", "Could not stage the selected PGS reference"))?;
+    let input = if let Some(index) = request.pgs_index {
+        let Some(probe) = media_tools::locate("ffprobe", Some(ffprobe), skill) else {
+            return Err(json!({"state":"needs_dependency","error":{"code":"ffprobe_missing","message":"Install ffprobe to verify the selected PGS track"}}));
+        };
+        let Some(encoder) = media_tools::locate("ffmpeg", None, skill) else {
+            return Err(json!({"state":"needs_dependency","error":{"code":"ffmpeg_missing","message":"Install ffmpeg to extract the selected PGS track"}}));
+        };
+        let mut args: Vec<OsString> = ["-v","error","-protocol_whitelist","file","-select_streams"]
+            .into_iter().map(Into::into).collect();
+        args.extend([index.to_string().into(), "-show_entries".into(),
+            "stream=index,codec_type,codec_name".into(), "-of".into(), "json".into(),
+            request.reference.as_os_str().to_owned()]);
+        let probe = pgs_process(&probe, &args, deadline, cancel).await?;
+        if !pgs_track_matches(&probe, index) {
+            return Err(failure(None, "pgs_track_mismatch", "Selected index is not a PGS subtitle track"));
+        }
+        let extracted = workspace.path().join("selected.sup");
+        let mut args: Vec<OsString> = ["-v","error","-nostdin","-n","-protocol_whitelist","file",
+            "-copyts","-start_at_zero","-i"].into_iter().map(Into::into).collect();
+        args.extend([request.reference.as_os_str().to_owned(), "-map".into(), format!("0:{index}").into(),
+            "-c:s".into(), "copy".into(), "-f".into(), "sup".into(),
+            "-fs".into(), pgs::MAX_BYTES.to_string().into(), extracted.as_os_str().to_owned()]);
+        pgs_process(&encoder, &args, deadline, cancel).await?;
+        if std::fs::metadata(&extracted).is_ok_and(|metadata| metadata.len() >= pgs::MAX_BYTES) {
+            return Err(failure(None, "pgs_output_limit", "Extracted PGS exceeds the 64 MiB limit"));
+        }
+        extracted
+    } else {
+        request.reference.clone()
+    };
+    let staged = workspace.path().join("pgs-reference.srt");
+    let target = staged.clone();
+    let prepare = tokio::task::spawn_blocking(move || {
+        pgs::prepare(&input, &target).map(|_| workspace)
+    });
+    let workspace = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(json!({"state":"cancelled"})),
+        result = tokio::time::timeout_at(deadline, prepare) => match result {
+            Ok(Ok(Ok(workspace))) => workspace,
+            Ok(Ok(Err(message))) => return Err(failure(None, "invalid_pgs_reference", message)),
+            Ok(Err(_)) => return Err(failure(None, "pgs_staging_failed", "Could not prepare the PGS reference")),
+            Err(_) => return Err(failure(None, "sync_timeout", "PGS preparation exceeded the shared deadline")),
+        },
+    };
+    request.reference = staged;
+    request.video = false;
+    Ok(Some(workspace))
+}
+
+fn pgs_track_matches(probe: &[u8], index: u32) -> bool {
+    serde_json::from_slice::<Value>(probe).is_ok_and(|report| {
+        matches!(report["streams"].as_array().map(Vec::as_slice), Some([stream])
+            if stream["index"].as_u64() == Some(u64::from(index))
+                && stream["codec_type"] == "subtitle" && stream["codec_name"] == "hdmv_pgs_subtitle")
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn probe_must_confirm_the_exact_pgs_track() {
+    let pgs = br#"{"streams":[{"index":4,"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle"}]}"#;
+    assert!(pgs_track_matches(pgs, 4));
+    assert!(!pgs_track_matches(pgs, 3));
+    assert!(!pgs_track_matches(br#"{"streams":[{"index":4,"codec_type":"subtitle","codec_name":"ass"}]}"#, 4));
+    assert!(!pgs_track_matches(br#"{"streams":[]}"#, 4));
+}
+
+async fn pgs_process(
+    executable: &Path,
+    args: &[OsString],
+    deadline: Instant,
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>, Value> {
+    match sync_engines::invoke(executable, args, deadline, cancel).await {
+        Process::Exited(status, output, _) if status.success() => Ok(output),
+        Process::Cancelled => Err(json!({"state":"cancelled"})),
+        Process::TimedOut => Err(failure(None, "sync_timeout", "PGS extraction exceeded the shared deadline")),
+        _ => Err(failure(None, "pgs_extraction_failed", "Could not read the selected local PGS track")),
+    }
 }
 
 impl Request {
@@ -101,6 +212,7 @@ impl Request {
             "reference_subtitle_path",
             "output_path",
             "reference_stream",
+            "reference_pgs_stream_index",
             "tool",
             "timeout_seconds",
         ];
@@ -160,6 +272,12 @@ impl Request {
         } else {
             None
         };
+        let pgs_index = value.get("reference_pgs_stream_index")
+            .map(|value| value.as_u64()
+                .filter(|index| *index <= 65535 && video && stream.is_none())
+                .map(|index| index as u32)
+                .ok_or("reference_pgs_stream_index requires video_path, a global index 0..65535 and no reference_stream"))
+            .transpose()?;
         let seconds = value
             .get("timeout_seconds")
             .map_or(Some(540), Value::as_u64)
@@ -167,7 +285,7 @@ impl Request {
             .ok_or("timeout_seconds must be 1..540")?;
         let format =
             document::extension(&subtitle).ok_or("Use a text subtitle: srt, ass, ssa or vtt")?;
-        if engine == Some(Engine::Autosubsync) && (!video || format != "srt") {
+        if engine == Some(Engine::Autosubsync) && (!video || pgs_index.is_some() || format != "srt") {
             return Err("autosubsync requires a video/audio reference and an SRT subtitle; use alass, lapse or ffsubsync for subtitle references".into());
         }
         let output = match value.get("output_path") {
@@ -200,6 +318,7 @@ impl Request {
             format,
             video,
             stream,
+            pgs_index,
             engines,
             seconds,
         })

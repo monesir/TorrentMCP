@@ -17,7 +17,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 const TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_CACHE_BYTES: u64 = 128 * 1024 * 1024;
@@ -104,7 +104,7 @@ impl InspectionCache {
 
     pub(crate) fn torrent(hash: &str, file: &TorrentFile, ffprobe: &Path) -> Option<Self> {
         Self::for_identity(
-            ("torrent_file", hash, file.id, &file.path, file.size_bytes),
+            ("torrent_file", hash.to_ascii_lowercase(), file.id, &file.path, file.size_bytes),
             ffprobe,
         )
     }
@@ -117,7 +117,7 @@ impl InspectionCache {
         Self::for_identity(
             (
                 "provider_file",
-                hash,
+                hash.to_ascii_lowercase(),
                 stream["service"].as_str()?,
                 stream["transfer_id"].as_str()?,
                 stream["file_id"].as_str()?,
