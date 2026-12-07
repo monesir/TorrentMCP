@@ -1,4 +1,5 @@
 //! Independently selectable music catalogs and their public audio references.
+mod incompetech;
 mod open_music_archive;
 mod scene;
 
@@ -97,6 +98,9 @@ pub(super) async fn search(
     }
     if source_id == open_music_archive::ID {
         return open_music_archive::search(query, limit, cancel).await;
+    }
+    if source_id == incompetech::ID {
+        return incompetech::search(query, limit, cancel).await;
     }
     if let Some(group) = source_id.strip_prefix("scene-") {
         if !archive_identifier(group) {

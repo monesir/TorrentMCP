@@ -124,6 +124,33 @@
     ]
   },
   {
+    "id": "incompetech",
+    "name": "Incompetech (Kevin MacLeod)",
+    "scope": "general",
+    "backend": "incompetech",
+    "genres": [
+      "soundtrack",
+      "classical",
+      "jazz",
+      "blues",
+      "rock",
+      "pop",
+      "reggae",
+      "funk",
+      "electronic",
+      "instrumental",
+      "world"
+    ],
+    "verified_sample": {
+      "item": "USUAN1100564",
+      "file": "Desert City.mp3",
+      "bytes": 3679550,
+      "sha256": "aeefb582c77059aaf5b10d1e9125d7b19adca07cd841f3654e74aed7da9a3a71",
+      "release_title": "Desert City",
+      "license_claim": "https://creativecommons.org/licenses/by/4.0/"
+    }
+  },
+  {
     "id": "open-music-archive",
     "name": "Open Music Archive",
     "scope": "general",
