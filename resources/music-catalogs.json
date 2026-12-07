@@ -1,34 +1,22 @@
 [
   {
-    "id": "commons-arabic-songs",
-    "name": "Wikimedia Commons Arabic songs",
+    "id": "cianorbe",
+    "name": "Cian Orbe Netlabel",
     "scope": "arabic",
-    "backend": "wikimedia_commons",
+    "backend": "internet_archive",
     "verified_sample": {
-      "item": "Mohamed El Fares Mala ghounouzahabi, 1.ogg",
-      "file": "Mohamed El Fares Mala ghounouzahabi, 1.ogg",
-      "bytes": 2229219,
-      "sha256": "4694f686ed060ee5d99d0ca198a6c5e3e1bf3ff54588b98e229631f342b69428",
-      "release_title": "Mohamed El Fares — Mala ghounouzahabi",
-      "license_claim": "Public domain"
+      "item": "atef-contagion-ep",
+      "file": "01 - Contagion.ogg",
+      "bytes": 3011559,
+      "sha256": "ddf563843e29e23c55763538139baf3ce0e6e64d8e7093e68a94a6cc5f53defa",
+      "release_title": "Atef Ben Othman — Contagion",
+      "license_claim": "http://creativecommons.org/licenses/by-nc-nd/4.0/"
     },
     "genres": [
-      "traditional"
+      "ambient",
+      "electronic",
+      "experimental"
     ]
-  },
-  {
-    "id": "ncstate-lebanese-78",
-    "name": "NC State Angele Hobeiche-Kmeid-Ellis Collection",
-    "scope": "arabic",
-    "backend": "ncstate_omeka",
-    "genres": ["traditional", "historical"],
-    "verified_sample": {
-      "item": "84861",
-      "file": "Cheikh Farid Sandyouni Vinyl Record.mp3",
-      "bytes": 8892464,
-      "sha256": "f5aff5dc8dee40dc846b2b52de495c830e2030c085dccf6ab6a61bd1a8235558",
-      "release_title": "Cheikh Farid Sandyouni Vinyl Record"
-    }
   },
   {
     "id": "emilios78popular",
@@ -49,6 +37,23 @@
     ]
   },
   {
+    "id": "ncstate-lebanese-78",
+    "name": "NC State Angele Hobeiche-Kmeid-Ellis Collection",
+    "scope": "arabic",
+    "backend": "ncstate_omeka",
+    "genres": [
+      "traditional",
+      "historical"
+    ],
+    "verified_sample": {
+      "item": "84861",
+      "file": "Cheikh Farid Sandyouni Vinyl Record.mp3",
+      "bytes": 8892464,
+      "sha256": "f5aff5dc8dee40dc846b2b52de495c830e2030c085dccf6ab6a61bd1a8235558",
+      "release_title": "Cheikh Farid Sandyouni Vinyl Record"
+    }
+  },
+  {
     "id": "norient",
     "name": "Norient",
     "scope": "arabic",
@@ -67,22 +72,21 @@
     ]
   },
   {
-    "id": "cianorbe",
-    "name": "Cian Orbe Netlabel",
+    "id": "tapurecords",
+    "name": "Tapu Records",
     "scope": "arabic",
     "backend": "internet_archive",
     "verified_sample": {
-      "item": "atef-contagion-ep",
-      "file": "01 - Contagion.ogg",
-      "bytes": 3011559,
-      "sha256": "ddf563843e29e23c55763538139baf3ce0e6e64d8e7093e68a94a6cc5f53defa",
-      "release_title": "Atef Ben Othman — Contagion",
+      "item": "GlobalWeekForSyria2015AnasMaghrebiMichelBanabilaGeertMul",
+      "file": "05.Bigdata - beirutmix.ogg",
+      "bytes": 5835247,
+      "sha256": "6fe2836d33460956894a3b7d5a0c831e91c1a668232ef20aec836e44c346505c",
+      "release_title": "Global Week For Syria 2015 — Anas Maghrebi, Michel Banabila & Geert Mul",
       "license_claim": "http://creativecommons.org/licenses/by-nc-nd/4.0/"
     },
     "genres": [
-      "ambient",
-      "electronic",
-      "experimental"
+      "experimental",
+      "electronic"
     ]
   },
   {
@@ -103,21 +107,41 @@
     ]
   },
   {
-    "id": "tapurecords",
-    "name": "Tapu Records",
+    "id": "commons-arabic-songs",
+    "name": "Wikimedia Commons Arabic songs",
     "scope": "arabic",
-    "backend": "internet_archive",
+    "backend": "wikimedia_commons",
     "verified_sample": {
-      "item": "GlobalWeekForSyria2015AnasMaghrebiMichelBanabilaGeertMul",
-      "file": "05.Bigdata - beirutmix.ogg",
-      "bytes": 5835247,
-      "sha256": "6fe2836d33460956894a3b7d5a0c831e91c1a668232ef20aec836e44c346505c",
-      "release_title": "Global Week For Syria 2015 — Anas Maghrebi, Michel Banabila & Geert Mul",
-      "license_claim": "http://creativecommons.org/licenses/by-nc-nd/4.0/"
+      "item": "Mohamed El Fares Mala ghounouzahabi, 1.ogg",
+      "file": "Mohamed El Fares Mala ghounouzahabi, 1.ogg",
+      "bytes": 2229219,
+      "sha256": "4694f686ed060ee5d99d0ca198a6c5e3e1bf3ff54588b98e229631f342b69428",
+      "release_title": "Mohamed El Fares — Mala ghounouzahabi",
+      "license_claim": "Public domain"
     },
     "genres": [
-      "experimental",
-      "electronic"
+      "traditional"
     ]
+  },
+  {
+    "id": "open-music-archive",
+    "name": "Open Music Archive",
+    "scope": "general",
+    "backend": "open_music_archive",
+    "genres": [
+      "historical",
+      "jazz",
+      "blues",
+      "folk",
+      "country"
+    ],
+    "verified_sample": {
+      "item": "jazz",
+      "file": "In_The_Dark_Flashes.mp3",
+      "bytes": 3974238,
+      "sha256": "8a81f92476e16bc9c09049f0a9b576fc57e4872180e6ba8dc5129802816f8e81",
+      "release_title": "In The Dark-Flashes",
+      "license_claim": "Public Domain"
+    }
   }
 ]

@@ -7,7 +7,10 @@ import unicodedata
 from pathlib import Path
 
 
-BACKENDS = {"internet_archive", "wikimedia_commons", "ncstate_omeka", "scene_archive"}
+BACKENDS = {
+    "internet_archive", "wikimedia_commons", "ncstate_omeka",
+    "scene_archive", "open_music_archive",
+}
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\Z")
 SHA256 = re.compile(r"[a-f0-9]{64}\Z")
 

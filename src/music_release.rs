@@ -136,6 +136,15 @@ async fn fetch_body(
     accept: &str,
     cancel: &CancellationToken,
 ) -> Result<Vec<u8>, &'static str> {
+    request_body(url, accept, None, cancel).await
+}
+
+async fn request_body(
+    url: reqwest::Url,
+    accept: &str,
+    form: Option<&[(&str, &str)]>,
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>, &'static str> {
     let musicbrainz = url.host_str() == Some("musicbrainz.org");
     let client = CLIENT
         .get_or_init(|| {
@@ -155,8 +164,17 @@ async fn fetch_body(
             }
             *gate = Some(Instant::now() + Duration::from_secs(1));
         }
-        let mut response = client
-            .get(url)
+        let request = if let Some(form) = form {
+            let mut encoded = url::form_urlencoded::Serializer::new(String::new());
+            encoded.extend_pairs(form);
+            client
+                .post(url)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .body(encoded.finish())
+        } else {
+            client.get(url)
+        };
+        let mut response = request
             .header("Accept", accept)
             .send()
             .await
