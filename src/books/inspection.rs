@@ -68,7 +68,7 @@ fn epub(file: File) -> Result<Value, &'static str> {
     const DC: &str = "http://purl.org/dc/elements/1.1/";
     const OPF: &str = "http://www.idpf.org/2007/opf";
     let mut archive = zip::ZipArchive::new(file).map_err(|_| "invalid_epub_structure")?;
-    let (_, package) = package_source(&mut archive)?;
+    let (package_path, package) = package_source(&mut archive)?;
     let package = roxmltree::Document::parse(&package).map_err(|_| "invalid_epub_metadata")?;
     let root = package.root_element();
     if !root.has_tag_name((OPF, "package")) {
@@ -96,10 +96,42 @@ fn epub(file: File) -> Result<Value, &'static str> {
         .children()
         .find(|node| node.has_tag_name((OPF, "spine")))
         .ok_or("invalid_epub_structure")?;
-    let spine_items = spine
+    let manifest = root
+        .children()
+        .find(|node| node.has_tag_name((OPF, "manifest")));
+    let mut hrefs = std::collections::HashMap::new();
+    for item in manifest
+        .into_iter()
+        .flat_map(|manifest| manifest.children())
+        .filter(|node| node.has_tag_name((OPF, "item")))
+    {
+        if let (Some(id), Some(href)) = (item.attribute("id"), item.attribute("href")) {
+            if hrefs.insert(id, href).is_some() {
+                return Err("invalid_epub_structure");
+            }
+        }
+    }
+    let entries: std::collections::HashSet<_> = archive.file_names_raw().collect();
+    let mut spine_items = 0;
+    let mut linear_spine_items = 0;
+    let mut missing = 0;
+    for item in spine
         .children()
         .filter(|node| node.has_tag_name((OPF, "itemref")))
-        .count();
+    {
+        spine_items += 1;
+        if item.attribute("linear") == Some("no") {
+            continue;
+        }
+        linear_spine_items += 1;
+        let member = item
+            .attribute("idref")
+            .and_then(|id| hrefs.get(id))
+            .and_then(|href| super::comparison::member_path(&package_path, href).ok());
+        if member.is_none_or(|name| !entries.contains(name.as_bytes())) {
+            missing += 1;
+        }
+    }
     if spine_items == 0 {
         return Err("invalid_epub_structure");
     }
@@ -107,7 +139,10 @@ fn epub(file: File) -> Result<Value, &'static str> {
         json!({"basis":"epub_package_metadata","titles":values("title"),"creators":values("creator"),
         "languages":values("language"),"publishers":values("publisher"),"dates":values("date"),
         "isbn_13":isbns,"package_version":root.attribute("version"),"spine_items":spine_items,
-        "archive_entries":archive.len(),"content_verified":false}),
+        "archive_entries":archive.len(),"linear_spine_items":linear_spine_items,"missing_linear_spine_entries":missing,
+        "structure_status":if linear_spine_items == 0 { "no_linear_spine_entries" }
+            else if missing == 0 { "linear_spine_references_present" } else { "linear_spine_references_missing" },
+        "content_verified":false}),
     )
 }
 
@@ -115,6 +150,9 @@ pub(super) fn package_source(
     archive: &mut zip::ZipArchive<impl Read + Seek>,
 ) -> Result<(String, String), &'static str> {
     const OCF: &str = "urn:oasis:names:tc:opendocument:xmlns:container";
+    if archive.has_duplicate_names() {
+        return Err("invalid_epub_structure");
+    }
     if archive.len() > 10000 {
         return Err("epub_entry_limit");
     }
@@ -163,6 +201,7 @@ fn pdf(mut file: File, size: u64) -> Result<Value, &'static str> {
     let eof_found = tail.windows(5).any(|bytes| bytes == b"%%EOF");
     Ok(
         json!({"basis":"pdf_header_and_tail","pdf_version":version,"eof_marker_found":eof_found,
+        "structure_status":if eof_found { "header_and_eof_marker_present" } else { "missing_eof_marker" },
         "page_count":null,"searchable_text":null,"content_verified":false}),
     )
 }
@@ -197,6 +236,11 @@ mod tests {
             } else {
                 let evidence = epub(File::open(path).unwrap()).unwrap();
                 assert_eq!(evidence["titles"], json!(["Fixture"]));
+                assert_eq!(evidence["missing_linear_spine_entries"], 1);
+                assert_eq!(
+                    evidence["structure_status"],
+                    "linear_spine_references_missing"
+                );
                 assert_eq!(evidence["isbn_13"], json!(["9780141439518"]));
                 assert_eq!(evidence["content_verified"], false);
             }

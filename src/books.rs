@@ -88,6 +88,10 @@ enum Request {
     ResolveDownload {
         source_id: String,
         identifier: String,
+        format: Option<String>,
+        file_name: Option<String>,
+        #[serde(default)]
+        offset: usize,
     },
     Edition {
         isbn: String,
@@ -353,7 +357,20 @@ pub(crate) async fn call(input: Value, cancel: CancellationToken) -> Value {
         Request::ResolveDownload {
             source_id,
             identifier,
-        } => arabic_sources::resolve_download(&source_id, &identifier, &cancel).await,
+            format,
+            file_name,
+            offset,
+        } => {
+            arabic_sources::resolve_download(
+                &source_id,
+                &identifier,
+                format.as_deref(),
+                file_name.as_deref(),
+                offset,
+                &cancel,
+            )
+            .await
+        }
         Request::CompareText { path, reference } => {
             comparison::compare(path, reference, &cancel).await
         }
@@ -390,10 +407,13 @@ pub(crate) fn schema() -> Value {
         "driver":{"type":"string","maxLength":40,
             "description":"Filter Arabic sources by driver in list_sources (e.g. archive_collection, archive_query, islamhouse, wikisource_ar, openalex_ar, doaj_ar, zenodo_ar, turath)."},
         "format":{"type":"string","maxLength":16,
-            "description":"Filter Arabic sources by format in list_sources (e.g. pdf, epub, mp3)."},
+            "description":"Filter sources in list_sources or files in resolve_download (e.g. pdf, epub, mp3)."},
         "query":{"type":"string","maxLength":160,
             "description":"Filter Arabic sources by Arabic or English name/keyword in list_sources."},
-        "offset":{"type":"integer","minimum":0,"default":0},
+        "file_name":{"type":"string","maxLength":1024,
+            "description":"Exact publisher filename when resolving a single file."},
+        "offset":{"type":"integer","minimum":0,"default":0,
+            "description":"Page offset in list_sources or next_offset from resolve_download."},
         "source_id":{"type":"string","maxLength":80,
             "description":"Arabic source ID for resolve_download."},
         "identifier":{"type":"string","maxLength":240,

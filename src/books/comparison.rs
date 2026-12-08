@@ -1,6 +1,7 @@
 use super::{Format, catalog, inspection, open_editions};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     io::{Cursor, Read, Seek},
@@ -61,7 +62,9 @@ pub(super) async fn compare(
         if work_cancel.is_cancelled() {
             return Err("cancelled");
         }
-        compare_text(candidate, reference, provenance)
+        let mut result = compare_text(candidate, reference, provenance)?;
+        result["candidate_path"] = json!(path);
+        Ok(result)
     });
     tokio::select! {
         biased;
@@ -131,9 +134,6 @@ fn epub_text(reader: impl Read + Seek, cancel: &CancellationToken) -> Result<Tex
         if manifest_by_id.insert(id, item).is_some() {
             return Err("invalid_epub_structure");
         }
-    }
-    if archive.has_duplicate_names() {
-        return Err("invalid_epub_structure");
     }
     let mut body = String::new();
     let mut budget = MAX_TEXT_BYTES;
@@ -232,7 +232,7 @@ fn epub_text(reader: impl Read + Seek, cancel: &CancellationToken) -> Result<Tex
     })
 }
 
-fn member_path(package: &str, href: &str) -> Result<String, &'static str> {
+pub(super) fn member_path(package: &str, href: &str) -> Result<String, &'static str> {
     let href = href.split('#').next().unwrap_or_default();
     let href = percent_encoding::percent_decode_str(href)
         .decode_utf8()
@@ -327,6 +327,8 @@ fn compare_text(
     Ok(json!({"state":"completed","verdict":verdict,
         "basis":"linear_spine_text_nfc_whitespace_and_quotes",
         "reference":provenance,"candidate_tokens":candidate_tokens,"reference_tokens":reference_tokens,
+        "candidate_text_sha256":format!("{:x}", Sha256::digest(candidate_text.as_bytes())),
+        "reference_text_sha256":format!("{:x}", Sha256::digest(reference_text.as_bytes())),
         "common_prefix_tokens":prefix,"common_suffix_tokens":suffix,
         "first_differing_token":(verdict != "same_normalized_text").then_some(prefix + 1),
         "candidate_spine_items":candidate.spine_items,"reference_spine_items":reference.spine_items}))

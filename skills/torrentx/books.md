@@ -59,7 +59,10 @@ drivers** (`archive_collection`, `archive_query`, `islamhouse`,
   or `{"action":"list_sources","query":"القرآن"}`
 - Search across the default Arabic sources in one call:
   `{"action":"search","source":"arabic","title":"الأيام","author":"طه حسين"}`
-  The response labels title, author and part-number evidence when available.
+  The response labels title, author, and part-number evidence. Unknown coverage
+  means the catalog did not establish whether the complete work is present.
+  Check `coverage_status` and per-source errors before treating an empty result
+  as no matches. A single-title API may report a partial search if an alias fails.
 - Search a translated edition by its original title and required language:
   `{"action":"search","source":"arabic","title":"The Little Prince","title_aliases":["الأمير الصغير"],"language":"ara"}`
   All supplied title variants are included. Archive.org and Wikisource group
@@ -77,10 +80,12 @@ drivers** (`archive_collection`, `archive_query`, `islamhouse`,
   `{"action":"search","source":"arabic","title":"كليلة ودمنة","arabic_sources":["wikisource_ar","ia_col_ketabpedia","ia_arabic_books"]}`
 - Select a result and call its `resolve_download` request when available:
   `{"action":"resolve_download","source_id":"wikisource_ar","identifier":"كليلة ودمنة (الأميرية، 1937)"}`.
-  `download_candidates` are publisher claims. The resolver checks a bounded
-  file prefix from supported download hosts and returns verified files in
-  `files`. Use a verified file's `url` with
-  `download` as `reference:{"kind":"https","uri":"..."}`.
+  Add `"format":"epub"` (or an exact `file_name`) to check only the intended
+  files. Larger manifests can be continued with `next_offset`.
+  Search `download_candidates` are publisher claims. The resolver checks a
+  bounded file prefix and returns verified files in `files` with a reusable
+  `download_request`. Use that object with the `download` tool after selection.
+  Header checks establish format evidence. They do not verify full contents.
   Publisher links outside the supported hosts remain candidates.
 
 When you have a candidate torrent, request `torrent_files` with
@@ -92,8 +97,7 @@ such files. Choose an exact file ID. EPUB/PDF are supported by exact Windows
 torrent downloads and explicit provider manifest paths.
 
 For a selected local file use `books` with `action:"inspect"` and an
-absolute path. EPUB inspection reads the package metadata and counts spine
-entries without unpacking or rendering the text. The PDF probe checks the
+absolute path. EPUB inspection reads the package metadata and checks that linear spine references have archive entries without rendering the text. The PDF probe checks the
 header and trailer marker. It does not determine page count or searchable
 text. Use `inspect_media` for actual audiobook codec, duration and stream
 metadata. Confirm the edition, narrator and abridgment where evidence permits.
@@ -111,7 +115,7 @@ Call `books` after choosing a local EPUB and the appropriate reference edition:
 The tool reads text in EPUB linear spine order and normalizes Unicode
 composition, whitespace, soft hyphens, and curly quotes. It reports exact
 normalized equality, containment in either direction, or differences.
-Token counts and common starts/ends help qualify the result. Front matter,
+Token counts, normalized text SHA-256 hashes, and common starts/ends help qualify the result. Front matter,
 footnotes, translated wording, and extra sections can change the verdict.
 Equality establishes a match to the chosen reference's extracted text.
 Edition authenticity, completeness relative to a print original, images,

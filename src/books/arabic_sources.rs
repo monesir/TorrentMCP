@@ -13,6 +13,7 @@ use url::Url;
 
 const MAX_API_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PARALLEL_SOURCES: usize = 8;
+const ALIAS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
 const ISLAMHOUSE_BASE: &str = "https://api3.islamhouse.com/v3/paV29H2gm56kvLPy/main";
 
 const DEFAULT_ARABIC_SOURCES: &[&str] = &[
@@ -196,6 +197,7 @@ pub(crate) async fn search(
     let mut outcomes = Vec::with_capacity(selected.len());
     for batch in selected.chunks(MAX_PARALLEL_SOURCES) {
         let futures = batch.iter().copied().map(|src| async move {
+            let mut failures = BTreeMap::new();
             let res = search_one(
                 src,
                 title,
@@ -205,9 +207,10 @@ pub(crate) async fn search(
                 per_source,
                 options,
                 cancel,
+                &mut failures,
             )
             .await;
-            (src, res)
+            (src, res, failures)
         });
         outcomes.extend(join_all(futures).await);
     }
@@ -215,37 +218,52 @@ pub(crate) async fn search(
     let mut queried_sources = Vec::with_capacity(outcomes.len());
     let mut candidates = Vec::new();
 
-    for (src, outcome) in outcomes {
+    if cancel.is_cancelled() {
+        return Err("cancelled");
+    }
+    let mut failed_sources = 0;
+    let mut partial_sources = 0;
+    for (src, outcome, query_failures) in outcomes {
+        let mut source = json!({
+            "id":src.id, "name_ar":src.name_ar, "driver":src.driver, "category":src.category
+        });
         match outcome {
             Ok(items) => {
-                queried_sources.push(json!({
-                    "id": src.id,
-                    "name_ar": src.name_ar,
-                    "driver": src.driver,
-                    "category": src.category,
-                    "status": "ok",
-                    "result_count": items.len(),
-                }));
+                source["status"] = json!(if query_failures.is_empty() {
+                    "ok"
+                } else {
+                    partial_sources += 1;
+                    "partial"
+                });
+                source["result_count"] = json!(items.len());
                 candidates.extend(items);
             }
             Err(code) => {
-                queried_sources.push(json!({
-                    "id": src.id,
-                    "name_ar": src.name_ar,
-                    "driver": src.driver,
-                    "category": src.category,
-                    "status": "error",
-                    "error": code,
-                    "result_count": 0,
-                }));
+                failed_sources += 1;
+                source["status"] = json!("error");
+                source["error"] = json!(code);
+                source["result_count"] = json!(0);
             }
         }
+        if !query_failures.is_empty() {
+            source["query_failures"] = json!(query_failures);
+        }
+        queried_sources.push(source);
     }
+    let all_failed = failed_sources == queried_sources.len();
+    let status = if all_failed {
+        "failed"
+    } else if failed_sources + partial_sources > 0 {
+        "partial"
+    } else {
+        "complete"
+    };
 
     let (releases, related) =
         rank_candidates(candidates, titles, &authors, options.language, limit);
-    Ok(json!({
-        "state": "completed",
+    let mut result = json!({
+        "state": if all_failed { "failed" } else { "completed" },
+        "coverage_status": status,
         "source": "arabic",
         "scope": "arabic_book_release",
         "catalog_size": catalog().len(),
@@ -253,7 +271,11 @@ pub(crate) async fn search(
         "queried_sources": queried_sources,
         "releases": releases,
         "related": related,
-    }))
+    });
+    if all_failed {
+        result["error"] = json!({"code":"arabic_catalog_sources_failed"});
+    }
+    Ok(result)
 }
 
 fn select_sources(
@@ -323,6 +345,7 @@ async fn search_one(
     limit: usize,
     options: &ArabicSearchOptions<'_>,
     cancel: &CancellationToken,
+    failures: &mut BTreeMap<usize, &'static str>,
 ) -> Result<Vec<Value>, &'static str> {
     match src.driver.as_str() {
         "archive_collection" | "archive_query" => {
@@ -382,7 +405,15 @@ async fn search_one(
                         _ = tokio::time::sleep(std::time::Duration::from_secs(3)) => {}
                     }
                 }
-                match search_title(src, title, author, limit, cancel).await {
+                let lookup = search_title(src, title, author, limit, cancel);
+                let outcome = if titles.len() == 1 {
+                    lookup.await
+                } else {
+                    tokio::time::timeout(ALIAS_TIMEOUT, lookup)
+                        .await
+                        .unwrap_or(Err("catalog_alias_timeout"))
+                };
+                match outcome {
                     Ok(found) => {
                         succeeded = true;
                         rows.extend(found.into_iter().filter(|item| {
@@ -392,6 +423,7 @@ async fn search_one(
                     }
                     Err(error) => {
                         first_error.get_or_insert(error);
+                        failures.insert(index + 1, error);
                     }
                 }
             }
@@ -1056,6 +1088,9 @@ async fn search_turath(
 pub(crate) async fn resolve_download(
     source_id: &str,
     identifier: &str,
+    format: Option<&str>,
+    file_name: Option<&str>,
+    offset: usize,
     cancel: &CancellationToken,
 ) -> Result<Value, &'static str> {
     let ident = identifier.trim();
@@ -1069,9 +1104,10 @@ pub(crate) async fn resolve_download(
 
     let report = match src.driver.as_str() {
         "archive_collection" | "archive_query" => {
-            if !ident
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            if matches!(ident, "." | "..")
+                || !ident
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
             {
                 return Err("invalid_catalog_query");
             }
@@ -1091,7 +1127,9 @@ pub(crate) async fn resolve_download(
                 if file["private"] == true || file["private"] == "true" {
                     continue;
                 }
-                let Some(name) = label(&file["name"]) else {
+                let Some(name) =
+                    label(&file["name"]).filter(|name| crate::torrent::safe_components(name))
+                else {
                     continue;
                 };
                 let Some((_, ext)) = name.rsplit_once('.') else {
@@ -1301,7 +1339,7 @@ pub(crate) async fn resolve_download(
         }
         _ => Err("resolve_download_not_supported_for_driver"),
     }?;
-    super::download_probe::verify(report, cancel).await
+    super::download_probe::verify(report, format, file_name, offset, cancel).await
 }
 
 fn has_arabic(title: &str) -> bool {
@@ -1390,6 +1428,7 @@ fn rank_candidates(
                         .any(|author| contains_phrase(&normalized, author))
                 });
             let title_author = authors.iter().any(|author| contains_phrase(&title, author));
+            let byline_conflict = !authors.is_empty() && !byline.is_empty() && !author_match;
             if kind == "book"
                 && !authors.is_empty()
                 && !author_match
@@ -1421,13 +1460,26 @@ fn rank_candidates(
                 "not_requested"
             } else if author_match {
                 "matched"
+            } else if byline_conflict {
+                "unverified_byline"
             } else if title_author {
                 "title_claim"
             } else {
                 "unverified"
             });
-            if partial || kind == "chapter" {
-                item["coverage"] = json!("part_claim");
+            item["coverage"] = json!(if partial || kind == "chapter" {
+                "part_claim"
+            } else {
+                "unknown"
+            });
+            if language.is_some() {
+                item["language_evidence"] = json!(if !item["matching_editions"].is_null() {
+                    "catalog_edition"
+                } else if !item["edition_language_source"].is_null() {
+                    "wikidata_edition"
+                } else {
+                    "catalog_item"
+                });
             }
             if let Some(map) = item.as_object_mut() {
                 map.remove("catalog_title_match");
@@ -1438,6 +1490,7 @@ fn rank_candidates(
                     author_match,
                     !partial,
                     exact,
+                    !byline_conflict,
                     title_author,
                     primary_match,
                     catalog,
