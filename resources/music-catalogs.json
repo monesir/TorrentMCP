@@ -1,5 +1,43 @@
 [
   {
+    "id": "arabic-national-jukebox",
+    "name": "National Jukebox Arabic 78s (Hessel mirror)",
+    "scope": "arabic",
+    "backend": "internet_archive",
+    "genres": [
+      "historical",
+      "traditional",
+      "tarab"
+    ],
+    "verified_sample": {
+      "item": "loc-jukebox-25824-boulboul-naga",
+      "file": "jukebox-25824_boulboul-naga.mp3",
+      "bytes": 5445216,
+      "sha256": "d358084377daa108060d1b9222bb8818e77268cd7cb3a866141f71b0a9ea8d0c",
+      "release_title": "Boulboul naga",
+      "license_claim": "https://creativecommons.org/publicdomain/mark/1.0/"
+    }
+  },
+  {
+    "id": "arabic-collector-78s",
+    "name": "Arabic historical 78s (Internet Archive collector uploads)",
+    "scope": "arabic",
+    "backend": "internet_archive",
+    "genres": [
+      "historical",
+      "traditional",
+      "tarab"
+    ],
+    "verified_sample": {
+      "item": "salmo-effendi-dizzeit-bistam-hajrak",
+      "file": "Salmo Effendi - Dizzeit Bistam Hajrak.mp3",
+      "bytes": 5187720,
+      "sha256": "89c5e05a1283122a7231ec48e4c48883a904160353ff8ad7d0337f2a76649f9e",
+      "release_title": "Dizzeit Bistam Hajrak",
+      "license_claim": "https://creativecommons.org/licenses/by-nc-nd/4.0/"
+    }
+  },
+  {
     "id": "cianorbe",
     "name": "Cian Orbe Netlabel",
     "scope": "arabic",

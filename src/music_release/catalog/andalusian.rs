@@ -1,8 +1,8 @@
 //! Search the CompMusic corpus by Arabic title, transliteration or nawba.
+use super::normalize_recording_query;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 pub(super) const ID: &str = "arabandalusian";
 pub(super) const LICENSE: &str = "https://creativecommons.org/licenses/by-nc/4.0/";
@@ -31,26 +31,12 @@ pub(super) fn includes(identifier: &str) -> bool {
     recordings().is_ok_and(|rows| rows.iter().any(|row| row.identifier == identifier))
 }
 
-fn normalize(text: &str) -> String {
-    let folded: String = text
-        .nfkd()
-        .filter(|ch| !is_combining_mark(*ch) && *ch != 'ـ')
-        .flat_map(char::to_lowercase)
-        .map(|ch| match ch {
-            'ى' => 'ي',
-            ch if ch.is_alphanumeric() => ch,
-            _ => ' ',
-        })
-        .collect();
-    folded.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 pub(super) fn search(
     query: Option<&str>,
     offset: usize,
     limit: usize,
 ) -> Result<Value, &'static str> {
-    let query = query.map(normalize);
+    let query = query.map(normalize_recording_query);
     let selected: Vec<_> = recordings()?
         .iter()
         .filter(|row| {
@@ -58,7 +44,7 @@ pub(super) fn search(
                 [&row.title, &row.transliteration, &row.identifier]
                     .into_iter()
                     .chain(row.nawbas.iter())
-                    .any(|field| normalize(field).contains(query))
+                    .any(|field| normalize_recording_query(field).contains(query))
             })
         })
         .collect();

@@ -1,0 +1,336 @@
+{
+  "jukebox": [
+    {
+      "identifier": "loc-jukebox-19770-en-kounto-belgaish",
+      "title": "En kounto belgaish",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-19771-en-kounto-belgaish",
+      "title": "En kounto belgaish",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-19773-tah-ayyart-wa-al-rah-ma-n",
+      "title": "Taḥayyart wa-al-raḥmān (تحيرت والرحمن)",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-19774-tah-ayyart-wa-al-rah-ma-n",
+      "title": "Taḥayyart wa-al-raḥmān (تحيرت والرحمن)",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-19775-al-rosana",
+      "title": "Al rosana",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-19776-lama-rekebena",
+      "title": "Lama rekebena",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-20852-bent-el-shalabia",
+      "title": "Bent el-shalabia",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-20853-bent-el-shalabia",
+      "title": "Bent el-shalabia",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-20854-kalby-youhadossany",
+      "title": "Kalby youhadossany",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-20855-kalby-youhadossany",
+      "title": "Kalby youhadossany",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-20856-nalet-ala-yadeha",
+      "title": "Nalet ala yadeha",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-20857-nalet-ala-yadeha",
+      "title": "Nalet ala yadeha",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-20858-ga-at-moohazibaty",
+      "title": "Ga-at moohazibaty",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-20859-ga-at-moohazibaty",
+      "title": "Ga-at moohazibaty",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-20860-saly-el-nejoom",
+      "title": "Saly el-nejoom",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-20861-saly-el-nejoom",
+      "title": "Saly el-nejoom",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-20862-atait-el-habebat",
+      "title": "Atait el habebat",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-20863-atait-el-habebat",
+      "title": "Atait el habebat",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-23432-haje-elgaram",
+      "title": "Haje Elgaram",
+      "artist": "wardiny, louis"
+    },
+    {
+      "identifier": "loc-jukebox-23687-hagarny-habibi",
+      "title": "Hagarny Habibi",
+      "artist": "wardiny, louis"
+    },
+    {
+      "identifier": "loc-jukebox-23688-el-ozoubiah",
+      "title": "El Ozoubiah",
+      "artist": "wardiny, louis"
+    },
+    {
+      "identifier": "loc-jukebox-23689-el-ozoubiah",
+      "title": "El Ozoubiah",
+      "artist": "wardiny, louis"
+    },
+    {
+      "identifier": "loc-jukebox-23690-ya-mnagrashi",
+      "title": "Ya Mnagrashi",
+      "artist": "wardiny, louis"
+    },
+    {
+      "identifier": "loc-jukebox-23691-ya-mnagrashi",
+      "title": "Ya Mnagrashi",
+      "artist": "wardiny, louis"
+    },
+    {
+      "identifier": "loc-jukebox-23692-dondorma",
+      "title": "Dondorma",
+      "artist": "wardiny, louis"
+    },
+    {
+      "identifier": "loc-jukebox-23693-dari-man-tahwa",
+      "title": "Dari man tahwa",
+      "artist": "wardiny, louis"
+    },
+    {
+      "identifier": "loc-jukebox-23694-labat-salamy",
+      "title": "Labat Salamy",
+      "artist": "wardiny, louis"
+    },
+    {
+      "identifier": "loc-jukebox-23695-gazalaton-agbalat",
+      "title": "Gazalaton Agbalat",
+      "artist": "wardiny, louis"
+    },
+    {
+      "identifier": "loc-jukebox-23696-ya-zain-tetbah-halak",
+      "title": "Ya zain Tetbah Halak",
+      "artist": "wardiny, louis"
+    },
+    {
+      "identifier": "loc-jukebox-23697-yekfa-bena-yazaman",
+      "title": "Yekfa Bena Yazaman",
+      "artist": "wardiny, louis"
+    },
+    {
+      "identifier": "loc-jukebox-25819-ana-el-sabab",
+      "title": "Ana el sabab",
+      "artist": "karakand, a. ; ashkar, shehadi ; halaby, abraham ; souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25820-ana-el-sabab",
+      "title": "Ana el sabab",
+      "artist": "halaby, abraham ; ashkar, shehadi ; karakand, a. ; souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25821-al-yadi-yadi",
+      "title": "Al yadi yadi",
+      "artist": "halaby, abraham ; ashkar, shehadi ; karakand, a. ; souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25822-al-yadi-yadi",
+      "title": "Al yadi yadi",
+      "artist": "halaby, abraham ; ashkar, shehadi ; karakand, a. ; souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25823-boulboul-naga",
+      "title": "Boulboul naga",
+      "artist": "halaby, abraham ; ashkar, shehadi ; karakand, a. ; souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25824-boulboul-naga",
+      "title": "Boulboul naga",
+      "artist": "halaby, abraham ; ashkar, shehadi ; karakand, a. ; souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25828-arak-asseyeh-el-dameh",
+      "title": "Arak asseyeh el dameh",
+      "artist": "ashkar, shehadi ; karakand, a. ; souse, c. ; halaby, abraham"
+    },
+    {
+      "identifier": "loc-jukebox-25829-arak-asseyeh-el-dameh",
+      "title": "Arak asseyeh el dameh",
+      "artist": "ashkar, shehadi ; karakand, a. ; souse, c. ; halaby, abraham"
+    },
+    {
+      "identifier": "loc-jukebox-25842-rahna-nesid",
+      "title": "Rahna nesid",
+      "artist": "souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25843-marmar-zamani",
+      "title": "Marmar zamani",
+      "artist": "souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25844-addi-mahobak",
+      "title": "Addi mahobak",
+      "artist": "souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25845-addi-mahobak",
+      "title": "Addi mahobak",
+      "artist": "souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25846-daleel-el-hob",
+      "title": "Daleel el hob",
+      "artist": "souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25847-daleel-el-hob",
+      "title": "Daleel el hob",
+      "artist": "souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25848-ana-el-garam",
+      "title": "Ana el garam",
+      "artist": "souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25849-ana-el-garam",
+      "title": "Ana el garam",
+      "artist": "souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25850-ana-el-garam",
+      "title": "Ana el garam",
+      "artist": "souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25852-ana-el-gassad",
+      "title": "Ana el gassad",
+      "artist": "souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-25853-ana-el-gassad",
+      "title": "Ana el gassad",
+      "artist": "souse, c."
+    },
+    {
+      "identifier": "loc-jukebox-34116-yababa-gowizany",
+      "title": "Yababa gowizany",
+      "artist": "mary, s."
+    },
+    {
+      "identifier": "loc-jukebox-34119-al-rosana",
+      "title": "Al rosana",
+      "artist": "mary, s."
+    },
+    {
+      "identifier": "loc-jukebox-41636-wana-mali",
+      "title": "Wana mali",
+      "artist": "cohen, moses"
+    },
+    {
+      "identifier": "loc-jukebox-41638-wana-mali",
+      "title": "Wana mali",
+      "artist": "cohen, moses"
+    },
+    {
+      "identifier": "loc-jukebox-41641-ma-hadi-zayeh",
+      "title": "Ma hadi zayeh",
+      "artist": "cohen, moses"
+    },
+    {
+      "identifier": "loc-jukebox-41673-ma-hadi-zayeh",
+      "title": "Ma hadi zayeh",
+      "artist": "cohen, moses"
+    },
+    {
+      "identifier": "loc-jukebox-41850-ya-raheb-eldair",
+      "title": "Ya raheb eldair",
+      "artist": "haddad, najib ; simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-42338-ya-lailo-elsabo",
+      "title": "Ya lailo elsabo",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-42339-ya-lailo-elsabo",
+      "title": "Ya lailo elsabo",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-42343-rannat-bekhilkhalaha",
+      "title": "Rannat bekhilkhalaha",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-42346-talabna-min-eleh-elarech",
+      "title": "Talabna min eleh elarech",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-74093-keef-abeet-ellail",
+      "title": "Keef abeet-ellail",
+      "artist": "simon, nahem"
+    },
+    {
+      "identifier": "loc-jukebox-74094-keef-abeet-ellail",
+      "title": "Keef abeet-ellail",
+      "artist": "simon, nahem"
+    }
+  ],
+  "collector_discs": [
+    {
+      "identifier": "c.-sooss-zaimat-ya-hos-zolof-part-1-1920-columbia-e-4434",
+      "title": "Zaimat Ya Hos Zolof — Part 1 (Columbia E4434, 1920)",
+      "artist": "Constantine Sooss"
+    },
+    {
+      "identifier": "c.-sooss-zaimat-ya-hos-zolof-part-2-columbia-e-4434-1920",
+      "title": "Zaimat Ya Hos Zolof — Part 2 (Columbia E4434, 1920)",
+      "artist": "Constantine Sooss"
+    },
+    {
+      "identifier": "salmo-effendi-dizzeit-bistam-hajrak",
+      "title": "Dizzeit Bistam Hajrak (1909)",
+      "artist": "Salmo Effendi El-Midani De Damas"
+    },
+    {
+      "identifier": "salmo-effendi-ya-min-ilaik-ilawalem",
+      "title": "Ya Min Ilaik Ilawalem (1909)",
+      "artist": "Salmo Effendi El-Midani De Damas"
+    }
+  ]
+}

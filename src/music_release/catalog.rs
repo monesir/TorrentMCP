@@ -1,5 +1,6 @@
 //! Independently selectable music catalogs and their public audio references.
 mod andalusian;
+mod historic_arabic;
 mod incompetech;
 mod open_music_archive;
 mod scene;
@@ -11,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 use tokio_util::sync::CancellationToken;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 const COMMONS_ID: &str = "commons-arabic-songs";
 const NCSTATE_HOST: &str = "lebanesestudies.omeka.chass.ncsu.edu";
@@ -41,6 +43,20 @@ struct VerifiedSample {
     sha256: String,
     release_title: Option<String>,
     license_claim: Option<String>,
+}
+
+fn normalize_recording_query(text: &str) -> String {
+    let folded: String = text
+        .nfkd()
+        .filter(|ch| !is_combining_mark(*ch) && *ch != 'ـ')
+        .flat_map(char::to_lowercase)
+        .map(|ch| match ch {
+            'ى' => 'ي',
+            ch if ch.is_alphanumeric() => ch,
+            _ => ' ',
+        })
+        .collect();
+    folded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn registry() -> Result<&'static [Catalog], &'static str> {
@@ -95,6 +111,9 @@ pub(super) async fn search(
     limit: usize,
     cancel: &CancellationToken,
 ) -> Result<Value, &'static str> {
+    if let Some(collection) = historic_arabic::Collection::from_source(source_id) {
+        return collection.search(query, offset, limit);
+    }
     if source_id == andalusian::ID {
         return andalusian::search(query, offset, limit);
     }
@@ -388,7 +407,13 @@ pub(super) fn archive_files(
     if metadata["identifier"] != identifier || metadata["mediatype"] != "audio" {
         return Err("archive_audio_item_identity_mismatch");
     }
-    if source_id.is_some_and(|source| !archive_collection(metadata, source)) {
+    if source_id.is_some_and(|source| {
+        if let Some(collection) = historic_arabic::Collection::from_source(source) {
+            !collection.matches_item(metadata, identifier)
+        } else {
+            !archive_collection(metadata, source)
+        }
+    }) {
         return Err("archive_item_not_in_selected_catalog");
     }
     if flag(&data["is_dark"])
