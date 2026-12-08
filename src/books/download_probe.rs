@@ -20,6 +20,7 @@ fn approved_url(url: &Url) -> bool {
                     | "d1.islamhouse.com"
                     | "ws-export.wmcloud.org"
                     | "www.gutenberg.org"
+                    | "mc.dlib.nyu.edu"
             ) || host.ends_with(".archive.org")
         })
 }

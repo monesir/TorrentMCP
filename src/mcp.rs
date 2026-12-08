@@ -1131,7 +1131,7 @@ fn build_tool_definitions() -> Value {
     }));
     result.as_array_mut().unwrap().push(json!({
         "name":"books",
-        "description":"Search Open Library for book identities, Gutenberg for ebooks, LibriVox for recordings, or 600+ verified Arabic book and audiobook sources across all genres (source:'arabic', action:'list_sources', action:'resolve_download'). Resolve ISBN editions, inspect a local EPUB/PDF, or compare an EPUB's text with a selected local or Gutenberg reference. For torrent candidates use search category books, then torrent_files with book_filter. Choose the edition and file yourself.",
+        "description":"Search Open Library for book identities, Gutenberg for ebooks, LibriVox for recordings, or Arabic book and audiobook catalogs including NYU; related studies, articles and chapters are returned separately (source:'arabic', action:'list_sources', action:'resolve_download'). Resolve ISBN editions, inspect a local EPUB/PDF, or compare an EPUB's text with a selected local or Gutenberg reference. For torrent candidates use search category books, then torrent_files with book_filter. Choose the edition and file yourself.",
         "inputSchema":crate::books::schema(),
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true}
     }));

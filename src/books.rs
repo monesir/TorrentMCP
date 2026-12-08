@@ -4,7 +4,9 @@ mod catalog;
 mod comparison;
 mod download_probe;
 mod inspection;
+mod nyu_aco;
 mod open_editions;
+mod wiki_editions;
 
 use serde::Deserialize;
 use serde_json::{Value, json};

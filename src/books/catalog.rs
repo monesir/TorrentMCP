@@ -287,7 +287,18 @@ pub(super) async fn fetch_payload(
         .as_ref()
         .map_err(|_| "catalog_client_unavailable")?;
     let request = async {
-        let mut response = client.get(url).send().await.map_err(|error| {
+        let wikimedia = matches!(
+            url.host_str(),
+            Some("ar.wikisource.org" | "www.wikidata.org")
+        );
+        let mut request = client.get(url);
+        if wikimedia {
+            request = request.header(
+                reqwest::header::USER_AGENT,
+                "TorrentX/0.8.7 (https://github.com/monesir/TorrentMCP; catalog lookup)",
+            );
+        }
+        let mut response = request.send().await.map_err(|error| {
             if error.is_timeout() {
                 "catalog_timeout"
             } else {

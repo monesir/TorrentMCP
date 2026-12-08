@@ -97,3 +97,18 @@ live probing (`hindawi.org` 403, `al-maktaba.org` 403, `directory.doabooks.org` 
 `foulabook.com` DNS error, `noor-book.com` DNS error, `kotobati.com` reset)
 were intentionally excluded from the active catalog rather than shipping broken
 or blocked endpoints.
+
+
+## NYU Arabic Collections Online and Wikisource editions
+
+[NYU's DLTS API](https://sites.dlib.nyu.edu/viewer/api/v1/) searches the
+`aco` collection by the primary or an alternate title. Edition details
+supply the catalog language, author and page count. The resolver reads the
+selected edition's IIIF `rendering` links, requires the matching NYU item
+directory, and probes the PDF header without downloading the whole file.
+The [ACO catalog](https://aco.dlib.nyu.edu/) reports 17,698 volumes.
+
+A Wikisource page is matched with its linked Wikidata edition. With a language
+filter we use the edition's [language of work or name property](https://www.wikidata.org/wiki/Property:P407);
+the site interface language alone does not establish the edition language.
+Subpages can inherit that edition language and remain identified as chapters.

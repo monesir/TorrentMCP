@@ -40,20 +40,19 @@ For direct open editions, call the same tool with a source:
   archive and text-source links. Author filtering applies to the first 50
   upstream records for the title.
 
-## Arabic book and audiobook sources (570 verified sources)
+## Arabic book and audiobook sources
 
-TorrentX ships an embedded catalog of **570 live-verified Arabic book,
-academic publication, and audiobook sources** (`resources/arabic_book_sources.json`)
+TorrentX ships an embedded catalog of **571 catalog entries** for Arabic books, academic publications, and audiobooks (`resources/arabic_book_sources.json`)
 spanning **34 genres and categories** (literature, novels, poetry, history,
 biography, philosophy, psychology, sociology, Quran & tafsir, hadith, fiqh,
 aqeedah, seerah, heritage & manuscripts, science, medicine, engineering,
 computer science, economics & business, politics & law, education, Arabic
 language & dictionaries, children & YA, arts & architecture, geography &
 travel, self-development, encyclopedias, academic theses, periodicals,
-translated classics, agriculture & environment, and audiobooks) across **12
-live drivers** (`archive_collection`, `archive_query`, `islamhouse`,
+translated classics, agriculture & environment, and audiobooks) across **13
+drivers** (`archive_collection`, `archive_query`, `islamhouse`,
 `islamhouse_category`, `wikisource_ar`, `openalex_ar`, `doaj_ar`, `zenodo_ar`,
-`turath`, `open_library_ar`, `gutenberg_ar`, `librivox_ar`).
+`turath`, `open_library_ar`, `gutenberg_ar`, `librivox_ar`, `nyu_aco`).
 
 - Browse or filter available Arabic sources and categories:
   `{"action":"list_sources","category":"novels","format":"pdf","limit":20}`
@@ -63,7 +62,15 @@ live drivers** (`archive_collection`, `archive_query`, `islamhouse`,
   The response labels title, author and part-number evidence when available.
 - Search a translated edition by its original title and required language:
   `{"action":"search","source":"arabic","title":"The Little Prince","title_aliases":["الأمير الصغير"],"language":"ara"}`
-  Results need language evidence in the returned item or edition metadata.
+  All supplied title variants are included. Archive.org and Wikisource group
+  them into a single search; providers with a single-title API are queried
+  within the same tool call. When Wikisource is filtered by language, the
+  Wikidata edition's language claim is the evidence.
+- `releases` contains books and audiobooks. Studies, articles, and chapters
+  appear in `related` with `result_kind` so the agent can choose them if requested.
+- Search scanned Arabic books at NYU Arabic Collections Online:
+  `{"action":"search","source":"arabic","title":"البخلاء","language":"ara","arabic_sources":["nyu_aco"]}`.
+  Use the selected book's resolver to check the PDFs listed in its IIIF manifest.
 - Search within a specific genre/category:
   `{"action":"search","source":"arabic","title":"الطب","category":"medicine","limit":12}`
 - Search specific source IDs (up to 8 in parallel):

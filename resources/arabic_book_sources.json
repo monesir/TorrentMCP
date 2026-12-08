@@ -1,5 +1,19 @@
 [
   {
+    "id": "nyu_aco",
+    "name_ar": "المجموعات العربية على الإنترنت — جامعة نيويورك",
+    "name_en": "NYU Arabic Collections Online",
+    "driver": "nyu_aco",
+    "category": "heritage_manuscripts",
+    "category_ar": "التراث والمخطوطات",
+    "formats": [
+      "pdf"
+    ],
+    "estimated_items": 17698,
+    "source_url": "https://aco.dlib.nyu.edu/",
+    "config": {}
+  },
+  {
     "id": "ia_arabic_books",
     "name_ar": "أرشيف الإنترنت — الكتب العربية الشاملة",
     "name_en": "Internet Archive Arabic Books",

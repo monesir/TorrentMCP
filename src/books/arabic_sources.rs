@@ -1,4 +1,4 @@
-//! Registry and live search/download drivers for 600+ verified Arabic book & audiobook sources.
+//! Registry and catalog drivers for Arabic books, articles, and audiobooks.
 use super::catalog::{fetch_bytes, fetch_payload, label, validate_query};
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,7 @@ const DEFAULT_ARABIC_SOURCES: &[&str] = &[
     "doaj_ar_all",
     "islamhouse_books",
     "zenodo_ar_books",
+    "nyu_aco",
 ];
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -185,32 +186,31 @@ pub(crate) async fn search(
         selected.push(identity);
     }
     let per_source = limit.clamp(8, 12);
-    let local_title = titles
-        .iter()
-        .find(|word| has_arabic(word))
-        .copied()
-        .unwrap_or(title);
     let local_author = authors
         .iter()
         .find(|word| has_arabic(word))
         .or(authors.first())
         .copied();
     let options = &options;
-    let futures = selected.iter().map(|src| async move {
-        let res = search_one(
-            src,
-            title,
-            author,
-            local_title,
-            local_author,
-            per_source,
-            options,
-            cancel,
-        )
-        .await;
-        (src, res)
-    });
-    let outcomes = join_all(futures).await;
+    let titles = &titles;
+    let mut outcomes = Vec::with_capacity(selected.len());
+    for batch in selected.chunks(MAX_PARALLEL_SOURCES) {
+        let futures = batch.iter().copied().map(|src| async move {
+            let res = search_one(
+                src,
+                title,
+                author,
+                titles,
+                local_author,
+                per_source,
+                options,
+                cancel,
+            )
+            .await;
+            (src, res)
+        });
+        outcomes.extend(join_all(futures).await);
+    }
 
     let mut queried_sources = Vec::with_capacity(outcomes.len());
     let mut candidates = Vec::new();
@@ -242,7 +242,8 @@ pub(crate) async fn search(
         }
     }
 
-    let releases = rank_candidates(candidates, &titles, &authors, options.language, limit);
+    let (releases, related) =
+        rank_candidates(candidates, titles, &authors, options.language, limit);
     Ok(json!({
         "state": "completed",
         "source": "arabic",
@@ -251,6 +252,7 @@ pub(crate) async fn search(
         "requested_language": options.language,
         "queried_sources": queried_sources,
         "releases": releases,
+        "related": related,
     }))
 }
 
@@ -316,7 +318,7 @@ async fn search_one(
     src: &ArabicBookSource,
     primary_title: &str,
     primary_author: Option<&str>,
-    title: &str,
+    titles: &[&str],
     author: Option<&str>,
     limit: usize,
     options: &ArabicSearchOptions<'_>,
@@ -324,16 +326,14 @@ async fn search_one(
 ) -> Result<Vec<Value>, &'static str> {
     match src.driver.as_str() {
         "archive_collection" | "archive_query" => {
-            search_archive(src, title, author, limit, cancel).await
+            search_archive(src, titles, author, limit, cancel).await
         }
         "islamhouse" | "islamhouse_category" => {
-            search_islamhouse(src, title, author, limit, cancel).await
+            search_islamhouse(src, titles, author, limit, cancel).await
         }
-        "wikisource_ar" => search_wikisource(src, title, author, limit, cancel).await,
-        "openalex_ar" => search_openalex(src, title, author, limit, cancel).await,
-        "doaj_ar" => search_doaj(src, title, author, limit, cancel).await,
-        "zenodo_ar" => search_zenodo(src, title, author, limit, cancel).await,
-        "turath" => search_turath(src, title, limit, cancel).await,
+        "wikisource_ar" => {
+            search_wikisource(src, titles, options.language.is_some(), limit, cancel).await
+        }
         "open_library_ar" => {
             let res = super::catalog::search(
                 primary_title,
@@ -367,6 +367,56 @@ async fn search_one(
                 })
                 .collect())
         }
+        _ => {
+            let mut rows = Vec::new();
+            let mut first_error = None;
+            let mut succeeded = false;
+            let mut seen = HashSet::new();
+            for (index, title) in titles.iter().enumerate() {
+                if cancel.is_cancelled() {
+                    return Err("cancelled");
+                }
+                if index > 0 && src.driver == "librivox_ar" {
+                    tokio::select! {
+                        _ = cancel.cancelled() => return Err("cancelled"),
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(3)) => {}
+                    }
+                }
+                match search_title(src, title, author, limit, cancel).await {
+                    Ok(found) => {
+                        succeeded = true;
+                        rows.extend(found.into_iter().filter(|item| {
+                            let key = item["identifier"].as_str().unwrap_or_default();
+                            key.is_empty() || seen.insert(key.to_owned())
+                        }));
+                    }
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                }
+            }
+            if succeeded {
+                Ok(rows)
+            } else {
+                Err(first_error.unwrap_or("invalid_catalog_query"))
+            }
+        }
+    }
+}
+
+async fn search_title(
+    src: &ArabicBookSource,
+    title: &str,
+    author: Option<&str>,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Vec<Value>, &'static str> {
+    match src.driver.as_str() {
+        "openalex_ar" => search_openalex(src, title, author, limit, cancel).await,
+        "doaj_ar" => search_doaj(src, title, author, limit, cancel).await,
+        "zenodo_ar" => search_zenodo(src, title, author, limit, cancel).await,
+        "turath" => search_turath(src, title, limit, cancel).await,
+        "nyu_aco" => super::nyu_aco::search(title, limit, cancel).await,
         "gutenberg_ar" => {
             let q = format!("l.ar {}", title.trim());
             let res = super::open_editions::gutenberg(&q, author, limit, cancel).await?;
@@ -420,17 +470,24 @@ async fn search_one(
 
 async fn search_archive(
     src: &ArabicBookSource,
-    title: &str,
+    titles: &[&str],
     author: Option<&str>,
     limit: usize,
     cancel: &CancellationToken,
 ) -> Result<Vec<Value>, &'static str> {
-    let clean_title = sanitize_solr(title);
-    let mut terms = format!("title:\"{clean_title}\"^4 OR title:({clean_title})");
+    let clauses = titles
+        .iter()
+        .map(|title| sanitize_solr(title))
+        .filter(|title| !title.is_empty())
+        .map(|title| format!("title:\"{title}\""))
+        .collect::<Vec<_>>();
+    if clauses.is_empty() {
+        return Err("invalid_catalog_query");
+    }
+    let titles_clause = clauses.join(" OR ");
+    let mut terms = titles_clause.clone();
     if let Some(auth) = author.map(sanitize_solr).filter(|s| !s.is_empty()) {
-        terms = format!(
-            "(title:\"{clean_title}\" AND creator:({auth}))^6 OR (({terms}) AND ({auth}))^2 OR ({terms})"
-        );
+        terms = format!("(({titles_clause}) AND creator:\"{auth}\")^6 OR ({titles_clause})");
     }
 
     let query = if src.driver == "archive_collection" {
@@ -498,7 +555,7 @@ async fn search_archive(
 
 async fn search_islamhouse(
     src: &ArabicBookSource,
-    title: &str,
+    titles: &[&str],
     author: Option<&str>,
     limit: usize,
     cancel: &CancellationToken,
@@ -517,7 +574,10 @@ async fn search_islamhouse(
     let body: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid_catalog_response")?;
     let rows = body["data"].as_array().ok_or("invalid_catalog_response")?;
 
-    let tokens = arabic_tokens(title);
+    let tokens = titles
+        .iter()
+        .flat_map(|title| arabic_tokens(title))
+        .collect::<Vec<_>>();
     let author_tokens = author.map(arabic_tokens).unwrap_or_default();
 
     let mut scored: Vec<(usize, Value)> = Vec::new();
@@ -539,7 +599,7 @@ async fn search_islamhouse(
             .filter(|t| hay.contains(t.as_str()))
             .count();
         // For category browsing or matching queries, require at least one token hit unless caller passed "*"
-        if title.trim() != "*" && title_hits == 0 && auth_hits == 0 {
+        if !titles.contains(&"*") && title_hits == 0 && auth_hits == 0 {
             continue;
         }
         let downloads: Vec<Value> = item["attachments"]
@@ -585,27 +645,35 @@ async fn search_islamhouse(
 
 async fn search_wikisource(
     src: &ArabicBookSource,
-    title: &str,
-    author: Option<&str>,
+    titles: &[&str],
+    require_language: bool,
     limit: usize,
     cancel: &CancellationToken,
 ) -> Result<Vec<Value>, &'static str> {
-    let mut base_parts = vec![title.trim().to_owned()];
-    if let Some(auth) = author.map(str::trim).filter(|s| !s.is_empty()) {
-        base_parts.push(auth.to_owned());
-    }
-    let base_query = base_parts.join(" ");
-
-    let hits = if let Some(cat) = src.config["category"].as_str() {
-        let strict_q = format!("incategory:\"{}\" {}", cat.replace('"', ""), base_query);
-        let strict_hits = wikisource_query(&strict_q, limit, cancel).await?;
-        if !strict_hits.is_empty() {
-            strict_hits
-        } else {
-            wikisource_query(&format!("{base_query} {cat}"), limit, cancel).await?
+    let terms = titles
+        .iter()
+        .map(|title| sanitize_solr(title))
+        .filter(|term| !term.is_empty())
+        .collect::<Vec<_>>();
+    let mut query = match terms.as_slice() {
+        [] => return Err("invalid_catalog_query"),
+        [term] => term.to_owned(),
+        _ => {
+            let phrases = terms
+                .iter()
+                .map(|term| format!("\"{term}\""))
+                .collect::<Vec<_>>();
+            format!("({})", phrases.join(" OR "))
         }
+    };
+    if let Some(category) = src.config["category"].as_str() {
+        query.push_str(&format!(" incategory:\"{}\"", category.replace('"', "")));
+    }
+    let hits = wikisource_query(&query, limit, cancel).await?;
+    let editions = if require_language && !hits.is_empty() {
+        super::wiki_editions::lookup(&hits, cancel).await?
     } else {
-        wikisource_query(&base_query, limit, cancel).await?
+        BTreeMap::new()
     };
 
     let mut out = Vec::with_capacity(hits.len());
@@ -621,7 +689,7 @@ async fn search_wikisource(
             .expect("mutable path")
             .pop_if_empty()
             .push(&page_title.replace(' ', "_"));
-        out.push(json!({
+        let mut row = json!({
             "source_id": src.id,
             "source_name_ar": src.name_ar,
             "driver": src.driver,
@@ -634,7 +702,14 @@ async fn search_wikisource(
                 {"format": "epub", "url": epub_url},
                 {"format": "pdf", "url": pdf_url},
             ],
-        }));
+        });
+        let edition_title = page_title.split('/').next().unwrap_or(page_title);
+        if let Some((entity, codes)) = editions.get(edition_title) {
+            row["languages"] = json!(codes);
+            row["edition_language_source"] =
+                json!(format!("https://www.wikidata.org/wiki/{entity}#P407"));
+        }
+        out.push(row);
     }
     Ok(out)
 }
@@ -899,6 +974,7 @@ async fn search_zenodo(
             "title": rec_title,
             "authors": authors,
             "date": label(&hit["metadata"]["publication_date"]),
+            "publication_type": label(&hit["metadata"]["resource_type"]["type"]),
             "languages": hit["metadata"]["languages"].as_array().into_iter().flatten()
                 .filter_map(|language| label(&language["id"])).collect::<Vec<_>>(),
             "source_url": label(&hit["links"]["self_html"]).unwrap_or("https://zenodo.org/"),
@@ -1114,6 +1190,7 @@ pub(crate) async fn resolve_download(
                 ]
             }))
         }
+        "nyu_aco" => super::nyu_aco::resolve(ident, cancel).await,
         "gutenberg_ar" => {
             let id = ident
                 .parse::<u32>()
@@ -1262,7 +1339,7 @@ fn rank_candidates(
     authors: &[&str],
     language: Option<&str>,
     limit: usize,
-) -> Vec<Value> {
+) -> (Vec<Value>, Vec<Value>) {
     let titles = titles
         .iter()
         .map(|title| normalize_arabic(title))
@@ -1274,7 +1351,9 @@ fn rank_candidates(
     let mut ranked = rows
         .into_iter()
         .filter_map(|mut item| {
-            let title = normalize_arabic(item["title"].as_str()?);
+            let raw_title = item["title"].as_str()?;
+            let title = normalize_arabic(raw_title);
+            let kind = result_kind(&item, raw_title, &title);
             let exact = titles.contains(&title);
             let phrase = titles.iter().any(|name| contains_phrase(&title, name));
             let primary_title = &titles[0];
@@ -1311,7 +1390,13 @@ fn rank_candidates(
                         .any(|author| contains_phrase(&normalized, author))
                 });
             let title_author = authors.iter().any(|author| contains_phrase(&title, author));
-            if !authors.is_empty() && !author_match && !title_author && !exact && !catalog {
+            if kind == "book"
+                && !authors.is_empty()
+                && !author_match
+                && !title_author
+                && !exact
+                && !catalog
+            {
                 return None;
             }
             let partial = [
@@ -1324,6 +1409,7 @@ fn rank_candidates(
             ]
             .iter()
             .any(|part| contains_phrase(&title, part));
+            item["result_kind"] = json!(kind);
             item["title_match"] = json!(if exact {
                 "exact"
             } else if phrase {
@@ -1340,7 +1426,7 @@ fn rank_candidates(
             } else {
                 "unverified"
             });
-            if partial {
+            if partial || kind == "chapter" {
                 item["coverage"] = json!("part_claim");
             }
             if let Some(map) = item.as_object_mut() {
@@ -1350,9 +1436,9 @@ fn rank_candidates(
             Some((
                 (
                     author_match,
-                    title_author,
                     !partial,
                     exact,
+                    title_author,
                     primary_match,
                     catalog,
                 ),
@@ -1362,18 +1448,64 @@ fn rank_candidates(
         .collect::<Vec<_>>();
     ranked.sort_by(|a, b| b.0.cmp(&a.0));
     let mut seen = HashSet::new();
-    ranked
-        .into_iter()
-        .map(|(_, mut item)| {
+    let mut releases = Vec::new();
+    let mut related = Vec::new();
+    for (_, mut item) in ranked {
+        let url = item["source_url"].as_str().unwrap_or_default();
+        if !url.is_empty() && !seen.insert(url.to_owned()) {
+            continue;
+        }
+        let bucket = if matches!(item["result_kind"].as_str(), Some("book" | "audiobook")) {
+            &mut releases
+        } else {
+            &mut related
+        };
+        if bucket.len() < limit {
             mark_link_candidates(&mut item);
-            item
-        })
-        .filter(|item| {
-            let url = item["source_url"].as_str().unwrap_or_default();
-            url.is_empty() || seen.insert(url.to_owned())
-        })
-        .take(limit)
-        .collect()
+            bucket.push(item);
+        }
+    }
+    (releases, related)
+}
+
+fn result_kind(item: &Value, raw_title: &str, title: &str) -> &'static str {
+    if item["driver"] == "doaj_ar"
+        || item["publication_type"] == "publication-article"
+        || (item["driver"] == "wikisource_ar"
+            && (raw_title.starts_with("مجلة ") || raw_title.starts_with("جريدة ")))
+    {
+        return "article";
+    }
+    let study_terms = [
+        "دراسه حول",
+        "دراسه في",
+        "بحث في",
+        "نقد كتاب",
+        "عرض كتاب",
+        "مراجعه كتاب",
+        "في كتاب",
+        "في كتابه",
+        "في كتابها",
+        "انموذجا",
+        "book review",
+    ];
+    if study_terms.iter().any(|term| contains_phrase(title, term)) {
+        return "study";
+    }
+    if (item["driver"] == "wikisource_ar" && raw_title.contains('/'))
+        || ["الفصل الاول", "الفصل الثاني", "chapter"]
+            .iter()
+            .any(|term| contains_phrase(title, term))
+    {
+        return "chapter";
+    }
+    if item["mediatype"] == "audio"
+        || item["category"] == "audiobooks"
+        || item["driver"] == "librivox_ar"
+    {
+        return "audiobook";
+    }
+    "book"
 }
 
 fn mark_link_candidates(item: &mut Value) {
@@ -1404,6 +1536,7 @@ fn mark_link_candidates(item: &mut Value) {
             | "islamhouse_category"
             | "gutenberg_ar"
             | "librivox_ar"
+            | "nyu_aco"
     );
     if resolver
         && let (Some(source), Some(identifier)) = (map.get("source_id"), map.get("identifier"))
@@ -1591,7 +1724,7 @@ mod tests {
             json!({"title":"الأيام","authors":["طه حسين"],"languages":["en"]}),
             json!({"title":"الأيام","authors":["طه حسين"]}),
         ];
-        let result = rank_candidates(
+        let (result, _) = rank_candidates(
             rows,
             &["الأيام"],
             &["طه حسين", "Taha Husayn"],
@@ -1602,6 +1735,35 @@ mod tests {
         assert_eq!(result[0]["author_match"], "matched");
         assert_eq!(result[0]["title_match"], "exact");
         assert_eq!(result[1]["coverage"], "part_claim");
+    }
+
+    #[test]
+    fn separates_related_works_without_hiding_the_matching_book() {
+        let candidates = vec![
+            json!({"title":"البخلاء","authors":["الجاحظ"],"languages":["ara"],"driver":"nyu_aco"}),
+            json!({"title":"القيمة الاجتماعية والتاريخية في كتاب البخلاء للجاحظ",
+                   "authors":["مؤلف آخر"],"driver":"open_library_ar","languages":["ara"]}),
+            json!({"title":"الجاحظ وفن القصص في كتابه البخلاء","authors":["مؤلف آخر"],
+                   "driver":"nyu_aco","languages":["ara"]}),
+            json!({"title":"البخلاء/الفصل الأول","driver":"wikisource_ar","languages":["ara"]}),
+            json!({"title":"البخلاء","driver":"doaj_ar","languages":["ara"]}),
+        ];
+        let (books, related) =
+            rank_candidates(candidates, &["البخلاء"], &["الجاحظ"], Some("ara"), 8);
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0]["driver"], "nyu_aco");
+        assert_eq!(
+            related
+                .iter()
+                .filter(|item| item["result_kind"] == "study")
+                .count(),
+            2
+        );
+        let kinds = related
+            .iter()
+            .filter_map(|row| row["result_kind"].as_str())
+            .collect::<HashSet<_>>();
+        assert_eq!(kinds, HashSet::from(["study", "chapter", "article"]));
     }
 
     #[test]
