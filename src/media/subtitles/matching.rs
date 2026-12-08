@@ -134,12 +134,18 @@ fn fit(
         .filter(|(_, count)| *count != 0)
         .map(|(index, count)| (index as i32 - outer_bin, count))
         .collect();
-    peaks.sort_by(|a, b| {
+    let by_priority = |a: &(i32, u32), b: &(i32, u32)| {
         b.1.cmp(&a.1)
             .then_with(|| a.0.abs().cmp(&b.0.abs()))
             .then_with(|| a.0.cmp(&b.0))
-    });
-    peaks.truncate(24);
+    };
+    // Only the highest-ranked bins are scored; the priority is a total order.
+    const PEAKS_TO_SCORE: usize = 24;
+    if peaks.len() > PEAKS_TO_SCORE {
+        peaks.select_nth_unstable_by(PEAKS_TO_SCORE, by_priority);
+        peaks.truncate(PEAKS_TO_SCORE);
+    }
+    peaks.sort_unstable_by(by_priority);
     if !peaks.iter().any(|(bin, _)| *bin == 0) {
         peaks.push((0, 0));
     }
