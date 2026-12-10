@@ -1,7 +1,7 @@
 {
-  "version": "0.8.7",
-  "folder": "torrentx-0.8.7-windows-x64",
-  "url": "https://github.com/monesir/TorrentMCP/releases/download/v0.8.7/torrentx-0.8.7-windows-x64.zip",
-  "sha256": "f53269403588f4574c3da29146c122e601efc79b4777dbae9c1ebfa3e0c73f7a",
-  "size": 38047638
+  "version": "0.8.8",
+  "folder": "torrentx-0.8.8-windows-x64",
+  "url": "https://github.com/monesir/TorrentMCP/releases/download/v0.8.8/torrentx-0.8.8-windows-x64.zip",
+  "sha256": "7ef66c4e0c073ee66c9f0f5db5d3cead639ec0c036233edb6b261e0e9f392703",
+  "size": 139581861
 }
